@@ -846,10 +846,10 @@ func (ts *TypeSolver) ensureScalarCallVariant(ce *ast.CallExpression, info *Expr
 
 // isRangeDriverCond reports a statement condition that only drives the
 // statement's loop: a bare range, which holds nothing to test.
-func (ts *TypeSolver) isRangeDriverCond(expr ast.Expression, condTypes []Type) bool {
+func (ts *TypeSolver) isRangeDriverCond(expr ast.Expression) bool {
 	switch expr.(type) {
 	case *ast.Identifier, *ast.RangeLiteral:
-		return len(condTypes) == 1 && len(ts.ExprCache[key(ts.FuncNameMangled, expr)].Ranges) > 0
+		return len(ts.ExprCache[key(ts.FuncNameMangled, expr)].Ranges) > 0
 	default:
 		return false
 	}
@@ -858,9 +858,9 @@ func (ts *TypeSolver) isRangeDriverCond(expr ast.Expression, condTypes []Type) b
 // isSelectionDriver reports a statement condition that selects by a bare range
 // from an array that drives no range. It drives the statement's loop and, as a
 // read, also guards each iteration by whether its point exists.
-func (ts *TypeSolver) isSelectionDriver(expr ast.Expression, condTypes []Type) bool {
+func (ts *TypeSolver) isSelectionDriver(expr ast.Expression) bool {
 	sel, isSelection := expr.(*ast.ArrayRangeExpression)
-	if !isSelection || len(condTypes) != 1 || len(ts.ExprCache[key(ts.FuncNameMangled, expr)].Ranges) == 0 {
+	if !isSelection || len(ts.ExprCache[key(ts.FuncNameMangled, expr)].Ranges) == 0 {
 		return false
 	}
 
@@ -946,8 +946,8 @@ func (ts *TypeSolver) validateStatementCondition(expr ast.Expression, condTypes 
 	}
 
 	info := ts.ExprCache[key(ts.FuncNameMangled, expr)]
-	info.RangeDriverCond = ts.isRangeDriverCond(expr, condTypes)
-	if info.RangeDriverCond || ts.isSelectionDriver(expr, condTypes) {
+	info.RangeDriverCond = ts.isRangeDriverCond(expr)
+	if info.RangeDriverCond || ts.isSelectionDriver(expr) {
 		return
 	}
 
