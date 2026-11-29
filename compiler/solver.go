@@ -43,7 +43,7 @@ type ExprInfo struct {
 	ScalarCallVariantEnsured bool
 	CompareModes             []CondMode    // Per-slot lowering mode for comparisons in value position (nil for non-comparisons)
 	ArrayShape               []uint64      // Statically known dimensions for array literals; nil when runtime-dependent
-	RangeDriverCond          bool          // Solver-classified loop-domain condition; true implies len(Ranges) > 0.
+	RangeDriverCond          bool          // Statement condition that only drives the loop (a bare range); true implies len(Ranges) > 0.
 	YieldEffects             []YieldEffect // Per-output guarantee for a typed source expression; nil on lowering rewrites.
 }
 
@@ -844,24 +844,28 @@ func (ts *TypeSolver) ensureScalarCallVariant(ce *ast.CallExpression, info *Expr
 	}
 }
 
-func (ts *TypeSolver) isRangeDriverCond(expr ast.Expression, condTypes []Type) bool {
-	if len(condTypes) != 1 {
-		return false
-	}
-	info := ts.ExprCache[key(ts.FuncNameMangled, expr)]
-	if len(info.Ranges) == 0 {
-		return false
-	}
-
-	switch e := expr.(type) {
+// isRangeDriverCond reports a statement condition that only drives the
+// statement's loop: a bare range, which holds nothing to test.
+func (ts *TypeSolver) isRangeDriverCond(expr ast.Expression) bool {
+	switch expr.(type) {
 	case *ast.Identifier, *ast.RangeLiteral:
-		return true
-	case *ast.ArrayRangeExpression:
-		arrInfo := ts.ExprCache[key(ts.FuncNameMangled, e.Array)]
-		return !arrInfo.HasRangeDrivers() && ts.isBareRangeExpr(e.Range)
+		return len(ts.ExprCache[key(ts.FuncNameMangled, expr)].Ranges) > 0
 	default:
 		return false
 	}
+}
+
+// isSelectionDriver reports a statement condition that selects by a bare range
+// from an array that drives no range. It drives the statement's loop and, as a
+// read, also guards each iteration by whether its point exists.
+func (ts *TypeSolver) isSelectionDriver(expr ast.Expression) bool {
+	sel, isSelection := expr.(*ast.ArrayRangeExpression)
+	if !isSelection || len(ts.ExprCache[key(ts.FuncNameMangled, expr)].Ranges) == 0 {
+		return false
+	}
+
+	arrInfo := ts.ExprCache[key(ts.FuncNameMangled, sel.Array)]
+	return !arrInfo.HasRangeDrivers() && ts.isBareRangeExpr(sel.Range)
 }
 
 // treeCanFail reports whether a value-position expression can propagate a
@@ -887,16 +891,6 @@ func treeCanFail(expr ast.Expression, nodeFails func(ast.Expression) bool) bool 
 	return false
 }
 
-// conditionPropagates classifies one node for the solver: a root scalar
-// comparison or gating &&. Conditions only, because this also decides which
-// programs are valid — ||, && and statement conditions all require an operand
-// that can fail — so anything that merely fails to yield at runtime, such as an
-// out-of-bounds read, must not be folded in.
-func (ts *TypeSolver) conditionPropagates(expr ast.Expression) bool {
-	info := ts.ExprCache[key(ts.FuncNameMangled, expr)]
-	return info.HasCondScalar() || info.HasCondAnd()
-}
-
 // expressionCanFail gates the diagnostics that need an operand able to fail.
 // A node whose type a later pass can still settle counts as able to fail: it
 // may yet become a comparison, and the settling pass judges it fully typed.
@@ -904,11 +898,14 @@ func (ts *TypeSolver) expressionCanFail(expr ast.Expression) bool {
 	return treeCanFail(expr, ts.nodeMayFail)
 }
 
+// nodeMayFail classifies one node for the solver: a scalar comparison or a
+// gating && in value position, or an index read without a range, which fails
+// where its index is out of bounds.
 func (ts *TypeSolver) nodeMayFail(expr ast.Expression) bool {
-	if ts.conditionPropagates(expr) {
+	info := ts.ExprCache[key(ts.FuncNameMangled, expr)]
+	if info.HasCondScalar() || info.HasCondAnd() || ts.unrangedRead(expr) {
 		return true
 	}
-	info := ts.ExprCache[key(ts.FuncNameMangled, expr)]
 	return slices.ContainsFunc(info.OutTypes, ts.awaitingType)
 }
 
@@ -949,14 +946,14 @@ func (ts *TypeSolver) validateStatementCondition(expr ast.Expression, condTypes 
 	}
 
 	info := ts.ExprCache[key(ts.FuncNameMangled, expr)]
-	info.RangeDriverCond = ts.isRangeDriverCond(expr, condTypes)
-	if info.RangeDriverCond {
+	info.RangeDriverCond = ts.isRangeDriverCond(expr)
+	if info.RangeDriverCond || ts.isSelectionDriver(expr) {
 		return
 	}
 
 	// In value context a comparison yields its LHS (so the condition's type is the
-	// operand type, not i1); it gates as long as it can fail — the gate is the
-	// conjunction of its comparisons ("did the value-position expression yield?").
+	// operand type, not i1); it gates as long as it can fail, as a read can where
+	// its index is out of bounds ("did the value-position expression yield?").
 	if ts.expressionCanFail(expr) {
 		return
 	}
@@ -973,7 +970,7 @@ func (ts *TypeSolver) validateStatementCondition(expr ast.Expression, condTypes 
 
 	ts.Errors = append(ts.Errors, &token.CompileError{
 		Token: expr.Tok(),
-		Msg:   fmt.Sprintf("statement condition must be a comparison or bare range/array-selection driver, got %s", condType),
+		Msg:   fmt.Sprintf("statement condition must be a comparison, an index read or a bare range/array-selection driver, got %s", condType),
 	})
 }
 
@@ -2027,8 +2024,7 @@ func (ts *TypeSolver) typeLogicalOrExpression(expr *ast.InfixExpression, left, r
 	// its root or a propagating child, e.g. ((i > 2 < 8) ^ 2) || -1. Naming the
 	// left operand shows when arithmetic took the rest: in b > 2 && 10 + 2 || 7
 	// it is 2.
-	leftCanFail := ts.expressionCanFail(expr.Left) || ts.canFailByRead(expr.Left)
-	if !leftCanFail {
+	if !ts.expressionCanFail(expr.Left) {
 		ts.Errors = append(ts.Errors, &token.CompileError{
 			Token: expr.Token,
 			Msg:   fmt.Sprintf("logical OR in value position requires a conditional left operand, but its left operand is %s (|| binds tighter than arithmetic)", expr.Left),
@@ -2055,21 +2051,13 @@ func (ts *TypeSolver) typeLogicalOrExpression(expr *ast.InfixExpression, left, r
 	return types
 }
 
-// canFailByRead reports an operand an index read without a range can fail,
-// where only whether it yields is read: the left side of an ||, or the last
-// operand of an && whose value is never used. A failed read fails the value
-// around it as a condition does. conditionPropagates leaves reads out, since
-// a statement gate and an &&'s left operand share it and a read is neither.
-func (ts *TypeSolver) canFailByRead(expr ast.Expression) bool {
-	return treeCanFail(expr, ts.unrangedRead)
-}
-
-// unrangedRead reports an index read without a range. A ranged read alone
-// gives legacy lowering no condition to fold, so it waits for the ranged
-// fallback (matrix row 7e, planned for Step 7).
+// unrangedRead reports an index read that reads no range, not even one a
+// format width names. A ranged read alone gives legacy lowering no condition
+// to fold, so it waits for the ranged fallback (matrix row 7e, planned for
+// Step 7).
 func (ts *TypeSolver) unrangedRead(expr ast.Expression) bool {
 	_, isRead := expr.(*ast.ArrayRangeExpression)
-	return isRead && !ts.ExprCache[key(ts.FuncNameMangled, expr)].HasRanges
+	return isRead && !ts.readsRange(expr)
 }
 
 // typeLogicalAndExpression types a value-position && as a gating AND: slot i
@@ -2173,9 +2161,7 @@ func (ts *TypeSolver) validateTestedAnds(expr ast.Expression, tested bool) {
 		}
 
 		final := finalAnd(and)
-		ranged := ts.readsRange(final.Right)
-		canFail := ts.expressionCanFail(final.Right) || ts.canFailByRead(final.Right)
-		if tested && !ranged && !canFail {
+		if tested && !ts.readsRange(final.Right) && !ts.expressionCanFail(final.Right) {
 			ts.Errors = append(ts.Errors, &token.CompileError{
 				Token: final.Token,
 				Msg:   fmt.Sprintf("logical AND whose value is never used requires a conditional last operand, but its last operand is %s", final.Right),

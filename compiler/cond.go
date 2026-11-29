@@ -18,30 +18,29 @@ type condTemp struct {
 }
 
 // compileGate lowers a value-position condition expression to its i1 gate: the
-// conjunction of the comparisons it contains. A condition is just a value-position
+// conjunction of the checks it contains, true when it has none (a read its loop
+// proved in bounds). A condition is just a value-position
 // expression we ask "did it yield?" of — comparisons yield their LHS and chain, so
-// `i > 2 < 8` gates on `i > 2 AND i < 8`. The retained LHS values drive the gate
-// but are not a result, so they are freed here (a heap LHS computed only to test a
-// gate must not leak). Returns a nil value when expr contributes no comparison
-// (e.g. a bare range driver, whose admitted domain is handled by the loop).
+// `i > 2 < 8` gates on `i > 2 AND i < 8`, and a read yields where its index is in
+// bounds. The retained values drive the gate but are not a result, so they are
+// freed here (a heap LHS computed only to test a gate must not leak).
 func (c *Compiler) compileGate(expr ast.Expression) llvm.Value {
-	// The gate is the conjunction of the per-slot conditions extraction
+	// The gate is the conjunction of the per-slot conditions the spine
 	// returns: for comparisons "did every cell hold", for a value-position ||
 	// "did every slot yield" — a > 2 || b > 3 gates on a>2 OR b>3, which IS its
-	// yield flag. The retained LHS values drive the gate but are not a result,
-	// so they are freed here (a heap LHS computed only to test a gate must not
-	// leak).
+	// yield flag — and for a read, evaluated as a leaf, its in-bounds bit.
 	c.pushCondLHSFrame()
 	defer c.popCondLHSFrame()
-	conds, temps := c.extractSlotConds(expr, nil)
+	conds, temps := c.prepareSpine(expr, nil, nil)
 	c.cleanupCondExprElse(temps)
-	return c.foldSlotConds(conds)
+	if gate := c.foldSlotConds(conds); !gate.IsNil() {
+		return gate
+	}
+	return llvm.ConstInt(c.Context.Int1Type(), 1, false)
 }
 
 // andGates short-circuits the i1 gates of a statement's condition list ("did
-// every condition yield?"). Every entry is a validated failable scalar gate,
-// so compileGate returns a non-nil value. Bounds-guard folding is the caller's
-// concern.
+// every condition yield?"). Bounds-guard folding is the caller's concern.
 func (c *Compiler) andGates(exprs []ast.Expression) llvm.Value {
 	if len(exprs) == 0 {
 		return llvm.Value{}
@@ -59,9 +58,6 @@ func (c *Compiler) andGates(exprs []ast.Expression) llvm.Value {
 // in the bounds-guard check. The caller must pushBoundsGuard before and
 // popBoundsGuard after.
 func (c *Compiler) evalConditions(exprs []ast.Expression, guardPtr llvm.Value) llvm.Value {
-	// Every expression reaching evalConditions is a validated failable scalar
-	// gate; splitCondRanges routes bare range drivers into the range list. Thus
-	// compileGate returns a non-nil gate for each expression.
 	cond := c.andGates(exprs)
 
 	if c.stmtBoundsUsed() {
@@ -1113,8 +1109,8 @@ func laterSourceFirst(a, b ExprKey) int {
 // splitCondRanges collects merged ranges and boolean guard expressions from
 // statement conditions. Once any condition contributes a range, every
 // non-driver condition remains a per-iteration guard, including scalar
-// conjuncts with no ranges of their own. Bare range/array-selection drivers
-// contribute only ranges.
+// conjuncts with no ranges of their own and selection drivers, whose read
+// tests whether each point exists. Bare range drivers contribute only ranges.
 // Returns nil, nil if no condition introduces ranges.
 func (c *Compiler) splitCondRanges(conditions []ast.Expression) ([]*RangeInfo, []ast.Expression) {
 	ranges := conditionRanges(c.ExprCache, c.FuncNameMangled, conditions)
