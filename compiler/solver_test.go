@@ -1301,6 +1301,35 @@ func TestScalarConditionEmitsTypeDiagnostic(t *testing.T) {
 	require.Contains(t, ts.Errors[0].Msg, "statement condition must be a comparison, an index read or a bare range/array-selection driver, got I64")
 }
 
+// TestSelectionDriverDiagnostic pins the selection a gate takes as a driver: a
+// bare range indexing an array that drives no range. A selection by a range
+// expression, or from an array that drives a range of its own, is rejected.
+func TestSelectionDriverDiagnostic(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{"IndexNotBareRange", "arr = [1 2 3]\nw = 0:3\nn = 0\nn = arr[w + 1] n + 1\nn"},
+		{"ArrayDrivesRange", "arr = [1 2 3]\nw = 0:3\nj = 0:2\nn = 0\nn = (arr + w)[j] n + 1\nn"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := llvm.NewContext()
+			defer ctx.Dispose()
+
+			cc := NewCodeCompiler(ctx, tc.name, "", ast.NewCode())
+			require.Empty(t, cc.Compile())
+			sc := NewScriptCompiler(ctx, tc.name, mustParseScript(t, tc.script), cc)
+			ts := NewTypeSolver(sc)
+			ts.Solve()
+
+			require.Len(t, ts.Errors, 1)
+			require.Contains(t, ts.Errors[0].Msg, "statement condition must be a comparison, an index read or a bare range/array-selection driver, got I64")
+		})
+	}
+}
+
 func TestLogicalAndDiagnostics(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()

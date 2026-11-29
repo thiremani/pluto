@@ -1108,9 +1108,9 @@ func laterSourceFirst(a, b ExprKey) int {
 
 // splitCondRanges collects merged ranges and boolean guard expressions from
 // statement conditions. Once any condition contributes a range, every
-// condition but a bare range remains a per-iteration guard, including scalar
-// conjuncts with no ranges of their own and a selection driver, whose read
-// tests whether each point exists. A bare range contributes only ranges.
+// non-driver condition remains a per-iteration guard, including scalar
+// conjuncts with no ranges of their own and selection drivers, whose read
+// tests whether each point exists. Bare range drivers contribute only ranges.
 // Returns nil, nil if no condition introduces ranges.
 func (c *Compiler) splitCondRanges(conditions []ast.Expression) ([]*RangeInfo, []ast.Expression) {
 	ranges := conditionRanges(c.ExprCache, c.FuncNameMangled, conditions)
@@ -1121,8 +1121,7 @@ func (c *Compiler) splitCondRanges(conditions []ast.Expression) ([]*RangeInfo, [
 	var condExprs []ast.Expression
 	for _, expr := range conditions {
 		info := c.ExprCache[key(c.FuncNameMangled, expr)]
-		_, selection := expr.(*ast.ArrayRangeExpression)
-		if info.RangeDriverCond && !selection {
+		if info.RangeDriverCond {
 			continue
 		}
 		if info.Rewrite != nil {

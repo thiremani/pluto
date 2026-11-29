@@ -43,7 +43,7 @@ type ExprInfo struct {
 	ScalarCallVariantEnsured bool
 	CompareModes             []CondMode    // Per-slot lowering mode for comparisons in value position (nil for non-comparisons)
 	ArrayShape               []uint64      // Statically known dimensions for array literals; nil when runtime-dependent
-	RangeDriverCond          bool          // Solver-classified loop-domain condition; true implies len(Ranges) > 0.
+	RangeDriverCond          bool          // Statement condition that only drives the loop (a bare range); true implies len(Ranges) > 0.
 	YieldEffects             []YieldEffect // Per-output guarantee for a typed source expression; nil on lowering rewrites.
 }
 
@@ -844,27 +844,28 @@ func (ts *TypeSolver) ensureScalarCallVariant(ce *ast.CallExpression, info *Expr
 	}
 }
 
-// isRangeDriverCond reports a statement condition that drives the statement's
-// loop: a bare range, or a selection by one from an array that drives no
-// range. A selection is a read too, so it also guards each iteration.
+// isRangeDriverCond reports a statement condition that only drives the
+// statement's loop: a bare range, which holds nothing to test.
 func (ts *TypeSolver) isRangeDriverCond(expr ast.Expression, condTypes []Type) bool {
-	if len(condTypes) != 1 {
-		return false
-	}
-	info := ts.ExprCache[key(ts.FuncNameMangled, expr)]
-	if len(info.Ranges) == 0 {
-		return false
-	}
-
-	switch e := expr.(type) {
+	switch expr.(type) {
 	case *ast.Identifier, *ast.RangeLiteral:
-		return true
-	case *ast.ArrayRangeExpression:
-		arrInfo := ts.ExprCache[key(ts.FuncNameMangled, e.Array)]
-		return !arrInfo.HasRangeDrivers() && ts.isBareRangeExpr(e.Range)
+		return len(condTypes) == 1 && len(ts.ExprCache[key(ts.FuncNameMangled, expr)].Ranges) > 0
 	default:
 		return false
 	}
+}
+
+// isSelectionDriver reports a statement condition that selects by a bare range
+// from an array that drives no range. It drives the statement's loop and, as a
+// read, also guards each iteration by whether its point exists.
+func (ts *TypeSolver) isSelectionDriver(expr ast.Expression, condTypes []Type) bool {
+	sel, isSelection := expr.(*ast.ArrayRangeExpression)
+	if !isSelection || len(condTypes) != 1 || len(ts.ExprCache[key(ts.FuncNameMangled, expr)].Ranges) == 0 {
+		return false
+	}
+
+	arrInfo := ts.ExprCache[key(ts.FuncNameMangled, sel.Array)]
+	return !arrInfo.HasRangeDrivers() && ts.isBareRangeExpr(sel.Range)
 }
 
 // treeCanFail reports whether a value-position expression can propagate a
@@ -946,7 +947,7 @@ func (ts *TypeSolver) validateStatementCondition(expr ast.Expression, condTypes 
 
 	info := ts.ExprCache[key(ts.FuncNameMangled, expr)]
 	info.RangeDriverCond = ts.isRangeDriverCond(expr, condTypes)
-	if info.RangeDriverCond {
+	if info.RangeDriverCond || ts.isSelectionDriver(expr, condTypes) {
 		return
 	}
 
