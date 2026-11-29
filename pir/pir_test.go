@@ -174,9 +174,9 @@ func firstPlan() *AssignPlan {
 	str := testType("Str")
 	return &AssignPlan{
 		Head: Head{Label: "assign s", Source: "s = sarr[9] || h"},
-		Execute: []Node{&First{Result: 0, Type: str, Sides: []Node{
-			&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true},
-			&Eval{Result: 2, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}},
+		Execute: []Node{&First{Result: 0, Types: []Type{str}, Sides: [][]Node{
+			{&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+			{&Eval{Result: 2, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}}},
 		}}},
 		Commit: []Mapping{{Target: heapLocal("s", str), Outcome: OutcomeRef{Outcome: 0}}},
 	}
@@ -191,10 +191,10 @@ func chainPlan() *AssignPlan {
 		Head: Head{Label: "assign n, z, m", Source: "n, z, m = 5, sarr[9] || sarr[8] || sarr[7], 7"},
 		Execute: []Node{
 			&Eval{Result: 0, Expr: intLit(5), Slots: []Slot{unmanagedSlot(i64)}},
-			&First{Result: 1, Type: str, Sides: []Node{
-				&Eval{Result: 2, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				&Eval{Result: 3, Expr: read("sarr", 8), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				&Eval{Result: 4, Expr: read("sarr", 7), Slots: []Slot{ownedSlot(str)}, Checked: true},
+			&First{Result: 1, Types: []Type{str}, Sides: [][]Node{
+				{&Eval{Result: 2, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				{&Eval{Result: 3, Expr: read("sarr", 8), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				{&Eval{Result: 4, Expr: read("sarr", 7), Slots: []Slot{ownedSlot(str)}, Checked: true}},
 			}},
 			&Eval{Result: 5, Expr: intLit(7), Slots: []Slot{unmanagedSlot(i64)}},
 		},
@@ -213,9 +213,9 @@ func firstCheckPlan() *AssignPlan {
 	str := testType("Str")
 	return &AssignPlan{
 		Head: Head{Label: "assign s", Source: `s = sarr[9] > "a" || h`},
-		Execute: []Node{&First{Result: 0, Type: str, Sides: []Node{
-			&Check{Result: 1, Expr: greater(read("sarr", 9), strLit("a")), Slots: []Slot{ownedSlot(str)}, Checked: true},
-			&Eval{Result: 2, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}},
+		Execute: []Node{&First{Result: 0, Types: []Type{str}, Sides: [][]Node{
+			{&Check{Result: 1, Expr: greater(read("sarr", 9), strLit("a")), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+			{&Eval{Result: 2, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}}},
 		}}},
 		Commit: []Mapping{{Target: heapLocal("s", str), Outcome: OutcomeRef{Outcome: 0}}},
 	}
@@ -228,12 +228,12 @@ func firstLastPlan() *AssignPlan {
 	str := testType("Str")
 	return &AssignPlan{
 		Head: Head{Label: "assign t", Source: `t = MkStr(a) > "a" && MkStr(b) || h`},
-		Execute: []Node{&First{Result: 0, Type: str, Sides: []Node{
-			&Last{Result: NoOutcome, Type: str, Sides: []Node{
-				&Check{Result: 1, Expr: greater(call("MkStr", ident("a")), strLit("a")), Slots: []Slot{ownedSlot(str)}},
-				&Eval{Result: 2, Expr: call("MkStr", ident("b")), Slots: []Slot{ownedSlot(str)}},
-			}},
-			&Eval{Result: 3, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}},
+		Execute: []Node{&First{Result: 0, Types: []Type{str}, Sides: [][]Node{
+			{&Last{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(call("MkStr", ident("a")), strLit("a")), Slots: []Slot{ownedSlot(str)}}},
+				{&Eval{Result: 2, Expr: call("MkStr", ident("b")), Slots: []Slot{ownedSlot(str)}}},
+			}}},
+			{&Eval{Result: 3, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}}},
 		}}},
 		Commit: []Mapping{{Target: heapLocal("t", str), Outcome: OutcomeRef{Outcome: 0}}},
 	}
@@ -246,15 +246,15 @@ func firstLastsPlan() *AssignPlan {
 	str := testType("Str")
 	return &AssignPlan{
 		Head: Head{Label: "assign s", Source: `s = sarr[9] > "a" && sarr[8] || sarr[7] > "b" && sarr[6]`},
-		Execute: []Node{&First{Result: 0, Type: str, Sides: []Node{
-			&Last{Result: NoOutcome, Type: str, Sides: []Node{
-				&Check{Result: 1, Expr: greater(read("sarr", 9), strLit("a")), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				&Eval{Result: 2, Expr: read("sarr", 8), Slots: []Slot{ownedSlot(str)}, Checked: true},
-			}},
-			&Last{Result: NoOutcome, Type: str, Sides: []Node{
-				&Check{Result: 3, Expr: greater(read("sarr", 7), strLit("b")), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				&Eval{Result: 4, Expr: read("sarr", 6), Slots: []Slot{ownedSlot(str)}, Checked: true},
-			}},
+		Execute: []Node{&First{Result: 0, Types: []Type{str}, Sides: [][]Node{
+			{&Last{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(read("sarr", 9), strLit("a")), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				{&Eval{Result: 2, Expr: read("sarr", 8), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+			}}},
+			{&Last{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 3, Expr: greater(read("sarr", 7), strLit("b")), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				{&Eval{Result: 4, Expr: read("sarr", 6), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+			}}},
 		}}},
 		Commit: []Mapping{{Target: heapLocal("s", str), Outcome: OutcomeRef{Outcome: 0}, OnSkip: KeepOnSkip}},
 	}
@@ -285,9 +285,9 @@ func lastGatePlan() *AssignPlan {
 	return &AssignPlan{
 		Head: Head{Label: "assign s", Source: `s = sarr[1] > "m" && t > "a" u`},
 		Execute: []Node{
-			&Last{Result: 0, Type: str, Sides: []Node{
-				&Check{Result: 1, Expr: greater(read("sarr", 1), strLit("m")), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				&Check{Result: 2, Expr: greater(ident("t"), strLit("a")), Slots: []Slot{borrowedSlot(str, "t")}},
+			&Last{Result: 0, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(read("sarr", 1), strLit("m")), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				{&Check{Result: 2, Expr: greater(ident("t"), strLit("a")), Slots: []Slot{borrowedSlot(str, "t")}}},
 			}},
 			&Gate{Cond: 0, Body: []Node{
 				&Eval{Result: 3, Expr: ident("u"), Slots: []Slot{borrowedSlot(str, "u")}},
@@ -305,9 +305,9 @@ func lastValuePlan() *AssignPlan {
 	return &AssignPlan{
 		Head: Head{Label: "assign s", Source: `s = sarr[1] > "m" && sarr[9]`},
 		Execute: []Node{
-			&Last{Result: 0, Type: str, Sides: []Node{
-				&Check{Result: 1, Expr: greater(read("sarr", 1), strLit("m")), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				&Eval{Result: 2, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true},
+			&Last{Result: 0, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(read("sarr", 1), strLit("m")), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				{&Eval{Result: 2, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true}},
 			}},
 		},
 		Commit: []Mapping{{Target: heapLocal("s", str), Outcome: OutcomeRef{Outcome: 0}, OnSkip: KeepOnSkip}},
@@ -336,9 +336,9 @@ func testedReadPlan() *AssignPlan {
 	i64, str := testType("I64"), testType("Str")
 	return &AssignPlan{
 		Head: Head{Label: "assign x", Source: `x = sarr[9] && 7`},
-		Execute: []Node{&Last{Result: 0, Type: i64, Sides: []Node{
-			&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true},
-			&Eval{Result: 2, Expr: intLit(7), Slots: []Slot{unmanagedSlot(i64)}},
+		Execute: []Node{&Last{Result: 0, Types: []Type{i64}, Sides: [][]Node{
+			{&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+			{&Eval{Result: 2, Expr: intLit(7), Slots: []Slot{unmanagedSlot(i64)}}},
 		}}},
 		Commit: []Mapping{{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 0}, OnSkip: KeepOnSkip}},
 	}
@@ -363,9 +363,9 @@ func firstGatePlan() *AssignPlan {
 	return &AssignPlan{
 		Head: Head{Label: "assign s", Source: `s = sarr[9] > "a" || t > "b" u`},
 		Execute: []Node{
-			&First{Result: 0, Type: str, Sides: []Node{
-				&Check{Result: 1, Expr: greater(read("sarr", 9), strLit("a")), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				&Check{Result: 2, Expr: greater(ident("t"), strLit("b")), Slots: []Slot{borrowedSlot(str, "t")}},
+			&First{Result: 0, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(read("sarr", 9), strLit("a")), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				{&Check{Result: 2, Expr: greater(ident("t"), strLit("b")), Slots: []Slot{borrowedSlot(str, "t")}}},
 			}},
 			&Gate{Cond: 0, Body: []Node{
 				&Eval{Result: 3, Expr: ident("u"), Slots: []Slot{borrowedSlot(str, "u")}},
@@ -382,12 +382,12 @@ func testedFirstPlan() *AssignPlan {
 	i64, str := testType("I64"), testType("Str")
 	return &AssignPlan{
 		Head: Head{Label: "assign x", Source: `x = (sarr[9] || MkStr(b) > "a") && 7`},
-		Execute: []Node{&Last{Result: 0, Type: i64, Sides: []Node{
-			&First{Result: NoOutcome, Type: str, Sides: []Node{
-				&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				&Check{Result: 2, Expr: greater(call("MkStr", ident("b")), strLit("a")), Slots: []Slot{ownedSlot(str)}},
-			}},
-			&Eval{Result: 3, Expr: intLit(7), Slots: []Slot{unmanagedSlot(i64)}},
+		Execute: []Node{&Last{Result: 0, Types: []Type{i64}, Sides: [][]Node{
+			{&First{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+				{&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				{&Check{Result: 2, Expr: greater(call("MkStr", ident("b")), strLit("a")), Slots: []Slot{ownedSlot(str)}}},
+			}}},
+			{&Eval{Result: 3, Expr: intLit(7), Slots: []Slot{unmanagedSlot(i64)}}},
 		}}},
 		Commit: []Mapping{{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 0}, OnSkip: KeepOnSkip}},
 	}
@@ -400,15 +400,15 @@ func nestedFirstPlan() *AssignPlan {
 	i64, str := testType("I64"), testType("Str")
 	return &AssignPlan{
 		Head: Head{Label: "assign s", Source: `s = n > 0 && (sarr[9] > "a" || sarr[8] > "b") || h`},
-		Execute: []Node{&First{Result: 0, Type: str, Sides: []Node{
-			&Last{Result: NoOutcome, Type: str, Sides: []Node{
-				&Check{Result: 1, Expr: greater(ident("n"), intLit(0)), Slots: []Slot{unmanagedSlot(i64)}},
-				&First{Result: NoOutcome, Type: str, Sides: []Node{
-					&Check{Result: 2, Expr: greater(read("sarr", 9), strLit("a")), Slots: []Slot{ownedSlot(str)}, Checked: true},
-					&Check{Result: 3, Expr: greater(read("sarr", 8), strLit("b")), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				}},
-			}},
-			&Eval{Result: 4, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}},
+		Execute: []Node{&First{Result: 0, Types: []Type{str}, Sides: [][]Node{
+			{&Last{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(ident("n"), intLit(0)), Slots: []Slot{unmanagedSlot(i64)}}},
+				{&First{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+					{&Check{Result: 2, Expr: greater(read("sarr", 9), strLit("a")), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+					{&Check{Result: 3, Expr: greater(read("sarr", 8), strLit("b")), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				}}},
+			}}},
+			{&Eval{Result: 4, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}}},
 		}}},
 		Commit: []Mapping{{Target: heapLocal("s", str), Outcome: OutcomeRef{Outcome: 0}}},
 	}
@@ -427,9 +427,130 @@ func finalFirstPlan() *AssignPlan {
 	return p
 }
 
+// i64Slots lists the slots of an unmanaged I64 node of n slots.
+func i64Slots(n int) []Slot {
+	slots := make([]Slot, n)
+	for i := range slots {
+		slots[i] = unmanagedSlot(testType("I64"))
+	}
+	return slots
+}
+
+// tuple is a call of name over integer literals, which returns one slot per
+// argument.
+func tuple(name string, values ...int64) ast.Expression {
+	args := make([]ast.Expression, len(values))
+	for i, v := range values {
+		args[i] = intLit(v)
+	}
+	return call(name, args...)
+}
+
+// alignFirstPlan is `x, y = Pair(1, 2) > Pair(0, 5) || G(7)`, before
+// elaboration: a first of two slots whose second side, of one, an align
+// repeats.
+func alignFirstPlan() *AssignPlan {
+	i64 := testType("I64")
+	return &AssignPlan{
+		Head: Head{Label: "assign x, y", Source: "x, y = Pair(1, 2) > Pair(0, 5) || G(7)"},
+		Execute: []Node{&First{Result: 0, Types: []Type{i64, i64}, Sides: [][]Node{
+			{&Check{Result: 1, Expr: greater(tuple("Pair", 1, 2), tuple("Pair", 0, 5)), Slots: i64Slots(2)}},
+			{&Eval{Result: 2, Expr: call("G", intLit(7)), Slots: i64Slots(1)}, &Align{Result: 3, Types: []Type{i64, i64}, Source: 2}},
+		}}},
+		Commit: []Mapping{
+			{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 0, Slot: 0}},
+			{Target: local("y", i64), Outcome: OutcomeRef{Outcome: 0, Slot: 1}},
+		},
+	}
+}
+
+// alignLastPlan is `x, y = Pair(5, 7) > Pair(9, 2) && 9`, before elaboration:
+// a last of two slots whose final side, of one, an align repeats.
+func alignLastPlan() *AssignPlan {
+	i64 := testType("I64")
+	return &AssignPlan{
+		Head: Head{Label: "assign x, y", Source: "x, y = Pair(5, 7) > Pair(9, 2) && 9"},
+		Execute: []Node{&Last{Result: 0, Types: []Type{i64, i64}, Sides: [][]Node{
+			{&Check{Result: 1, Expr: greater(tuple("Pair", 5, 7), tuple("Pair", 9, 2)), Slots: i64Slots(2)}},
+			{&Eval{Result: 2, Expr: intLit(9), Slots: i64Slots(1)}, &Align{Result: 3, Types: []Type{i64, i64}, Source: 2}},
+		}}},
+		Commit: []Mapping{
+			{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 0, Slot: 0}, OnSkip: KeepOnSkip},
+			{Target: local("y", i64), Outcome: OutcomeRef{Outcome: 0, Slot: 1}, OnSkip: KeepOnSkip},
+		},
+	}
+}
+
+// alignedFirstPlan is `x, y = Pair(1, 2) > Pair(5, 0) && (1 > 2 || G(7))`,
+// before elaboration: the final side of a last of two slots is a first of
+// one, which binds an outcome because the align that repeats it names it.
+func alignedFirstPlan() *AssignPlan {
+	i64 := testType("I64")
+	p := alignLastPlan()
+	p.Head.Source = "x, y = Pair(1, 2) > Pair(5, 0) && (1 > 2 || G(7))"
+	lastAt(p, 0).Sides[0][0].(*Check).Expr = greater(tuple("Pair", 1, 2), tuple("Pair", 5, 0))
+	lastAt(p, 0).Sides[1] = []Node{
+		&First{Result: 2, Types: []Type{i64}, Sides: [][]Node{
+			{&Check{Result: 3, Expr: greater(intLit(1), intLit(2)), Slots: i64Slots(1)}},
+			{&Eval{Result: 4, Expr: call("G", intLit(7)), Slots: i64Slots(1)}},
+		}},
+		&Align{Result: 5, Types: []Type{i64, i64}, Source: 2},
+	}
+	return p
+}
+
+// gateListPlan is `h = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) >
+// Triple(0, 5, 2) 7`, before elaboration: the last a gate takes, whose side
+// of two slots before its next ends with an all.
+func gateListPlan() *AssignPlan {
+	i64 := testType("I64")
+	return &AssignPlan{
+		Head: Head{Label: "assign h", Source: "h = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 5, 2) 7"},
+		Execute: []Node{
+			&Last{Result: 0, Types: []Type{i64, i64, i64}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(tuple("Pair", 1, 2), tuple("Pair", 0, 1)), Slots: i64Slots(2)}, &All{Result: 2, Source: 1}},
+				{&Check{Result: 3, Expr: greater(tuple("Triple", 1, 2, 3), tuple("Triple", 0, 5, 2)), Slots: i64Slots(3)}},
+			}},
+			&Gate{Cond: 0, Body: []Node{&Eval{Result: 4, Expr: intLit(7), Slots: i64Slots(1)}}},
+		},
+		Commit: []Mapping{{Target: local("h", i64), Outcome: OutcomeRef{Outcome: 4}, OnSkip: KeepOnSkip}},
+	}
+}
+
+// unneededPlan is `hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9,
+// 9)`, before elaboration: the fallback's call builds both strings for the
+// slots the check left empty, so it can build one no slot needs.
+func unneededPlan() *AssignPlan {
+	str := testType("Str")
+	fresh := Target{Kind: LocalTarget, Type: str, TypeOwnsHeap: true, Fresh: true}
+	hoA, hoB := fresh, fresh
+	hoA.Name, hoB.Name = "hoA", "hoB"
+	return &AssignPlan{
+		Head: Head{Label: "assign hoA, hoB", Source: "hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)"},
+		Execute: []Node{&First{Result: 0, Types: []Type{str, str}, Sides: [][]Node{
+			{&Check{Result: 1, Expr: greater(tuple("PairStr", 3, 1), tuple("PairStr", 1, 5)), Slots: []Slot{ownedSlot(str), ownedSlot(str)}}},
+			{&Eval{Result: 2, Expr: tuple("PairStr", 9, 9), Slots: []Slot{ownedSlot(str), ownedSlot(str)}}},
+		}}},
+		Commit: []Mapping{
+			{Target: hoA, Outcome: OutcomeRef{Outcome: 0, Slot: 0}},
+			{Target: hoB, Outcome: OutcomeRef{Outcome: 0, Slot: 1}},
+		},
+	}
+}
+
+// discardedUnneededPlan is `hoA, _ = PairStr(3, 1) > PairStr(1, 5) ||
+// PairStr(9, 9)`, before elaboration: unneededPlan with its second slot
+// discarded.
+func discardedUnneededPlan() *AssignPlan {
+	p := unneededPlan()
+	p.Head = Head{Label: "assign hoA, _", Source: "hoA, _ = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)"}
+	p.Commit[1].Target = Target{Kind: DiscardTarget}
+	return p
+}
+
 // lastFirstAt is side j, a first, of the last that is node i of p's execute
 // region.
-func lastFirstAt(p *AssignPlan, i, j int) *First { return lastAt(p, i).Sides[j].(*First) }
+func lastFirstAt(p *AssignPlan, i, j int) *First { return lastAt(p, i).Sides[j][0].(*First) }
 
 // lastAt is node i of p's execute region, a last.
 func lastAt(p *AssignPlan, i int) *Last { return p.Execute[i].(*Last) }
@@ -442,15 +563,15 @@ func firstAt(p *AssignPlan, i int) *First { return p.Execute[i].(*First) }
 
 // sideEvalAt is side j of the first that is node i of p's execute region, an
 // eval.
-func sideEvalAt(p *AssignPlan, i, j int) *Eval { return firstAt(p, i).Sides[j].(*Eval) }
+func sideEvalAt(p *AssignPlan, i, j int) *Eval { return firstAt(p, i).Sides[j][0].(*Eval) }
 
 // sideCheckAt is side j of the first that is node i of p's execute region, a
 // check.
-func sideCheckAt(p *AssignPlan, i, j int) *Check { return firstAt(p, i).Sides[j].(*Check) }
+func sideCheckAt(p *AssignPlan, i, j int) *Check { return firstAt(p, i).Sides[j][0].(*Check) }
 
 // sideLastAt is side j of the first that is node i of p's execute region, a
 // last.
-func sideLastAt(p *AssignPlan, i, j int) *Last { return firstAt(p, i).Sides[j].(*Last) }
+func sideLastAt(p *AssignPlan, i, j int) *Last { return firstAt(p, i).Sides[j][0].(*Last) }
 
 func TestValidateAccepts(t *testing.T) {
 	scalarSwap := swapPlan()
@@ -469,15 +590,24 @@ func TestValidateAccepts(t *testing.T) {
 	Elaborate(readGate)
 	testedRead := testedReadPlan()
 	Elaborate(testedRead)
+	alignFirst := alignFirstPlan()
+	Elaborate(alignFirst)
+	alignedFirst := alignedFirstPlan()
+	Elaborate(alignedFirst)
+	gateList := gateListPlan()
+	Elaborate(gateList)
 	for name, p := range map[string]*AssignPlan{
-		"scalar swap":    scalarSwap,
-		"heap swap":      heapSwap,
-		"replace + drop": replace,
-		"check side":     firstCheck,
-		"&& side":        firstLast,
-		"tested || side": testedFirst,
-		"read gate":      readGate,
-		"tested read":    testedRead,
+		"scalar swap":        scalarSwap,
+		"heap swap":          heapSwap,
+		"replace + drop":     replace,
+		"check side":         firstCheck,
+		"&& side":            firstLast,
+		"tested || side":     testedFirst,
+		"read gate":          readGate,
+		"tested read":        testedRead,
+		"aligned side":       alignFirst,
+		"aligned first":      alignedFirst,
+		"gate list with all": gateList,
 	} {
 		if err := Validate(p, sameSpelling); err != nil {
 			t.Fatalf("%s: valid plan rejected: %v", name, err)
@@ -592,9 +722,9 @@ func TestElaborate(t *testing.T) {
 		{"a side of a first copies though its owner is replaced", &AssignPlan{
 			Head: Head{Label: "assign a, b", Source: `a, b = sarr[9] || b, "new"`},
 			Execute: []Node{
-				&First{Result: 0, Type: str, Sides: []Node{
-					&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true},
-					&Eval{Result: 2, Expr: ident("b"), Slots: []Slot{borrowedSlot(str, "b")}},
+				&First{Result: 0, Types: []Type{str}, Sides: [][]Node{
+					{&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+					{&Eval{Result: 2, Expr: ident("b"), Slots: []Slot{borrowedSlot(str, "b")}}},
 				}},
 				&Eval{Result: 3, Expr: strLit("new"), Slots: []Slot{unmanagedSlot(str)}},
 			},
@@ -605,9 +735,9 @@ func TestElaborate(t *testing.T) {
 		}, [][]Transfer{{Move, Copy}, {Copy}}, Releases{Skipped: []OutcomeRef{{Outcome: 1}}, Replaced: []string{"a", "b"}}},
 		{"a discarded first releases each owned side where it ran", &AssignPlan{
 			Head: Head{Label: "assign _", Source: `_ = sarr[9] || h ⊕ "?"`},
-			Execute: []Node{&First{Result: 0, Type: str, Sides: []Node{
-				&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				&Eval{Result: 2, Expr: concat(ident("h"), strLit("?")), Slots: []Slot{ownedSlot(str)}},
+			Execute: []Node{&First{Result: 0, Types: []Type{str}, Sides: [][]Node{
+				{&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				{&Eval{Result: 2, Expr: concat(ident("h"), strLit("?")), Slots: []Slot{ownedSlot(str)}}},
 			}}},
 			Commit: []Mapping{{Target: Target{Kind: DiscardTarget}, Outcome: OutcomeRef{Outcome: 0}}},
 		}, [][]Transfer{{Store, Store}}, Releases{Discarded: []OutcomeRef{{Outcome: 1}, {Outcome: 2}}}},
@@ -631,24 +761,24 @@ func TestElaborate(t *testing.T) {
 			[][]Transfer{{Move, Move, Copy}}, Releases{Skipped: []OutcomeRef{{Outcome: 2}, {Outcome: 3}}, Replaced: []string{"s"}}},
 		{"a check is only tested in a last however deep the last sits", &AssignPlan{
 			Head: Head{Label: "assign s", Source: `s = n > 0 && (MkStr(a) > "a" && h || sarr[8] > "b")`},
-			Execute: []Node{&Last{Result: 0, Type: str, Sides: []Node{
-				&Check{Result: 1, Expr: greater(ident("n"), intLit(0)), Slots: []Slot{unmanagedSlot(testType("I64"))}},
-				&First{Result: NoOutcome, Type: str, Sides: []Node{
-					&Last{Result: NoOutcome, Type: str, Sides: []Node{
-						&Check{Result: 2, Expr: greater(call("MkStr", ident("a")), strLit("a")), Slots: []Slot{ownedSlot(str)}},
-						&Eval{Result: 3, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}},
-					}},
-					&Check{Result: 4, Expr: greater(read("sarr", 8), strLit("b")), Slots: []Slot{ownedSlot(str)}, Checked: true},
-				}},
+			Execute: []Node{&Last{Result: 0, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(ident("n"), intLit(0)), Slots: []Slot{unmanagedSlot(testType("I64"))}}},
+				{&First{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+					{&Last{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+						{&Check{Result: 2, Expr: greater(call("MkStr", ident("a")), strLit("a")), Slots: []Slot{ownedSlot(str)}}},
+						{&Eval{Result: 3, Expr: ident("h"), Slots: []Slot{borrowedSlot(str, "h")}}},
+					}}},
+					{&Check{Result: 4, Expr: greater(read("sarr", 8), strLit("b")), Slots: []Slot{ownedSlot(str)}, Checked: true}},
+				}}},
 			}}},
 			Commit: []Mapping{{Target: heapLocal("s", str), Outcome: OutcomeRef{Outcome: 0}, OnSkip: KeepOnSkip}},
 		}, [][]Transfer{{Copy, Move}}, Releases{Tested: []OutcomeRef{{Outcome: 2}}, Skipped: []OutcomeRef{{Outcome: 4}}, Replaced: []string{"s"}}},
 		{"a borrow under a last takes nothing: its checks may fail", &AssignPlan{
 			Head: Head{Label: "assign a, b", Source: "a, b = n > 0 && b, a"},
 			Execute: []Node{
-				&Last{Result: 0, Type: str, Sides: []Node{
-					&Check{Result: 1, Expr: greater(ident("n"), intLit(0)), Slots: []Slot{unmanagedSlot(testType("I64"))}},
-					&Eval{Result: 2, Expr: ident("b"), Slots: []Slot{borrowedSlot(str, "b")}},
+				&Last{Result: 0, Types: []Type{str}, Sides: [][]Node{
+					{&Check{Result: 1, Expr: greater(ident("n"), intLit(0)), Slots: []Slot{unmanagedSlot(testType("I64"))}}},
+					{&Eval{Result: 2, Expr: ident("b"), Slots: []Slot{borrowedSlot(str, "b")}}},
 				}},
 				&Eval{Result: 3, Expr: ident("a"), Slots: []Slot{borrowedSlot(str, "a")}},
 			},
@@ -672,12 +802,90 @@ func TestElaborate(t *testing.T) {
 		}, [][]Transfer{{Copy}, {Copy}}, Releases{Replaced: []string{"a", "b"}}},
 		{"a value last ending in a check moves its final side and releases the side it only tested", &AssignPlan{
 			Head: Head{Label: "assign s", Source: `s = MkStr(n) > "a" && MkStr(x) > "b"`},
-			Execute: []Node{&Last{Result: 0, Type: str, Sides: []Node{
-				&Check{Result: 1, Expr: greater(call("MkStr", ident("n")), strLit("a")), Slots: []Slot{ownedSlot(str)}},
-				&Check{Result: 2, Expr: greater(call("MkStr", ident("x")), strLit("b")), Slots: []Slot{ownedSlot(str)}},
+			Execute: []Node{&Last{Result: 0, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(call("MkStr", ident("n")), strLit("a")), Slots: []Slot{ownedSlot(str)}}},
+				{&Check{Result: 2, Expr: greater(call("MkStr", ident("x")), strLit("b")), Slots: []Slot{ownedSlot(str)}}},
 			}}},
 			Commit: []Mapping{{Target: heapLocal("s", str), Outcome: OutcomeRef{Outcome: 0}, OnSkip: KeepOnSkip}},
 		}, [][]Transfer{{Move}}, Releases{Tested: []OutcomeRef{{Outcome: 1}}, Skipped: []OutcomeRef{{Outcome: 2}}, Replaced: []string{"s"}}},
+		{"a first of two slots takes each slot from either side, the aligned one too", alignFirstPlan(),
+			[][]Transfer{{Store, Store}, {Store, Store}}, Releases{}},
+		{"a gate releases every slot its check built", &AssignPlan{
+			Head: Head{Label: "assign g", Source: `g = PairStr(3, 1) > PairStr(2, 0) "match"`},
+			Execute: []Node{
+				&Check{Result: 0, Expr: greater(tuple("PairStr", 3, 1), tuple("PairStr", 2, 0)), Slots: []Slot{ownedSlot(str), ownedSlot(str)}},
+				&Gate{Cond: 0, Body: []Node{&Eval{Result: 1, Expr: strLit("match"), Slots: []Slot{unmanagedSlot(str)}}}},
+			},
+			Commit: []Mapping{{Target: Target{Kind: LocalTarget, Name: "g", Type: str, TypeOwnsHeap: true, Fresh: true}, Outcome: OutcomeRef{Outcome: 1}, OnSkip: ZeroOnSkip}},
+		}, [][]Transfer{{Copy}}, Releases{Tested: []OutcomeRef{{Outcome: 0, Slot: 0}, {Outcome: 0, Slot: 1}}}},
+		{"a fallback's call releases each slot it built where no slot needed it", unneededPlan(),
+			[][]Transfer{{Move, Move}, {Move, Move}}, Releases{
+				Skipped:  []OutcomeRef{{Outcome: 1, Slot: 0}, {Outcome: 1, Slot: 1}},
+				Unneeded: []OutcomeRef{{Outcome: 2, Slot: 0}, {Outcome: 2, Slot: 1}},
+			}},
+		{"a discarded slot is released wherever it was built, needed or not", discardedUnneededPlan(),
+			[][]Transfer{{Move, Move}, {Store, Store}}, Releases{
+				Skipped:   []OutcomeRef{{Outcome: 1, Slot: 0}},
+				Unneeded:  []OutcomeRef{{Outcome: 2, Slot: 0}},
+				Discarded: []OutcomeRef{{Outcome: 1, Slot: 1}, {Outcome: 2, Slot: 1}},
+			}},
+		{"an operator builds only the slots needed, so none is built unneeded", &AssignPlan{
+			Head: Head{Label: "assign hoA, hoB", Source: `hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || (PairStr(9, 9) ⊕ "?")`},
+			Execute: []Node{&First{Result: 0, Types: []Type{str, str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(tuple("PairStr", 3, 1), tuple("PairStr", 1, 5)), Slots: []Slot{ownedSlot(str), ownedSlot(str)}}},
+				{&Eval{Result: 2, Expr: concat(tuple("PairStr", 9, 9), strLit("?")), Slots: []Slot{ownedSlot(str), ownedSlot(str)}}},
+			}}},
+			Commit: []Mapping{
+				{Target: heapLocal("hoA", str), Outcome: OutcomeRef{Outcome: 0, Slot: 0}},
+				{Target: heapLocal("hoB", str), Outcome: OutcomeRef{Outcome: 0, Slot: 1}},
+			},
+		}, [][]Transfer{{Move, Move}, {Move, Move}}, Releases{
+			Skipped:  []OutcomeRef{{Outcome: 1, Slot: 0}, {Outcome: 1, Slot: 1}},
+			Replaced: []string{"hoA", "hoB"},
+		}},
+		{"a side after a check of one slot runs whole or not at all", &AssignPlan{
+			Head: Head{Label: "assign x, y", Source: "x, y = a > 0 && PairStr(3, 1)"},
+			Execute: []Node{&Last{Result: 0, Types: []Type{str, str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(ident("a"), intLit(0)), Slots: i64Slots(1)}},
+				{&Eval{Result: 2, Expr: tuple("PairStr", 3, 1), Slots: []Slot{ownedSlot(str), ownedSlot(str)}}},
+			}}},
+			Commit: []Mapping{
+				{Target: heapLocal("x", str), Outcome: OutcomeRef{Outcome: 0, Slot: 0}, OnSkip: KeepOnSkip},
+				{Target: heapLocal("y", str), Outcome: OutcomeRef{Outcome: 0, Slot: 1}, OnSkip: KeepOnSkip},
+			},
+		}, [][]Transfer{{Move}, {Move}}, Releases{Replaced: []string{"x", "y"}}},
+		{"a call after a side whose slots yield apart can build a slot no one needs, a check of one slot between", &AssignPlan{
+			Head: Head{Label: "assign x, y", Source: "x, y = Pair(1, 2) > Pair(0, 5) && a > 0 && PairStr(3, 1)"},
+			Execute: []Node{&Last{Result: 0, Types: []Type{str, str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(tuple("Pair", 1, 2), tuple("Pair", 0, 5)), Slots: i64Slots(2)}},
+				{&Check{Result: 2, Expr: greater(ident("a"), intLit(0)), Slots: i64Slots(1)}},
+				{&Eval{Result: 3, Expr: tuple("PairStr", 3, 1), Slots: []Slot{ownedSlot(str), ownedSlot(str)}}},
+			}}},
+			Commit: []Mapping{
+				{Target: heapLocal("x", str), Outcome: OutcomeRef{Outcome: 0, Slot: 0}, OnSkip: KeepOnSkip},
+				{Target: heapLocal("y", str), Outcome: OutcomeRef{Outcome: 0, Slot: 1}, OnSkip: KeepOnSkip},
+			},
+		}, [][]Transfer{{Move}, {Move}}, Releases{
+			Unneeded: []OutcomeRef{{Outcome: 3, Slot: 0}, {Outcome: 3, Slot: 1}},
+			Replaced: []string{"x", "y"},
+		}},
+		{"a call below a selection whose need is partial can build a slot no one needs", &AssignPlan{
+			Head: Head{Label: "assign x, y", Source: `x, y = Pair(1, 2) > Pair(0, 5) && (s > "m" || PairStr(3, 1))`},
+			Execute: []Node{&Last{Result: 0, Types: []Type{str, str}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: greater(tuple("Pair", 1, 2), tuple("Pair", 0, 5)), Slots: i64Slots(2)}},
+				{&First{Result: NoOutcome, Types: []Type{str, str}, Sides: [][]Node{
+					{&Check{Result: 2, Expr: greater(ident("s"), strLit("m")), Slots: []Slot{borrowedSlot(str, "s")}}, &Align{Result: 3, Types: []Type{str, str}, Source: 2}},
+					{&Eval{Result: 4, Expr: tuple("PairStr", 3, 1), Slots: []Slot{ownedSlot(str), ownedSlot(str)}}},
+				}}},
+			}}},
+			Commit: []Mapping{
+				{Target: heapLocal("x", str), Outcome: OutcomeRef{Outcome: 0, Slot: 0}, OnSkip: KeepOnSkip},
+				{Target: heapLocal("y", str), Outcome: OutcomeRef{Outcome: 0, Slot: 1}, OnSkip: KeepOnSkip},
+			},
+		}, [][]Transfer{{Copy, Move}, {Copy, Move}}, Releases{
+			Unneeded: []OutcomeRef{{Outcome: 4, Slot: 0}, {Outcome: 4, Slot: 1}},
+			Replaced: []string{"x", "y"},
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -689,6 +897,7 @@ func TestElaborate(t *testing.T) {
 			}
 			if !slices.Equal(tc.plan.Tested, tc.releases.Tested) ||
 				!slices.Equal(tc.plan.Skipped, tc.releases.Skipped) ||
+				!slices.Equal(tc.plan.Unneeded, tc.releases.Unneeded) ||
 				!slices.Equal(tc.plan.Discarded, tc.releases.Discarded) ||
 				!slices.Equal(tc.plan.Replaced, tc.releases.Replaced) {
 				t.Errorf("releases = %+v, want %+v", tc.plan.Releases, tc.releases)
@@ -892,7 +1101,7 @@ func TestValidateFirstRejects(t *testing.T) {
 	}{
 		{"FirstIDOutOfOrder", func(p *AssignPlan) { firstAt(p, 0).Result = 3 }, "first has result ID 3 where 0 is next; IDs must be dense"},
 		{"SparseSideID", func(p *AssignPlan) { sideEvalAt(p, 0, 1).Result = 5 }, "eval 2 has result ID 5; IDs must be dense"},
-		{"NoType", func(p *AssignPlan) { firstAt(p, 0).Type = nil }, "first %t0 has no type"},
+		{"NoType", func(p *AssignPlan) { firstAt(p, 0).Types = nil }, "first %t0 has no type"},
 		{"OneSide", func(p *AssignPlan) { firstAt(p, 0).Sides = firstAt(p, 0).Sides[:1] }, "first %t0 has 1 sides and needs a fallback"},
 		{"SideWithTwoSlots", func(p *AssignPlan) {
 			sideEvalAt(p, 0, 1).Slots = []Slot{borrowedSlot(str, "h"), borrowedSlot(str, "h")}
@@ -910,7 +1119,7 @@ func TestValidateFirstRejects(t *testing.T) {
 		{"FailedSideNeverReleased", func(p *AssignPlan) { p.Skipped = nil }, "owned outcome %t1 slot 0 is never released where it fails"},
 		{"PolicyOnFirstThatAlwaysYields", func(p *AssignPlan) { p.Commit[0].OnSkip = KeepOnSkip }, "target s = %t0 slot 0 has skip policy keep; its outcome and target require none"},
 		{"NoPolicyOnFirstThatMaySkip", func(p *AssignPlan) {
-			firstAt(p, 0).Sides[1] = &Eval{Result: 2, Expr: read("sarr", 8), Slots: []Slot{ownedSlot(str)}, Checked: true}
+			firstAt(p, 0).Sides[1] = []Node{&Eval{Result: 2, Expr: read("sarr", 8), Slots: []Slot{ownedSlot(str)}, Checked: true}}
 		}, "target s = %t0 slot 0 has skip policy none; its outcome and target require keep"},
 		{"DiscardedFirstWithTransfer", func(p *AssignPlan) {
 			p.Commit[0].Target = Target{Kind: DiscardTarget}
@@ -943,7 +1152,7 @@ func TestValidateFirstSideRejects(t *testing.T) {
 			sideCheckAt(p, 0, 0).Checked = false
 		}, "check %t1 holds a checked access and is not marked checked"},
 		{"CheckSideTypeMismatch", firstCheckPlan, func(p *AssignPlan) {
-			firstAt(p, 0).Type = testType("I64")
+			firstAt(p, 0).Types = []Type{testType("I64")}
 		}, "side %t1 of type Str does not fit first %t0 of type I64"},
 		{"NestedLastBindsOutcome", firstLastPlan, func(p *AssignPlan) {
 			sideLastAt(p, 0, 0).Result = 1
@@ -953,10 +1162,10 @@ func TestValidateFirstSideRejects(t *testing.T) {
 			l.Sides = l.Sides[:1]
 		}, "the last in side 1 of first %t0 has 1 sides and needs a next"},
 		{"NestedLastTypeMismatch", firstLastPlan, func(p *AssignPlan) {
-			firstAt(p, 0).Type = testType("I64")
+			firstAt(p, 0).Types = []Type{testType("I64")}
 		}, "the last in side 1 of type Str does not fit first %t0 of type I64"},
 		{"SparseIDInNestedLast", firstLastPlan, func(p *AssignPlan) {
-			sideLastAt(p, 0, 0).Sides[1].(*Eval).Result = 7
+			sideLastAt(p, 0, 0).Sides[1][0].(*Eval).Result = 7
 		}, "eval 2 has result ID 7; IDs must be dense"},
 		{"SideAfterNestedLast", firstLastPlan, func(p *AssignPlan) {
 			sideEvalAt(p, 0, 1).Result = 9
@@ -968,7 +1177,7 @@ func TestValidateFirstSideRejects(t *testing.T) {
 			p.Commit[0].Outcome.Outcome = NoOutcome
 		}, "commit references unknown outcome %t-1"},
 		{"GateAsSide", firstLastPlan, func(p *AssignPlan) {
-			firstAt(p, 0).Sides[0] = &Gate{Cond: 1}
+			firstAt(p, 0).Sides[0] = []Node{&Gate{Cond: 1}}
 		}, "side 1 of first %t0 is *pir.Gate, which is no eval, check or last"},
 	}
 	for _, tc := range cases {
@@ -1145,7 +1354,7 @@ func TestValidateNestedFirstRejects(t *testing.T) {
 			firstAt(p, 0).Sides = firstAt(p, 0).Sides[:1]
 		}, "first %t0 has 1 sides and needs a fallback"},
 		{"ConditionCannotFail", firstGatePlan, func(p *AssignPlan) {
-			firstAt(p, 0).Sides[1] = &Eval{Result: 2, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}
+			firstAt(p, 0).Sides[1] = []Node{&Eval{Result: 2, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}}
 		}, "first %t0 cannot fail, so the gate that takes it would never reject"},
 		{"TestedConditionNeverReleased", firstGatePlan, func(p *AssignPlan) { p.Tested = nil }, "owned outcome %t1 slot 0, which is only tested, is never released"},
 		{"ValueIDRepeatsASide", firstGatePlan, func(p *AssignPlan) { p.Gate().Body[0].(*Eval).Result = 2 }, "eval 3 has result ID 2; IDs must be dense"},
@@ -1157,29 +1366,29 @@ func TestValidateNestedFirstRejects(t *testing.T) {
 			f.Sides = f.Sides[1:]
 		}, "the first in side 1 of last %t0 has 1 sides and needs a fallback"},
 		{"TestedFirstCannotFail", testedFirstPlan, func(p *AssignPlan) {
-			lastFirstAt(p, 0, 0).Sides[1] = &Eval{Result: 2, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}
+			lastFirstAt(p, 0, 0).Sides[1] = []Node{&Eval{Result: 2, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}}
 		}, "the first in side 1 of last %t0 cannot fail, so the next after it would always run"},
 		{"TestedSideEndsInEvalThatCannotFail", testedFirstPlan, func(p *AssignPlan) {
-			lastFirstAt(p, 0, 0).Sides[1] = &Last{Result: NoOutcome, Type: str, Sides: []Node{
-				&Check{Result: 2, Expr: greater(call("MkStr", ident("b")), strLit("a")), Slots: []Slot{ownedSlot(str)}},
-				&Eval{Result: 3, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}},
-			}}
-			lastAt(p, 0).Sides[1].(*Eval).Result = 4
+			lastFirstAt(p, 0, 0).Sides[1] = []Node{&Last{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 2, Expr: greater(call("MkStr", ident("b")), strLit("a")), Slots: []Slot{ownedSlot(str)}}},
+				{&Eval{Result: 3, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}},
+			}}}
+			lastAt(p, 0).Sides[1][0].(*Eval).Result = 4
 		}, "eval %t3 is only tested and cannot fail, so it decides nothing"},
 		{"SideAfterNestedFirst", testedFirstPlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[1].(*Eval).Result = 2
+			lastAt(p, 0).Sides[1][0].(*Eval).Result = 2
 		}, "eval 3 has result ID 2; IDs must be dense"},
 		{"TestedEvalNeverReleased", testedFirstPlan, func(p *AssignPlan) {
 			p.Tested = p.Tested[1:]
 		}, "owned outcome %t1 slot 0, which is only tested, is never released"},
 		{"FinalFirstOfAnotherType", finalFirstPlan, func(p *AssignPlan) {
-			lastAt(p, 0).Type = testType("I64")
-		}, "the first in side 2 of last %t0 has type Str, which does not fit the last's type I64"},
+			lastAt(p, 0).Types = []Type{testType("I64")}
+		}, "the first in side 2 of type Str does not fit last %t0 of type I64"},
 		{"TransferPerSideOfFinalFirst", finalFirstPlan, func(p *AssignPlan) {
 			p.Commit[0].Transfers = []Transfer{Move}
 		}, "has 1 transfers for the 2 nodes that can supply it"},
 		{"LastAsSideOfLast", finalFirstPlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[1] = &Last{Result: NoOutcome, Type: str}
+			lastAt(p, 0).Sides[1] = []Node{&Last{Result: NoOutcome, Types: []Type{str}}}
 		}, "side 2 of last %t0 is *pir.Last, which is no check, eval or first"},
 	}
 	for _, tc := range cases {
@@ -1325,17 +1534,15 @@ func TestValidateGateRejects(t *testing.T) {
 		{"GateEvalUnvalidated", func(p *AssignPlan) {
 			p.Execute[0] = &Eval{Result: 0, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}}
 		}, "eval %t0 holds a checked access and is not marked checked"},
-		{"GateEvalWithTwoSlots", func(p *AssignPlan) {
+		{"GateEvalSecondSlotNeverReleased", func(p *AssignPlan) {
 			p.Execute[0] = &Eval{Result: 0, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str), ownedSlot(str)}, Checked: true}
-		}, "gate condition %t0 has 2 slots"},
+		}, "owned outcome %t0 slot 1, which is only tested, is never released"},
 		{"GateInsideGate", func(p *AssignPlan) { p.Gate().Body = []Node{&Gate{Cond: 0, Body: p.Gate().Body}} }, "unknown execute node *pir.Gate"},
 		{"EmptyRegion", func(p *AssignPlan) { p.Gate().Body = nil }, "gate admits an empty region"},
 		{"GateTakesAnotherOutcome", func(p *AssignPlan) { p.Gate().Cond = 1 }, "gate takes %t1 where its condition binds %t0"},
 		{"SparseCheckID", func(p *AssignPlan) { p.Execute[0].(*Check).Result = 1 }, "check has result ID 1 where 0 is next; IDs must be dense"},
 		{"ValueIDRepeatsCheck", func(p *AssignPlan) { p.Gate().Body[0].(*Eval).Result = 0 }, "eval 1 has result ID 0; IDs must be dense"},
-		{"CheckWithTwoSlots", func(p *AssignPlan) {
-			p.Condition().(*Check).Slots = []Slot{ownedSlot(str), ownedSlot(str)}
-		}, "check %t0 has 2 slots"},
+		{"CheckWithNoSlots", func(p *AssignPlan) { p.Condition().(*Check).Slots = nil }, "check %t0 has no slots"},
 		{"CheckSlotWithoutType", func(p *AssignPlan) { p.Condition().(*Check).Slots[0].Type = nil }, "check %t0 slot 0 has no type"},
 		{"CheckAccessNotChecked", func(p *AssignPlan) { p.Condition().(*Check).Checked = false }, "check %t0 holds a checked access and is not marked checked"},
 		{"MappedCheck", func(p *AssignPlan) { p.Commit[0].Outcome.Outcome = 0 }, "commit references unknown outcome %t0"},
@@ -1414,35 +1621,35 @@ func TestValidateLastRejects(t *testing.T) {
 		wantErr string
 	}{
 		{"SparseID", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Result = 1 }, "last has result ID 1 where 0 is next; IDs must be dense"},
-		{"NoType", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Type = nil }, "last %t0 has no type"},
+		{"NoType", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Types = nil }, "last %t0 has no type"},
 		{"OneSide", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides = lastAt(p, 0).Sides[1:] }, "last %t0 has 1 sides and needs a next"},
 		{"TestedEvalCannotFail", lastValuePlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[0] = &Eval{Result: 1, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}
+			lastAt(p, 0).Sides[0] = []Node{&Eval{Result: 1, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}}
 		}, "eval %t1 is only tested and cannot fail, so it decides nothing"},
 		{"TestedEvalWithTwoSlots", lastValuePlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[0] = &Eval{Result: 1, Expr: read("sarr", 1), Slots: []Slot{ownedSlot(str), ownedSlot(str)}, Checked: true}
+			lastAt(p, 0).Sides[0] = []Node{&Eval{Result: 1, Expr: read("sarr", 1), Slots: []Slot{ownedSlot(str), ownedSlot(str)}, Checked: true}}
 		}, "side %t1 of last %t0 has 2 slots"},
-		{"SideIsNoCheckEvalOrFirst", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides[0] = &Gate{} }, "side 1 of last %t0 is *pir.Gate, which is no check, eval or first"},
-		{"CheckSideUnvalidated", lastValuePlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[0].(*Check).Slots = []Slot{ownedSlot(str), ownedSlot(str)}
-		}, "check %t1 has 2 slots"},
-		{"FinalEvalUnvalidated", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides[1].(*Eval).Checked = false }, "eval %t2 holds a checked access and is not marked checked"},
+		{"SideIsNoCheckEvalOrFirst", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides[0] = []Node{&Gate{}} }, "side 1 of last %t0 is *pir.Gate, which is no check, eval or first"},
+		{"TestedCheckOfAnotherCount", lastValuePlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[0][0].(*Check).Slots = []Slot{ownedSlot(str), ownedSlot(str)}
+		}, "side %t1 of last %t0 has 2 slots, and the last has 1"},
+		{"FinalEvalUnvalidated", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides[1][0].(*Eval).Checked = false }, "eval %t2 holds a checked access and is not marked checked"},
 		{"FinalEvalWithTwoSlots", lastValuePlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[1].(*Eval).Slots = []Slot{ownedSlot(str), ownedSlot(str)}
+			lastAt(p, 0).Sides[1][0].(*Eval).Slots = []Slot{ownedSlot(str), ownedSlot(str)}
 		}, "side %t2 of last %t0 has 2 slots"},
-		{"FinalEvalOfAnotherType", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides[1].(*Eval).Slots[0].Type = testType("I64") }, "side %t2 of type I64 does not fit last %t0 of type Str"},
+		{"FinalEvalOfAnotherType", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides[1][0].(*Eval).Slots[0].Type = testType("I64") }, "side %t2 of type I64 does not fit last %t0 of type Str"},
 		{"MappedSide", lastValuePlan, func(p *AssignPlan) { p.Commit[0].Outcome.Outcome = 2 }, "commit references %t2, which sits inside last %t0, whose outcome a mapping takes instead"},
 		{"SlotOutOfRange", lastValuePlan, func(p *AssignPlan) { p.Commit[0].Outcome.Slot = 1 }, "commit references %t0 slot 1 out of range"},
 		{"NoPolicy", lastValuePlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[1] = &Eval{Result: 2, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}
+			lastAt(p, 0).Sides[1] = []Node{&Eval{Result: 2, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}}
 			p.Commit[0].Transfers, p.Skipped = []Transfer{Copy}, nil
 			p.Commit[0].OnSkip = NoSkipPolicy
 		}, "target s = %t0 slot 0 has skip policy none; its outcome and target require keep"},
 		{"TestedSideNeverReleased", lastValuePlan, func(p *AssignPlan) { p.Tested = nil }, "owned outcome %t1 slot 0, which is only tested, is never released"},
 		{"ConditionEndsInEvalThatCannotFail", lastGatePlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[1] = &Eval{Result: 2, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}
+			lastAt(p, 0).Sides[1] = []Node{&Eval{Result: 2, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}}
 		}, "eval %t2 is only tested and cannot fail, so it decides nothing"},
-		{"ConditionOfAnotherType", lastGatePlan, func(p *AssignPlan) { lastAt(p, 0).Type = testType("I64") }, "side %t2 of type Str does not fit last %t0 of type I64"},
+		{"ConditionOfAnotherType", lastGatePlan, func(p *AssignPlan) { lastAt(p, 0).Types = []Type{testType("I64")} }, "side %t2 of type Str does not fit last %t0 of type I64"},
 		{"ConditionUnvalidated", lastGatePlan, func(p *AssignPlan) { lastAt(p, 0).Sides = lastAt(p, 0).Sides[:1] }, "last %t0 has 1 sides and needs a next"},
 		{"GateTakesASide", lastGatePlan, func(p *AssignPlan) { p.Gate().Cond = 2 }, "gate takes %t2 where its condition binds %t0"},
 		{"ValueIDRepeatsASide", lastGatePlan, func(p *AssignPlan) { p.Gate().Body[0].(*Eval).Result = 2 }, "eval 3 has result ID 2; IDs must be dense"},
@@ -2027,4 +2234,205 @@ func renderDiscardedPair(t *testing.T, slots []Slot) string {
 		t.Fatalf("plan rejected: %v", err)
 	}
 	return p.Render(true)
+}
+
+// Plan §4, §14: the slots a side of a selection has, and the align and the
+// all that repeat or fold them, each rule broken on one of the plans of
+// several slots.
+func TestValidateSlotsRejects(t *testing.T) {
+	i64, f64 := testType("I64"), testType("F64")
+	cases := []struct {
+		name    string
+		plan    func() *AssignPlan
+		mutate  func(*AssignPlan)
+		wantErr string
+	}{
+		{"SideOfAnotherCount", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[0][0].(*Check).Slots = i64Slots(3)
+		}, "side %t1 of first %t0 has 3 slots, and the first has 2"},
+		{"OneSlotSideWithoutAlign", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[1] = firstAt(p, 0).Sides[1][:1]
+		}, "side %t2 of first %t0 has 1 slots, and the first has 2"},
+		{"AlignOfOneType", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[1][1].(*Align).Types = []Type{i64}
+		}, "align %t3 has 1 types, and repeats a slot over several"},
+		{"AlignOverSeveralSlots", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[1][0].(*Eval).Slots = i64Slots(2)
+		}, "align %t3 repeats %t2, which has 2 slots"},
+		{"AlignNamesAnotherNode", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[1][1].(*Align).Source = 1
+		}, "align %t3 names %t1, and the node before it binds %t2"},
+		{"AlignBeforeItsSource", alignFirstPlan, func(p *AssignPlan) {
+			side := firstAt(p, 0).Sides[1]
+			side[0], side[1] = side[1], side[0]
+		}, "side %t2 of first %t0 holds 2 nodes, and only an align or an all names the node before it"},
+		{"AlignOfAnotherType", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[1][1].(*Align).Types = []Type{f64, f64}
+		}, "align %t3 of type F64, F64 does not fit %t2 of type I64"},
+		{"AlignIDOutOfOrder", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[1][1].(*Align).Result = 5
+		}, "align has result ID 5 where 3 is next"},
+		{"AllInFirst", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[0] = append(firstAt(p, 0).Sides[0], &All{Result: 2, Source: 1})
+		}, "side %t1 of first %t0 ends with an all, and only a side before a next in the last a gate takes folds"},
+		{"MappedSlotOutOfRange", alignFirstPlan, func(p *AssignPlan) { p.Commit[1].Outcome.Slot = 2 }, "commit references %t0 slot 2 out of range"},
+		{"AlignOnTestedSide", alignLastPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[0] = []Node{
+				&Check{Result: 1, Expr: greater(ident("a"), intLit(2)), Slots: i64Slots(1)},
+				&Align{Result: 2, Types: []Type{i64, i64}, Source: 1},
+			}
+		}, "side %t1 of last %t0 ends with an align, and only a side that pairs repeats a slot"},
+		{"AllInValueLast", alignLastPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[0] = append(lastAt(p, 0).Sides[0], &All{Result: 2, Source: 1})
+		}, "side %t1 of last %t0 ends with an all, and only a side before a next in the last a gate takes folds"},
+		{"TestedSideOfAnotherCount", alignLastPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[0][0].(*Check).Slots = i64Slots(3)
+		}, "side %t1 of last %t0 has 3 slots, and the last has 2"},
+		{"BareSideBeforeNext", gateListPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[0] = lastAt(p, 0).Sides[0][:1]
+		}, "side %t1 of last %t0 has 2 slots before a next, and no all folds them into one bit"},
+		{"BareSideOfTheFinalCountBeforeNext", gateListPlan, func(p *AssignPlan) {
+			l := lastAt(p, 0)
+			l.Types = []Type{i64, i64}
+			l.Sides = [][]Node{l.Sides[0][:1], {&Check{Result: 2, Expr: greater(tuple("Pair", 1, 2), tuple("Pair", 0, 5)), Slots: i64Slots(2)}}}
+		}, "side %t1 of last %t0 has 2 slots before a next, and no all folds them into one bit"},
+		{"AllOverOneSlot", gateListPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[0][0].(*Check).Slots = i64Slots(1)
+		}, "all %t2 folds %t1, which has 1 slot, already one bit"},
+		{"AllOverSourceThatCannotFail", gateListPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[0][0] = &Eval{Result: 1, Expr: tuple("Pair", 1, 2), Slots: i64Slots(2)}
+		}, "all %t2 folds %t1, which cannot fail, so the next after it would always run"},
+		{"AllNamesAnotherNode", gateListPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[0][1].(*All).Source = 0
+		}, "all %t2 names %t0, and the node before it binds %t1"},
+		{"NamedFirstBindsNone", alignedFirstPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[1][0].(*First).Result = NoOutcome
+		}, "the first in side 2 of last %t0 binds no outcome, and the node after it names it"},
+		{"UnneededSlotNeverReleased", unneededPlan, func(p *AssignPlan) {
+			p.Unneeded = p.Unneeded[:1]
+		}, "owned outcome %t2 slot 1 is never released where its node built it and it was not needed"},
+		{"UnneededDropOfCheckedSlot", unneededPlan, func(p *AssignPlan) {
+			p.Unneeded = append(p.Unneeded, OutcomeRef{Outcome: 1})
+		}, "unneeded drop of %t1 slot 0, which is not an owned slot a binding takes that its node builds with others it may need"},
+		{"UnneededDroppedTwice", unneededPlan, func(p *AssignPlan) {
+			p.Unneeded = append(p.Unneeded, OutcomeRef{Outcome: 2})
+		}, "unneeded %t2 slot 0 dropped twice"},
+		{"SkipDropOfAnotherSlot", unneededPlan, func(p *AssignPlan) {
+			p.Skipped = append(p.Skipped, OutcomeRef{Outcome: 1, Slot: 2})
+		}, "skip-path drop of %t1 slot 2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := tc.plan()
+			Elaborate(p)
+			tc.mutate(p)
+			err := Validate(p, sameSpelling)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+// Plan §12: a check, a first and a last list their slots' types, a mapping
+// selects one slot of an outcome of several, an align repeats the node before
+// it with no ownership word, and an all folds one with no type. A release
+// names the slot it frees, and one built where no slot needed it says so.
+func TestRenderSlots(t *testing.T) {
+	var want string
+	alignFirst := alignFirstPlan()
+	Elaborate(alignFirst)
+	want = `assign x, y
+    source
+        x, y = Pair(1, 2) > Pair(0, 5) || G(7)
+
+    execute
+        %t0 =
+            first I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+            fallback
+                %t2 = eval I64 G(7)
+                %t3 = align I64, I64 %t2
+
+    commit
+        x = %t0#0
+        y = %t0#1
+`
+	if got := alignFirst.Render(true); got != want {
+		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+
+	alignedFirst := alignedFirstPlan()
+	Elaborate(alignedFirst)
+	want = `assign x, y
+    source
+        x, y = Pair(1, 2) > Pair(5, 0) && (1 > 2 || G(7))
+
+    execute
+        %t0 =
+            last I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(5, 0)
+            next
+                %t2 =
+                    first I64
+                        %t3 = check I64 1 > 2
+                    fallback
+                        %t4 = eval I64 G(7)
+                %t5 = align I64, I64 %t2
+
+    commit
+        x = %t0#0 [on-skip=keep]
+        y = %t0#1 [on-skip=keep]
+`
+	if got := alignedFirst.Render(false); got != want {
+		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+
+	gateList := gateListPlan()
+	Elaborate(gateList)
+	want = `assign h
+    source
+        h = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 5, 2) 7
+
+    execute
+        %t0 =
+            last I64, I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 1)
+                %t2 = all %t1
+            next
+                %t3 = check I64, I64, I64 Triple(1, 2, 3) > Triple(0, 5, 2)
+        gate %t0
+            %t4 = eval I64 7
+
+    commit
+        h = %t4 [on-skip=keep]
+`
+	if got := gateList.Render(false); got != want {
+		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+
+	unneeded := unneededPlan()
+	Elaborate(unneeded)
+	want = `assign hoA, hoB
+    source
+        hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
+
+    execute
+        %t0 =
+            first Str, Str
+                %t1 = check owned Str, owned Str PairStr(3, 1) > PairStr(1, 5)
+            fallback
+                %t2 = eval owned Str, owned Str PairStr(9, 9)
+
+    commit
+        hoA = %t0#0 [move]
+        hoB = %t0#1 [move]
+        drop %t1#0 [on-fallback]
+        drop %t1#1 [on-fallback]
+        drop %t2#0 [unneeded]
+        drop %t2#1 [unneeded]
+`
+	if got := unneeded.Render(true); got != want {
+		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
 }

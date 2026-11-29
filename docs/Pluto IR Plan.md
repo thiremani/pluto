@@ -187,7 +187,8 @@ machinery's last consumer is gone.
 | `last` | Run its sides in order while each yields, and take the final one's value: the `&&`, in value position or over a gate's conditions, a chain of them as one list however it is grouped |
 | `next` | Lazily evaluate the next side of a `last`, where the side before it yielded |
 | `map` | Apply ordinary expression work to yielded child outcomes |
-| `align` | Apply explicit slot, zip-min, or broadcast alignment |
+| `align` | Apply explicit slot, zip-min, or broadcast alignment: repeat a side of one slot over its selection's several (§12) |
+| `all` | Fold a node's slots into one bit, set where every slot yielded: a side of several slots before a `next` in the `last` a gate takes (§12) |
 | `yield` | Produce a value from the current value or cell region |
 | `skip` | Produce no value; the failure propagates to the nearest resolving region |
 | `continue` | Reject the rest of one range iteration |
@@ -731,6 +732,23 @@ schema) nor assignment compatibility (`StrG` into `StrH`, an empty-array
 reset). Validation applies the compiler's directional binding-compatibility
 relation, not this spelling: both string flavours display as `Str`, and
 `StrG` into `StrH` is admitted and shown as a copy.
+
+A condition of several slots prints as an eval does (Step 6's seventh slice,
+decided 2026-11-29): a `check`, `first` or `last` lists each slot's type,
+`%t0 = check I64, I64 Pair(1, 2) > Pair(0, 5)` and `first I64, I64`, and a
+mapping or a release names one slot of any outcome of several with `#N`,
+`x = %t0#1` and `drop %t1#0 [on-fallback]`. A side is a region whose last
+node is its value. A side of one slot that pairs with several, as each side of
+a `first` and a `last`'s final side do, ends with `%t3 = align I64, I64 %t2`,
+which repeats the one slot of the node just before it; building nothing, it
+prints no ownership word, and transfers and releases name the node it repeats.
+In the `last` a gate takes, a side of several slots before a `next` ends with
+`%t2 = all %t1`, the first line that binds a result and prints no type, having
+no value: one bit, set where every slot of the node before it yielded. A
+`first` or a `last` that an `align` or an `all` names binds the outcome it
+names. A slot a node built with its others where no slot needed it is released
+by `drop %t2#0 [unneeded]`, after the `[on-skip]` and `[on-fallback]` releases
+and before the discarded and replaced ones.
 
 The renderer covers exactly the node kinds the router admits and rejects any
 other as an ICE, so each step that widens the router adds the renderer and
@@ -1732,9 +1750,11 @@ and at run time by `array/oob_fallback`.
   every operator's operands, a comparison's included, as the spine narrows
   arithmetic's, and a slot need excluded still compiles there, under its
   slot's failed mark, so its work never stops the program. `logical_ops`'s
-  `NeedThroughComparison` pins the acceptance tests on legacy lowering, which
-  PIR's plans of several slots are planned to replace in the slice's later
-  parts. `NeedComparisonOperands` pins a right operand narrowed by its left one,
+  `NeedThroughComparison` pins the acceptance tests on legacy lowering. The
+  slice's second part plans conditions of several slots, which follow the rule
+  in PIR, and its third part is planned to plan the acceptance tests too, whose
+  `||` sits inside a comparison's operand. `NeedComparisonOperands` pins a
+  right operand narrowed by its left one,
   `NeedCallArgOperands` an operand narrowed inside a call argument, where
   legacy lowering once ran the fallback, `NeedRepeatedInComparison` a one-slot
   side repeated into a comparison's operand, which is needed whole,
@@ -2232,6 +2252,93 @@ and `TestValidateLastRejects`, and at run time by `cond/logical_ops`
 (`ReadGate`, `ReadConjunct`, `ReadAndLeft`, `ReadPairAndLeft`,
 `ReadEndsTestedOr`, `RangedReadGate`, `PrintReadAnd`) and `array/cond_accum`
 (`SelectionGuards`, `SelectionPastEnd`, `SelectionFromMissingRow`).
+
+**Seventh slice, second part landed — conditions of several slots.**
+`x, y = Pair(1, 2) > Pair(0, 5) || G(7)`, `g = Pair(1, 2) > Pair(0, 1) 7`,
+`h = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 5, 2) 7` and
+`hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)` compile and plan
+(matrix rows 15, 19, 20). A check, a first, a last and a gate's condition may
+hold several slots, each yielding on its own, and a slot's work runs only where
+its context needs it. The slice's first part made legacy lowering pass need
+through a comparison's operands (the need bullet above); this part makes the
+plans of several slots follow the same rule (decided 2026-11-29).
+
+```text
+assign x, y
+    source
+        x, y = Pair(1, 2) > Pair(0, 5) || G(7)
+
+    execute
+        %t0 =
+            first I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+            fallback
+                %t2 = eval I64 G(7)
+                %t3 = align I64, I64 %t2
+
+    commit
+        x = %t0#0
+        y = %t0#1
+```
+
+Each side of a `first`, and a `last`'s final side, has the selection's slots,
+and one of a single slot ends with an `align` that repeats it: above, `G(7)`
+runs once, for the slot the check left empty, and that slot takes its value. A
+`last`'s earlier side of one slot gates every slot with its one bit. A gate
+folds the outcome it takes, admitting where every slot yielded. In its `&&`
+list, a side of several slots before a `next` ends with `%t2 = all %t1`, so the
+next side runs only where the whole side held, and the list's `last` is the
+ordinary `&&` over one-bit sides; an `&&` inside a gate's `||` is the operator
+and pairs slots.
+
+The lowerer derives each node's need, a bit per slot, from where the node
+sits: a value or a gate's condition needs every slot, a later side of a `first`
+the needed slots still empty, and a later side of a `last` those that held so
+far. A node of one slot runs whole wherever some slot is needed, and so does a
+call, which builds its slots together. An operator over several slots runs its
+leaves whole, once, in source order under its bounds guard, and each needed
+slot's work on that slot's own path, so
+`p, q = (Pair(1, 1) > Pair(m, n)) && (Pair(a, a) ÷ Pair(n, 1))` divides only
+the slots whose check held, and a zero divisor in the other never stops the
+program, while a read past the end still stops a call after it in the same
+node. A slot yields only where it was needed. A node whose every slot is
+needed compiles as before, through the expression compiler, and every plan of
+one slot keeps its text and its IR.
+
+A slot is released where it was built: wherever its node ran, for a call, and
+where the slot ran, for an operator. A call that built a slot no slot needed
+releases it with `drop %t2#0 [unneeded]`, where the call ran and the slot did
+not; elaboration derives one only for an eval whose top is a call, or a check
+whose left operand is one, under a need that can be partial, after a side whose
+slots yield apart or below a selection whose need is. A slot that is only
+tested, or mapped to `_`, is released wherever it was built, with a plain
+`drop`.
+
+Over the fixtures as they stood after the first part, 81 statements plan that
+did not (46 in `cond/logical_ops`, 32 in `cond/value_cond_expr` and 3 in
+`numeric/divide_checked`), and every other plan's text, and every other
+program's machine code and pre-optimization IR, are unchanged. With the router
+held to the shapes it admitted before, all 89 executables and 104 IR files are
+byte-identical.
+
+Staying legacy: a comparison with a mask slot (`r, n = Mix(2) > Mix(1)`), a
+chain, a condition in a call argument (`ioA, ioB = Pair(0 > 2 || 7, 9) >
+Pair(1, 1)`) or under an operator at a value's top, prints and literal cells,
+ranged statements, a repeated side of one slot that supplies an owned value
+(`x, y = A || MkStr(7)`), a comparison of several slots whose left operand is
+one owned slot (`hlA, hlB = MkStr(4) > Pair("a", "z")`), and an `||` or `&&`
+inside a comparison's operand, which the slice's third part is planned to plan.
+The sixth slice's `p, q = (Pair(1, 2) + arr[0]) && 7` now plans.
+
+Pinned by `TestPlanGoldenSlots`, `TestPlanSlotWorkRunsWhereNeeded`,
+`TestPlanReleasesUnneededSlotWhereItsNodeRanAlone` and
+`TestPlanRouterRejections` (`gp, gs`, `gm`, `ld, le`, `fm, fn`, `rm, rn`,
+`bo, bp` and `vo, vp` plan; `mk, ml`, `ro, rp`, `hl, hm`, `io, iz` and
+`op, oq` do not), on hand-built plans by `pir`'s `TestValidateAccepts`,
+`TestElaborate`, `TestValidateSlotsRejects` and `TestRenderSlots`, and at run
+time, with leak checks, by `cond/logical_ops` (`GatePairsInOr`,
+`NeedReadBeforeCall` and the need blocks) and `cond/value_cond_expr`
+(`HeapTupleOr`, `HeapTupleOrDiscard` and `HeapTupleOrCombine`).
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

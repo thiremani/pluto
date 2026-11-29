@@ -133,6 +133,7 @@ NeedOrInAnd: 1 9
 NeedAndInOr: 1 9
 NeedGateGrouping: 3 3
 NeedGateAndGrouping: 4 4
+GatePairsInOr: 7
 called 2
 called 3
 NeedRanged: 3 9
@@ -145,6 +146,7 @@ called 7
 NeedRepeatedInComparison: 9 27
 NeedNestedComparison: 9 9
 NeedSkipsDivide: 8 2
+NeedReadBeforeCall: 9 9
 called 1
 called 2
 NeedCallArgs: 2 9

@@ -956,6 +956,16 @@ hoD = "old" ⊕ "D"
 hoC, hoD = PairStr(1, 1) > PairStr(5, 5) || PairStr(7, 7)
 "HeapTupleOrBothFallback: -hoC -hoD"
 
+# The fallback runs only for the slot the check leaves empty, yet its call
+# builds the discarded slot's string too, which is released (leak-checked).
+_, hoE = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
+"HeapTupleOrDiscard: -hoE"
+
+# An operator over the fallback's call builds only the slot that needs it,
+# and both strings the call built are released (leak-checked).
+hoF, hoG = PairStr(3, 1) > PairStr(1, 5) || (PairStr(9, 9) ⊕ "?")
+"HeapTupleOrCombine: -hoF -hoG"
+
 # A single fallback repeats to every slot that needs it, and its call runs
 # once; only the second slot needs it here.
 rpA, rpB = Pair(2, 4) > Pair(1, 5) || Loud(-1)

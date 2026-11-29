@@ -31,28 +31,25 @@ func Validate(p *AssignPlan, compatible func(target, outcome Type) bool) error {
 			if err := validateEval(p.Label, next, n); err != nil {
 				return err
 			}
-			slots += len(n.Slots)
 		case *Check:
 			if err := validateCheck(p.Label, next, n); err != nil {
 				return err
 			}
-			slots++
 		case *First:
 			if err := validateFirst(p.Label, next, n, compatible); err != nil {
 				return err
 			}
-			slots++
 		case *Last:
 			if err := validateDense(p.Label, "last", n.Result, next); err != nil {
 				return err
 			}
-			if err := validateLast(p.Label, fmt.Sprintf("last %%t%d", next), next+1, n, compatible); err != nil {
+			if err := validateLast(p.Label, fmt.Sprintf("last %%t%d", next), next+1, n, false, compatible); err != nil {
 				return err
 			}
-			slots++
 		default:
 			return fmt.Errorf("plan %s: unknown execute node %T", p.Label, node)
 		}
+		slots += SlotCount(node)
 		next += Outcomes(node)
 	}
 
@@ -83,11 +80,11 @@ func Validate(p *AssignPlan, compatible func(target, outcome Type) bool) error {
 }
 
 // validateGate checks what a gated plan's execute region holds beside its
-// values: one condition, then the gate that takes it and admits a region. The
-// condition is a check, a last, a first or an eval of one slot, which the gate
-// only tests, and it can fail, or the gate would never reject; validateTested
-// holds an eval to that. It returns the outcome ID the values start at. A gate
-// anywhere else is no value, and the values' own validation rejects it.
+// values: one condition — a check, a last, a first or an eval of any slots,
+// which can fail, or the gate would never reject (validateTested holds an eval
+// to that) — then the gate that takes it and admits a region. It returns the
+// outcome ID the values start at. A gate anywhere else is no value, and the
+// values' own validation rejects it.
 func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (int, error) {
 	gate := p.Gate()
 	if gate == nil {
@@ -108,14 +105,11 @@ func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (i
 		if err := validateEval(p.Label, 0, cond); err != nil {
 			return 0, err
 		}
-		if len(cond.Slots) != 1 {
-			return 0, fmt.Errorf("plan %s: gate condition %%t0 has %d slots", p.Label, len(cond.Slots))
-		}
 	case *Last:
 		if err := validateDense(p.Label, "last", cond.Result, 0); err != nil {
 			return 0, err
 		}
-		if err := validateLast(p.Label, "last %t0", 1, cond, compatible); err != nil {
+		if err := validateLast(p.Label, "last %t0", 1, cond, true, compatible); err != nil {
 			return 0, err
 		}
 	case *First:
@@ -151,14 +145,14 @@ func (p *AssignPlan) validateTested() error {
 	return nil
 }
 
-// validateCheck checks a check whose outcome is id: one well-formed slot, and
-// a checked bit that matches its operands.
+// validateCheck checks a check whose outcome is id: well-formed slots, at
+// least one, and a checked bit that matches its operands.
 func validateCheck(plan string, id int, ch *Check) error {
 	if err := validateDense(plan, "check", ch.Result, id); err != nil {
 		return err
 	}
-	if len(ch.Slots) != 1 {
-		return fmt.Errorf("plan %s: check %%t%d has %d slots", plan, id, len(ch.Slots))
+	if len(ch.Slots) == 0 {
+		return fmt.Errorf("plan %s: check %%t%d has no slots", plan, id)
 	}
 
 	node := fmt.Sprintf("check %%t%d", id)
@@ -177,14 +171,29 @@ func validateDense(plan, word string, id OutcomeID, next int) error {
 	return nil
 }
 
+// sideRole is how a side's slots meet those of its selection.
+type sideRole int
+
+const (
+	// pairs is a side of a first or a last's final side: it has the
+	// selection's slots, and one of one slot repeats it with an align.
+	pairs sideRole = iota
+	// gates is a side before the final one of a value last: it has the
+	// last's slots, or one, which gates every slot.
+	gates
+	// folds is a side before a next in the last a gate takes: it yields one
+	// bit, and one of several slots ends with an all.
+	folds
+)
+
 // validateLast checks a last, named as an error names it, whose sides start
-// at sideStart: at least two sides of one slot each, numbered in execution
-// order, each a check, an eval or a first. Every side before the final one is
-// only tested and can fail, since the next after one that cannot would always
-// run; validateTested holds an eval to that. The final one fits the last's
-// type. A first that is a side binds no outcome.
-func validateLast(plan, name string, sideStart int, l *Last, compatible func(target, outcome Type) bool) error {
-	if l.Type == nil {
+// at sideStart: at least two sides, numbered in execution order. Every side
+// before the final one is only tested and can fail, since the next after one
+// that cannot would always run; validateTested holds an eval to that. Such a
+// side gates the final one, or folds into one bit in the last a gate takes,
+// as gateList says this one is, and the final side pairs with its types.
+func validateLast(plan, name string, sideStart int, l *Last, gateList bool, compatible func(target, outcome Type) bool) error {
+	if len(l.Types) == 0 {
 		return fmt.Errorf("plan %s: %s has no type", plan, name)
 	}
 	if len(l.Sides) < 2 {
@@ -194,42 +203,20 @@ func validateLast(plan, name string, sideStart int, l *Last, compatible func(tar
 	final := len(l.Sides) - 1
 	sideID := sideStart
 	for i, side := range l.Sides {
-		switch n := side.(type) {
-		case *Check:
-			if err := validateCheck(plan, sideID, n); err != nil {
-				return err
-			}
-			if i == final && !compatible(l.Type, n.Slots[0].Type) {
-				return fmt.Errorf("plan %s: side %%t%d of type %s does not fit %s of type %s", plan, sideID, n.Slots[0].Type.String(), name, l.Type.String())
-			}
-		case *Eval:
-			if err := validateEval(plan, sideID, n); err != nil {
-				return err
-			}
-			if len(n.Slots) != 1 {
-				return fmt.Errorf("plan %s: side %%t%d of %s has %d slots", plan, sideID, name, len(n.Slots))
-			}
-			if i == final && !compatible(l.Type, n.Slots[0].Type) {
-				return fmt.Errorf("plan %s: side %%t%d of type %s does not fit %s of type %s", plan, sideID, n.Slots[0].Type.String(), name, l.Type.String())
-			}
-		case *First:
-			nested := fmt.Sprintf("the first in side %d of %s", i+1, name)
-			if n.Result != NoOutcome {
-				return fmt.Errorf("plan %s: %s binds outcome %%t%d, and a side of a last binds none", plan, nested, n.Result)
-			}
-			if err := validateFirstSides(plan, nested, sideID, n, compatible); err != nil {
-				return err
-			}
-			if i < final && !n.MayFail() {
-				return fmt.Errorf("plan %s: %s cannot fail, so the next after it would always run", plan, nested)
-			}
-			if i == final && !compatible(l.Type, n.Type) {
-				return fmt.Errorf("plan %s: %s has type %s, which does not fit the last's type %s", plan, nested, n.Type.String(), l.Type.String())
-			}
-		default:
-			return fmt.Errorf("plan %s: side %d of %s is %T, which is no check, eval or first", plan, i+1, name, side)
+		role := pairs
+		switch {
+		case i < final && gateList:
+			role = folds
+		case i < final:
+			role = gates
 		}
-		sideID += Outcomes(side)
+		if err := validateSide(plan, name, "last", i, sideID, side, role, l.Types, compatible); err != nil {
+			return err
+		}
+		if first, isFirst := sideValue(side).(*First); isFirst && i < final && !first.MayFail() {
+			return fmt.Errorf("plan %s: the first in side %d of %s cannot fail, so the next after it would always run", plan, i+1, name)
+		}
+		sideID += sideOutcomes(side)
 	}
 
 	return nil
@@ -245,11 +232,11 @@ func validateFirst(plan string, id int, f *First, compatible func(target, outcom
 }
 
 // validateFirstSides checks a first, named as an error names it, whose sides
-// start at sideStart: at least two, each yielding one slot that fits its type.
-// A side a fallback follows runs it where it fails, so it must be able to
-// fail, and the last side has nothing to fall back to.
+// start at sideStart: at least two, each pairing with its types. A side a
+// fallback follows runs it where it fails, so it must be able to fail, and
+// the last side has nothing to fall back to.
 func validateFirstSides(plan, name string, sideStart int, f *First, compatible func(target, outcome Type) bool) error {
-	if f.Type == nil {
+	if len(f.Types) == 0 {
 		return fmt.Errorf("plan %s: %s has no type", plan, name)
 	}
 	if len(f.Sides) < 2 {
@@ -258,59 +245,219 @@ func validateFirstSides(plan, name string, sideStart int, f *First, compatible f
 
 	sideID := sideStart
 	for i, side := range f.Sides {
-		if err := validateFirstSide(plan, name, f, i, sideID, side, compatible); err != nil {
+		if err := validateSide(plan, name, "first", i, sideID, side, pairs, f.Types, compatible); err != nil {
 			return err
 		}
-		sideID += Outcomes(side)
+		if i < len(f.Sides)-1 && !sideMayFail(side) {
+			return fmt.Errorf("plan %s: side %%t%d of %s cannot fail, so the fallback after it would never run", plan, sideID, name)
+		}
+		sideID += sideOutcomes(side)
 	}
 	return nil
 }
 
-// validateFirstSide checks side i of f, which an error names first, whose own
-// nodes start at sideID: an eval or a check of one slot fitting the first's
-// type, or a last — an && of its own, which binds no outcome. A side a
-// fallback follows must be able to fail. A message names a side by the
-// outcome it binds, and a nested last by its place.
-func validateFirstSide(plan, first string, f *First, i, sideID int, side Node, compatible func(target, outcome Type) bool) error {
-	name := fmt.Sprintf("side %%t%d", sideID)
-	switch n := side.(type) {
-	case *Eval:
-		if err := validateEval(plan, sideID, n); err != nil {
+// sideOutcomes counts the outcomes a side's nodes bind, as Outcomes counts a
+// node's.
+func sideOutcomes(side []Node) int {
+	total := 0
+	for _, node := range side {
+		total += Outcomes(node)
+	}
+	return total
+}
+
+// validateSide checks side i of a selection that an error names sel, of the
+// kind word, whose nodes start at sideID: a region whose last node is its
+// value, and whose only other node is the one an align repeats or an all
+// folds, just before it. role says how its slots meet types, the selection's.
+func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideRole, types []Type, compatible func(target, outcome Type) bool) error {
+	if len(side) == 0 {
+		return fmt.Errorf("plan %s: side %d of %s is empty", plan, i+1, sel)
+	}
+
+	name := sideName(i, sideID, side[0])
+	switch v := sideValue(side).(type) {
+	case *Align:
+		if role != pairs {
+			return fmt.Errorf("plan %s: %s of %s ends with an align, and only a side that pairs repeats a slot", plan, name, sel)
+		}
+		got, err := validateAlign(plan, sel, word, i, sideID, side, v, compatible)
+		if err != nil {
 			return err
 		}
-		if len(n.Slots) != 1 {
-			return fmt.Errorf("plan %s: %s of %s has %d slots", plan, name, first, len(n.Slots))
+		return validateSideSlots(plan, name, sel, word, got, role, types, compatible)
+	case *All:
+		if role != folds {
+			return fmt.Errorf("plan %s: %s of %s ends with an all, and only a side before a next in the last a gate takes folds", plan, name, sel)
 		}
-		if i < len(f.Sides)-1 && !n.MayFail() {
-			return fmt.Errorf("plan %s: %s of %s cannot fail, so the fallback after it would never run", plan, name, first)
-		}
-		return validateFirstSideType(plan, name, n.Slots[0].Type, first, f, compatible)
-	case *Check:
-		if err := validateCheck(plan, sideID, n); err != nil {
-			return err
-		}
-		return validateFirstSideType(plan, name, n.Slots[0].Type, first, f, compatible)
+		return validateAll(plan, sel, word, i, sideID, side, v, compatible)
+	}
+
+	if len(side) > 1 {
+		return fmt.Errorf("plan %s: %s of %s holds %d nodes, and only an align or an all names the node before it", plan, name, sel, len(side))
+	}
+	got, err := validateSideNode(plan, sel, word, i, sideID, side[0], false, compatible)
+	if err != nil {
+		return err
+	}
+	return validateSideSlots(plan, name, sel, word, got, role, types, compatible)
+}
+
+// sideName is how an error names side i, whose first node is node, bound at
+// id: by that outcome, and a selection, which may bind none, by its place.
+func sideName(i, id int, node Node) string {
+	switch node.(type) {
+	case *First:
+		return fmt.Sprintf("the first in side %d", i+1)
 	case *Last:
-		name = fmt.Sprintf("the last in side %d", i+1)
-		nested := name + " of " + first
-		if n.Result != NoOutcome {
-			return fmt.Errorf("plan %s: %s binds outcome %%t%d, and a side of a first binds none", plan, nested, n.Result)
-		}
-		if err := validateLast(plan, nested, sideID, n, compatible); err != nil {
-			return err
-		}
-		return validateFirstSideType(plan, name, n.Type, first, f, compatible)
+		return fmt.Sprintf("the last in side %d", i+1)
 	}
-	return fmt.Errorf("plan %s: side %d of %s is %T, which is no eval, check or last", plan, i+1, first, side)
+	return fmt.Sprintf("side %%t%d", id)
 }
 
-// validateFirstSideType checks that a side's own type fits that of the first
-// an error names first, whose type names the whole selection.
-func validateFirstSideType(plan, name string, side Type, first string, f *First, compatible func(target, outcome Type) bool) error {
-	if !compatible(f.Type, side) {
-		return fmt.Errorf("plan %s: %s of type %s does not fit %s of type %s", plan, name, side.String(), first, f.Type.String())
+// validateSideSlots checks the slot types got of side name against types,
+// those of the selection sel of the kind word, as role says they meet: a side
+// that pairs has every slot, each fitting its type; one that gates has every
+// slot or one; one that folds has one.
+func validateSideSlots(plan, name, sel, word string, got []Type, role sideRole, types []Type, compatible func(target, outcome Type) bool) error {
+	switch role {
+	case folds:
+		if len(got) != 1 {
+			return fmt.Errorf("plan %s: %s of %s has %d slots before a next, and no all folds them into one bit", plan, name, sel, len(got))
+		}
+		return nil
+	case gates:
+		if len(got) != 1 && len(got) != len(types) {
+			return fmt.Errorf("plan %s: %s of %s has %d slots, and the %s has %d", plan, name, sel, len(got), word, len(types))
+		}
+		return nil
+	}
+
+	if len(got) != len(types) {
+		return fmt.Errorf("plan %s: %s of %s has %d slots, and the %s has %d", plan, name, sel, len(got), word, len(types))
+	}
+	for k := range types {
+		if !compatible(types[k], got[k]) {
+			return fmt.Errorf("plan %s: %s of type %s does not fit %s of type %s", plan, name, typesString(got), sel, typesString(types))
+		}
 	}
 	return nil
+}
+
+// validateSideNode checks node, the value of side i of a selection sel of the
+// kind word, or the node an align or an all there names, as named says, whose
+// outcome is id. It is an eval, a check, or a selection of the other kind,
+// whose sides follow; a selection binds id where an align or an all names it,
+// and none where it is the side's value. It returns the node's slot types.
+func validateSideNode(plan, sel, word string, i, id int, node Node, named bool, compatible func(target, outcome Type) bool) ([]Type, error) {
+	switch n := node.(type) {
+	case *Eval:
+		return slotTypes(n.Slots), validateEval(plan, id, n)
+	case *Check:
+		return slotTypes(n.Slots), validateCheck(plan, id, n)
+	case *First:
+		if word == "first" {
+			break
+		}
+		nested := fmt.Sprintf("the first in side %d of %s", i+1, sel)
+		sideStart, err := validateNestedResult(plan, nested, word, n.Result, id, named)
+		if err != nil {
+			return nil, err
+		}
+		return n.Types, validateFirstSides(plan, nested, sideStart, n, compatible)
+	case *Last:
+		if word == "last" {
+			break
+		}
+		nested := fmt.Sprintf("the last in side %d of %s", i+1, sel)
+		sideStart, err := validateNestedResult(plan, nested, word, n.Result, id, named)
+		if err != nil {
+			return nil, err
+		}
+		return n.Types, validateLast(plan, nested, sideStart, n, false, compatible)
+	}
+
+	kinds := "check, eval or first"
+	if word == "first" {
+		kinds = "eval, check or last"
+	}
+	return nil, fmt.Errorf("plan %s: side %d of %s is %T, which is no %s", plan, i+1, sel, node, kinds)
+}
+
+// validateNestedResult checks the outcome a selection nested in a side of a
+// selection of the kind word binds, which an error names nested: id where an
+// align or an all names it, as named says, and none where it is the side's
+// value. It returns the ID its own sides start at.
+func validateNestedResult(plan, nested, word string, result OutcomeID, id int, named bool) (int, error) {
+	if !named {
+		if result != NoOutcome {
+			return 0, fmt.Errorf("plan %s: %s binds outcome %%t%d, and a side of a %s binds none unless an align or an all names it", plan, nested, result, word)
+		}
+		return id, nil
+	}
+	if result == NoOutcome {
+		return 0, fmt.Errorf("plan %s: %s binds no outcome, and the node after it names it", plan, nested)
+	}
+	return id + 1, validateDense(plan, nested, result, id)
+}
+
+// validateAlign checks an align that ends side i of a selection sel of the
+// kind word, whose nodes start at sideID: it repeats the one slot of the node
+// just before it, the side's only other node, over at least two types, each
+// of which that slot fits. It returns the align's types.
+func validateAlign(plan, sel, word string, i, sideID int, side []Node, a *Align, compatible func(target, outcome Type) bool) ([]Type, error) {
+	source, err := validateNamedSource(plan, sel, word, "align", i, sideID, side, a.Result, a.Source, compatible)
+	if err != nil {
+		return nil, err
+	}
+	if len(source) != 1 {
+		return nil, fmt.Errorf("plan %s: align %%t%d repeats %%t%d, which has %d slots", plan, a.Result, a.Source, len(source))
+	}
+	if len(a.Types) < 2 {
+		return nil, fmt.Errorf("plan %s: align %%t%d has %d types, and repeats a slot over several", plan, a.Result, len(a.Types))
+	}
+	for _, t := range a.Types {
+		if !compatible(t, source[0]) {
+			return nil, fmt.Errorf("plan %s: align %%t%d of type %s does not fit %%t%d of type %s", plan, a.Result, typesString(a.Types), a.Source, source[0].String())
+		}
+	}
+	return a.Types, nil
+}
+
+// validateAll checks an all that ends side i of a selection sel of the kind
+// word, whose nodes start at sideID: it folds the slots of the node just
+// before it, the side's only other node, which has several and can fail.
+func validateAll(plan, sel, word string, i, sideID int, side []Node, all *All, compatible func(target, outcome Type) bool) error {
+	source, err := validateNamedSource(plan, sel, word, "all", i, sideID, side, all.Result, all.Source, compatible)
+	if err != nil {
+		return err
+	}
+	if len(source) < 2 {
+		return fmt.Errorf("plan %s: all %%t%d folds %%t%d, which has %d slot, already one bit", plan, all.Result, all.Source, len(source))
+	}
+	if !side[0].(Outcome).MayFail() {
+		return fmt.Errorf("plan %s: all %%t%d folds %%t%d, which cannot fail, so the next after it would always run", plan, all.Result, all.Source)
+	}
+	return nil
+}
+
+// validateNamedSource checks the node that namer, an align or an all, names
+// from the end of side i of a selection sel of the kind word, whose nodes
+// start at sideID: the side holds that node and then namer, which binds id
+// after the node's outcomes and names source, the node's own. It returns the
+// node's slot types.
+func validateNamedSource(plan, sel, word, namer string, i, sideID int, side []Node, id, source OutcomeID, compatible func(target, outcome Type) bool) ([]Type, error) {
+	if len(side) != 2 {
+		return nil, fmt.Errorf("plan %s: %s %%t%d ends side %d of %s, which holds %d nodes, and names the one node before it", plan, namer, id, i+1, sel, len(side))
+	}
+	types, err := validateSideNode(plan, sel, word, i, sideID, side[0], true, compatible)
+	if err != nil {
+		return nil, err
+	}
+	if bound, _ := result(side[0]); bound != source {
+		return nil, fmt.Errorf("plan %s: %s %%t%d names %%t%d, and the node before it binds %%t%d", plan, namer, id, source, bound)
+	}
+	return types, validateDense(plan, namer, id, sideID+Outcomes(side[0]))
 }
 
 // ValidatePrint runs on every print plan before lowering (plan §14.1,
@@ -591,11 +738,14 @@ func (p *AssignPlan) replacement(name string) (Mapping, bool) {
 // validateReleases checks plan §14.19-21: every owned outcome and every
 // replaced held value is consumed or released exactly once, on each path. An
 // owned outcome a binding takes where it yields is released where it fails,
-// and one that is only tested is released whether or not it yielded.
+// and where its node built it but did not need it; one that is only tested is
+// released whether or not it yielded.
 func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 	taken := make(map[string]int, len(replaced))
 	needDiscardDrop := make(map[OutcomeRef]bool)
 	needSkipDrop := make(map[OutcomeRef]bool)
+	needUnneededDrop := make(map[OutcomeRef]bool)
+	partial := p.partialNeeds()
 	for _, m := range p.Commit {
 		for i, src := range p.sources(m.Outcome) {
 			slot := src.slot()
@@ -609,8 +759,13 @@ func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 			}
 			if m.Target.Kind == DiscardTarget {
 				needDiscardDrop[src.ref] = true
-			} else if src.node.MayFail() {
+				continue
+			}
+			if src.node.MayFail() {
 				needSkipDrop[src.ref] = true
+			}
+			if unneeded(src, partial) {
+				needUnneededDrop[src.ref] = true
 			}
 		}
 	}
@@ -655,6 +810,16 @@ func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 		}
 		droppedSkipped[ref] = true
 	}
+	droppedUnneeded := make(map[OutcomeRef]bool)
+	for _, ref := range p.Unneeded {
+		if !needUnneededDrop[ref] {
+			return fmt.Errorf("plan %s: unneeded drop of %%t%d slot %d, which is not an owned slot a binding takes that its node builds with others it may need", p.Label, ref.Outcome, ref.Slot)
+		}
+		if droppedUnneeded[ref] {
+			return fmt.Errorf("plan %s: unneeded %%t%d slot %d dropped twice", p.Label, ref.Outcome, ref.Slot)
+		}
+		droppedUnneeded[ref] = true
+	}
 	droppedDiscarded := make(map[OutcomeRef]bool)
 	for _, ref := range p.Discarded {
 		if !needDiscardDrop[ref] {
@@ -687,6 +852,11 @@ func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 	for ref := range needSkipDrop {
 		if !droppedSkipped[ref] {
 			return fmt.Errorf("plan %s: owned outcome %%t%d slot %d is never released where it fails", p.Label, ref.Outcome, ref.Slot)
+		}
+	}
+	for ref := range needUnneededDrop {
+		if !droppedUnneeded[ref] {
+			return fmt.Errorf("plan %s: owned outcome %%t%d slot %d is never released where its node built it and it was not needed", p.Label, ref.Outcome, ref.Slot)
 		}
 	}
 	for name := range replaced {

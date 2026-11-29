@@ -542,6 +542,12 @@ gjA = (Pair(1, 2) > Pair(0, 0) && Pair(1, 2) > Pair(5, 0)) && Pair(Loud(1), Loud
 gjB = Pair(1, 2) > Pair(0, 0) && (Pair(1, 2) > Pair(5, 0) && Pair(Loud(3), Loud(4)) > Pair(0, 0))  7
 "NeedGateAndGrouping: -gjA -gjB"
 
+# An && inside a gate's || is the operator, which pairs slots, not the gate's
+# list: it fills the first slot, the fallback the second, and the gate admits.
+gpA = 4
+gpA = (Pair(1, 2) > Pair(0, 5) && Pair(1, 2) > Pair(0, 5)) || Pair(1, 2) > Pair(5, 0)  7
+"GatePairsInOr: -gpA"
+
 # Across iterations the inner && runs Loud only where a slot the outer &&
 # takes also passes the inner condition, in order.
 nrI = 0:4
@@ -598,6 +604,13 @@ nszZero = 0
 nszA, nszB = 8, 9
 nszA, nszB = (Pair(1, 1) > Pair(2, nszZero)) + (((Pair(1, 1) > Pair(2, nszZero)) || (7 ÷ nszZero)) > -99)
 "NeedSkipsDivide: -nszA -nszB"
+
+# Where only some slots need a node, it still runs its leaves in source order,
+# so a read past the end stops the call after it: Loud never runs.
+nrdArr = [1 2]
+nrdA, nrdB = 9, 9
+nrdA, nrdB = Pair(1, 2) > Pair(0, 5) && (nrdArr[9] + Pair(Loud(1), Loud(2)))
+"NeedReadBeforeCall: -nrdA -nrdB"
 
 # A call needs every slot of its arguments.
 nfA, nfB = 9, 9

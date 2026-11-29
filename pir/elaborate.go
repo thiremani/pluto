@@ -23,6 +23,7 @@ func Elaborate(p *AssignPlan) {
 	}
 
 	taken := make(map[string]bool)
+	partial := p.partialNeeds()
 	var releases Releases
 	for i := range p.Commit {
 		m := &p.Commit[i]
@@ -46,6 +47,9 @@ func Elaborate(p *AssignPlan) {
 			}
 			if owned && src.node.MayFail() {
 				releases.Skipped = append(releases.Skipped, src.ref)
+			}
+			if unneeded(src, partial) {
+				releases.Unneeded = append(releases.Unneeded, src.ref)
 			}
 			m.Transfers[j] = bindingTransfer(src.slot(), m.Target, mayTake, taken)
 		}

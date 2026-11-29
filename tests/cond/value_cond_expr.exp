@@ -264,6 +264,8 @@ LitTupleB: |
 HeapTupleOr: s3! s9!
 HeapTupleOrBefore: oldC oldD
 HeapTupleOrBothFallback: s7! s7!
+HeapTupleOrDiscard: s9!
+HeapTupleOrCombine: s3! s9!?
 called -1
 RepeatOrSecond: 2 -1
 called -2
