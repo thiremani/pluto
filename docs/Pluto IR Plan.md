@@ -2172,11 +2172,13 @@ The solver has one rule for it: `expressionCanFail`, which a gate, an `&&`
 left side, an `||` left side and the last operand of an `&&` whose value is
 never used all ask, counts an index read without a range as a node that can
 fail, beside a comparison and a gating `&&`, and `canFailByRead` goes. A read
-driven by a range still cannot fail a side alone (row 7e, Step 7). A
-selection by a bare range is a driver only where its array cannot fail
-(#184): `count = (count < 1 && arr)[j] count + 1` over `j = 0:3` counted 3,
-since a driver is never evaluated, and counts 1 now that the selection guards
-each iteration; `rows[9][j]` selects nothing where row 9 is missing.
+driven by a range still cannot fail a side alone (row 7e, Step 7). As a
+statement condition, a selection by a bare range guards each iteration as well
+as driving it, since it is a read: over `w = 0:5` and a three-element `arr`,
+`n = arr[w] n + 1` counts 3 where it counted 5, and over `j = 0:3`,
+`count = (count < 1 && arr)[j] count + 1` counts 1 where it counted 3 (#184),
+because a driver was never evaluated; `rows[9][j]` selects nothing where row 9
+is missing.
 
 The builder plans such a read as an eval that is only tested: a gate takes it
 as its condition, and a `last` holds it as a side before its final one. The

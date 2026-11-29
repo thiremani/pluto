@@ -200,7 +200,7 @@ two together rather than treating any single row as a deletion trigger.
 - **20** — `compileCondExprStatement` → `compilePerSlotAssign`. *Tests:* `cond/value_cond_expr`, `cond/logical_ops`. *Helpers:* `compilePerSlotAssign`
 - **21** — `compileCondExprStatement` + bounds guard. **Now planned** where a value of row 19 holds an index read an eval admits, outside a call argument and a literal cell (row 7): the check or the final eval carries `[on-oob=skip]`, so a failed read skips the outcome as a failed comparison does (`cond/value_cond_expr`'s `obF`, `numeric/divide`). With `a = [1 2]`, `x = a[0] > 0` plans, and `x = Id(a[0]) > 0`, whose read sits in a call argument, stays legacy. *Tests:* `array/oob_skip`, `cond/logical_ops`, `cond/value_cond_expr`, `numeric/divide`. *Helpers:* condLHS spine
 - **22** — `compileCondExprStatement` → `stageCondRangedExpr`. *Tests:* `cond/logical_ops:143,413`. *Helpers:* ranged staging
-- **23** — `compileCondRangedStatement` → `stageCondRangedAssignments`. A selection by a bare range from an array that can fail is no driver but a guard on every iteration, which tests the condition in the array and whether each point exists (#184), and a read among a ranged gate's conjuncts is such a guard too. *Tests:* `array/cond_accum` (`SelectionGuards`, `SelectionFromMissingRow`), `cond/condition_boundary`, `cond/logical_ops` (`RangedReadGate`). *Helpers:* `compileCondRangedStatement`
+- **23** — `compileCondRangedStatement` → `stageCondRangedAssignments`. A selection by a bare range guards every iteration as well as driving it: its read tests whether each point exists and any condition in its array (#184), and a read among a ranged gate's conjuncts is such a guard too. *Tests:* `array/cond_accum` (`SelectionGuards`, `SelectionPastEnd`, `SelectionFromMissingRow`), `cond/condition_boundary`, `cond/logical_ops` (`RangedReadGate`). *Helpers:* `compileCondRangedStatement`
 - **24** — `compileCondRangedStatement` → `newStatementArrayCollector`. *Tests:* `array/cond_accum`, `cond/domain_activation`. *Helpers:* `statementArrayCollector` trio
 - **25** — `compileCondRangedIteration` → `compileCondExprValue`. *Tests:* `cond/value_cond_expr`, `array/array_expr`. *Helpers:* `compileCondExprValue`
 - **26** — `compileCondRangedStatement` → `perSlotCommittable`. *Tests:* `cond/value_cond_expr:740`. *Helpers:* `perSlotCommittable`
@@ -414,10 +414,6 @@ So the arm, its parameter, and that trio all die with the statement path, while
 
 Cleanup candidates, independent of PIR:
 
-- `compileGate`'s nil return ([cond.go:36](../compiler/cond.go:36)) is
-  unreachable: the solver diverts every range-driver condition to
-  `compileCondRangedStatement` before `compileConditions` runs, and rejects
-  non-failable conditions outright.
 - `branchCond`'s `onFalse` parameter receives an empty closure at both call
   sites.
 - `compileCondOperands` and `compileCondExprValue` compute the same thing for

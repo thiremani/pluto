@@ -54,18 +54,20 @@ nestedDriverData = [10 20]
 nestedDriverOut = nestedDriverData[nestedDriverIdx[0:2]] [1]
 "NestedRangeSelectionDriver: -nestedDriverOut"
 
-# A selection from an array that can fail is no bare driver but a guard on
-# every iteration: the condition in the array stops the count at one (#184),
-# and a point past the end selects nothing.
+# A selection guards every iteration by its read: the condition in its array
+# stops the count at one (#184).
 guardSrc = [1 2 3]
 guardIdx = 0:3
 guardCount = 0
 guardCount = (guardCount < 1 && guardSrc)[guardIdx] guardCount + 1
-guardWide = 0
-guardWide = (guardCount > 0 && guardSrc)[0:5] guardWide + 1
-"SelectionGuards: -guardCount -guardWide"
+"SelectionGuards: -guardCount"
 
-# So is a selection from a row read, and a row past the end selects nothing.
+# The read tests each point, so a point past the end selects nothing.
+guardWide = 0
+guardWide = guardSrc[0:5] guardWide + 1
+"SelectionPastEnd: -guardWide"
+
+# A selection from a row read guards too, and a row past the end selects nothing.
 guardRows = [
     1 2
     3 4
