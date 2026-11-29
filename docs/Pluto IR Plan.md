@@ -2182,14 +2182,16 @@ is missing.
 
 The builder plans such a read as an eval that is only tested: a gate takes it
 as its condition, and a `last` holds it as a side before its final one. The
-router admits it where an eval admits the expression, so its read sits outside
-a call argument and a literal cell. What it built is released whether or not
-it yielded (`drop %t1`), and its reads carry `[on-oob=skip]`, or
-`[on-oob=fallback]` under a fallback, as a check's do.
+router admits it where an eval admits the expression and it yields one slot,
+as every tested side does, so its read sits outside a call argument and a
+literal cell. What it built is released whether or not it yielded
+(`drop %t1`), and its reads carry `[on-oob=skip]`, or `[on-oob=fallback]`
+under a fallback, as a check's do.
 
-The validator lets a gate take an eval and a `last` test one before its final
-side, whose type that side need not share. `validateTested` already held every
-eval a plan only tests to being able to fail, and that is the rule here too.
+The validator lets a gate take an eval of one slot and a `last` test one
+before its final side, whose type that side need not share. `validateTested`
+already held every eval a plan only tests to being able to fail, and that is
+the rule here too.
 
 The lowerer needed no change: a tested eval runs for its bit alone, as in the
 fifth slice. Legacy lowering, which keeps a gate whose value or range does not
@@ -2208,17 +2210,18 @@ condition that always holds, that guard counted 6 iterations where its table
 has 2 of the points, and counts 2 now.
 
 Staying legacy: a read gate over a value that does not plan, a read in a call
-argument or a literal cell, and a read among the conjuncts of a ranged gate
-(Step 7). A row read as a gate is still rejected, as any condition of array
-type is.
+argument or a literal cell, a tested read in a side of several slots, as in
+`p, q = (Pair(1, 2) + arr[0]) && 7`, and a read among the conjuncts of a
+ranged gate (Step 7). A row read as a gate is still rejected, as any condition
+of array type is.
 
 Pinned by `TestReadAsCondition`, `TestPlanGoldenReadConditions` and
-`TestPlanRouterRejections` (`rg`, `ra`), on hand-built plans by `pir`'s
-`TestValidateAccepts`, `TestValidateGateRejects` and
-`TestValidateLastRejects`, and at run time by `cond/logical_ops`
-(`ReadGate`, `ReadConjunct`, `ReadAndLeft`, `ReadEndsTestedOr`,
-`RangedReadGate`, `PrintReadAnd`) and `array/cond_accum` (`SelectionGuards`,
-`SelectionFromMissingRow`).
+`TestPlanRouterRejections` (`rg` and `ra` plan, `rm` does not), on
+hand-built plans by `pir`'s `TestValidateAccepts`, `TestValidateGateRejects`
+and `TestValidateLastRejects`, and at run time by `cond/logical_ops`
+(`ReadGate`, `ReadConjunct`, `ReadAndLeft`, `ReadPairAndLeft`,
+`ReadEndsTestedOr`, `RangedReadGate`, `PrintReadAnd`) and `array/cond_accum`
+(`SelectionGuards`, `SelectionFromMissingRow`).
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

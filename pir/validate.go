@@ -84,9 +84,9 @@ func Validate(p *AssignPlan, compatible func(target, outcome Type) bool) error {
 
 // validateGate checks what a gated plan's execute region holds beside its
 // values: one condition, then the gate that takes it and admits a region. The
-// condition is a check, a last, a first or an eval, which the gate only tests,
-// and it can fail, or the gate would never reject; validateTested holds an
-// eval to that. It returns the outcome ID the values start at. A gate
+// condition is a check, a last, a first or an eval of one slot, which the gate
+// only tests, and it can fail, or the gate would never reject; validateTested
+// holds an eval to that. It returns the outcome ID the values start at. A gate
 // anywhere else is no value, and the values' own validation rejects it.
 func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (int, error) {
 	gate := p.Gate()
@@ -107,6 +107,9 @@ func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (i
 	case *Eval:
 		if err := validateEval(p.Label, 0, cond); err != nil {
 			return 0, err
+		}
+		if len(cond.Slots) != 1 {
+			return 0, fmt.Errorf("plan %s: gate condition %%t0 has %d slots", p.Label, len(cond.Slots))
 		}
 	case *Last:
 		if err := validateDense(p.Label, "last", cond.Result, 0); err != nil {

@@ -75,10 +75,15 @@ func (c *Compiler) planGateEligible(conds []ast.Expression) bool {
 	return true
 }
 
-// planTestedEligible admits a condition that is only tested, a gate's or a
-// side before the final one of a last: an || is a first, a comparison is a
-// check, and any other is an eval, which the solver has left able to fail.
+// planTestedEligible admits a condition of one slot that is only tested, a
+// gate's or a side before the final one of a last: an || is a first, a
+// comparison is a check, and any other is an eval, which the solver has left
+// able to fail.
 func (c *Compiler) planTestedEligible(cond ast.Expression) bool {
+	if len(c.ExprCache[key(c.FuncNameMangled, cond)].OutTypes) != 1 {
+		return false
+	}
+
 	if _, isOr := ast.IsLogicalOr(cond); isOr {
 		return c.planFirstEligible(cond)
 	}

@@ -706,6 +706,14 @@ raOut = 5
 raOut = aoStrs[9] && 7
 "ReadAndLeft: -raIn -raOut"
 
+# A read in a side of two slots before && yields the right side in each slot
+# where its index exists, and keeps both old values where it does not.
+rpIn1, rpIn2 = (Pair(1, 2) + rgArr[1]) && 7
+rpOut1 = 5
+rpOut2 = 6
+rpOut1, rpOut2 = (Pair(1, 2) + rgArr[9]) && 7
+"ReadPairAndLeft: -rpIn1 -rpIn2 -rpOut1 -rpOut2"
+
 # A read that ends an || an && only tests is its last alternative.
 roIn = 5
 roIn = (b > 9 || rgArr[0]) && 7

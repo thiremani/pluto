@@ -1325,6 +1325,9 @@ func TestValidateGateRejects(t *testing.T) {
 		{"GateEvalUnvalidated", func(p *AssignPlan) {
 			p.Execute[0] = &Eval{Result: 0, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}}
 		}, "eval %t0 holds a checked access and is not marked checked"},
+		{"GateEvalWithTwoSlots", func(p *AssignPlan) {
+			p.Execute[0] = &Eval{Result: 0, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str), ownedSlot(str)}, Checked: true}
+		}, "gate condition %t0 has 2 slots"},
 		{"GateInsideGate", func(p *AssignPlan) { p.Gate().Body = []Node{&Gate{Cond: 0, Body: p.Gate().Body}} }, "unknown execute node *pir.Gate"},
 		{"EmptyRegion", func(p *AssignPlan) { p.Gate().Body = nil }, "gate admits an empty region"},
 		{"GateTakesAnotherOutcome", func(p *AssignPlan) { p.Gate().Cond = 1 }, "gate takes %t1 where its condition binds %t0"},
