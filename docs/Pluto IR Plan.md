@@ -2202,12 +2202,14 @@ compiled only the comparisons in it.
 Over the fixtures as they stood before this slice, no statement plans that
 did not plan before, since the solver rejected every shape this slice plans,
 and every plan's text is unchanged. The machine code and pre-optimization IR
-of 87 of the 88 executables are unchanged. `struct` differs in one statement,
-the selection guard `count = Tagged((count < 1 && "-n%(-k)d")).id[j]
-count + 1`, whose read legacy lowering now runs and bounds-checks where it
-tested only the condition inside it. Its output stays `count: 1`; with a
-condition that always holds, that guard counted 6 iterations where its table
-has 2 of the points, and counts 2 now.
+of 86 of the 88 executables are unchanged, and neither of the other two prints
+a different line. `struct` differs in one statement, the selection guard
+`count = Tagged((count < 1 && "-n%(-k)d")).id[j] count + 1`, whose read
+legacy lowering now runs and bounds-checks where it tested only the condition
+inside it; with a condition that always holds, that guard counted 6
+iterations where its table has 2 of the points, and counts 2 now.
+`array/cond_accum` differs in its selection drivers, which now guard each
+iteration by their read.
 
 Staying legacy: a read gate over a value that does not plan, a read in a call
 argument or a literal cell, a tested read in a side of several slots, as in
@@ -2221,7 +2223,7 @@ hand-built plans by `pir`'s `TestValidateAccepts`, `TestValidateGateRejects`
 and `TestValidateLastRejects`, and at run time by `cond/logical_ops`
 (`ReadGate`, `ReadConjunct`, `ReadAndLeft`, `ReadPairAndLeft`,
 `ReadEndsTestedOr`, `RangedReadGate`, `PrintReadAnd`) and `array/cond_accum`
-(`SelectionGuards`, `SelectionFromMissingRow`).
+(`SelectionGuards`, `SelectionPastEnd`, `SelectionFromMissingRow`).
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 
