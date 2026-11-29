@@ -1485,11 +1485,11 @@ func TestLogicalOrDiagnostics(t *testing.T) {
 }
 
 // TestReadAsCondition pins one rule wherever only whether a value yields is
-// read: an index read without a range can fail there, as a condition can,
-// alone, wrapped, or as the last alternative of an || before it. That holds
-// for a gate and its conjuncts, an && left side, an || left side, and the last
-// side of an || that is only tested. A side only a ranged read can fail and a
-// read in a literal's cell, which zero-fills, stay errors.
+// read: an index read without a range can fail there, as a condition can: in
+// a gate and its conjuncts (bare, as the parser takes any gate), an && or ||
+// left side (also wrapped, or ending an || before it), and the last side of a
+// tested ||. A side only a ranged read can fail, a format width's range
+// included, and a read in a literal's cell, which zero-fills, stay errors.
 func TestReadAsCondition(t *testing.T) {
 	const orMsg = "logical OR in value position requires a conditional left operand, but its left operand is "
 	cases := []struct {
@@ -1508,6 +1508,7 @@ func TestReadAsCondition(t *testing.T) {
 		{"WrappedRead", "arr = [1 2]\nx = (arr[9] + 1) || -1\nx", ""},
 		{"RangedRead", "arr = [1 2]\ni = 0:5\nx = arr[i] || -1\nx", orMsg + "arr[i]"},
 		{"WrappedRangedRead", "arr = [1 2]\ni = 0:5\nx = (arr[i] + 1) || -1\nx", orMsg + "(arr[i] + 1)"},
+		{"FormatWidthRangedRead", "k = 1:4\nn = 3\nx = Make(\"-n%(-k)d\")[0] || -1\nx", orMsg + "Make(\"-n%(-k)d\")[0]"},
 		{"ChainPastValue", "arr = [1 2]\nx = (arr[9] || 5) || 7\nx", orMsg + "(arr[9] || 5)"},
 		{"ReadInCell", "arr = [1 2]\nx = [arr[9]] || [7]\nx", orMsg + "[arr[9]]"},
 	}
@@ -1517,7 +1518,7 @@ func TestReadAsCondition(t *testing.T) {
 			ctx := llvm.NewContext()
 			defer ctx.Dispose()
 
-			cc := NewCodeCompiler(ctx, tc.name, "", ast.NewCode())
+			cc := NewCodeCompiler(ctx, tc.name, "", mustParseCode(t, "a = Make(s)\n    _ = s\n    a = [0 1]"))
 			require.Empty(t, cc.Compile())
 			sc := NewScriptCompiler(ctx, tc.name, mustParseScript(t, tc.script), cc)
 			ts := NewTypeSolver(sc)

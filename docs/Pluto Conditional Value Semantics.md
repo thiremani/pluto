@@ -124,7 +124,8 @@ its conjuncts, as an `&&` left side, and as the last side of an `||` that is
 only tested. It yields where its index is in bounds, never by its value, so
 `y = arr[i]  7` admits the statement where index `i` exists, an in-bounds zero
 included, and keeps `y` where it does not; so do `y = i < n && arr[i]  7` and
-`y = arr[i] && 7`. A read driven by a range is not a condition yet; it waits
+`y = arr[i] && 7`. A read driven by a range is not a condition yet, even one
+only a format width names (`Make("-n%(-k)d")[0]` with `k` a range); it waits
 for the PIR migration's Step 7.
 
 ## Value position: propagate to the nearest resolver
@@ -646,7 +647,8 @@ follow when they migrate in Steps 7 and 8.
   positions"). Not yet legal, and rejected with "logical OR in value position
   requires a conditional left operand": a left side whose only read is
   driven by a range (`arr[i] || -1` or `(arr[i] + 1) || -1` with `i` a
-  range), planned with the PIR migration's Step 7. Beside a read without a
+  range, or `Make("-n%(-k)d")[0] || -1`, whose format width names `k`),
+  planned with the PIR migration's Step 7. Beside a read without a
   range or a condition, a ranged read already falls back per iteration.
   `tests/array/oob_fallback` pins the behavior, and `tests/cond/logical_ops`
   the read as a gate and as an `&&` left side.

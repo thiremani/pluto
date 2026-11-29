@@ -2050,12 +2050,13 @@ func (ts *TypeSolver) typeLogicalOrExpression(expr *ast.InfixExpression, left, r
 	return types
 }
 
-// unrangedRead reports an index read without a range. A ranged read alone
-// gives legacy lowering no condition to fold, so it waits for the ranged
-// fallback (matrix row 7e, planned for Step 7).
+// unrangedRead reports an index read that reads no range, not even one a
+// format width names. A ranged read alone gives legacy lowering no condition
+// to fold, so it waits for the ranged fallback (matrix row 7e, planned for
+// Step 7).
 func (ts *TypeSolver) unrangedRead(expr ast.Expression) bool {
 	_, isRead := expr.(*ast.ArrayRangeExpression)
-	return isRead && !ts.ExprCache[key(ts.FuncNameMangled, expr)].HasRanges
+	return isRead && !ts.readsRange(expr)
 }
 
 // typeLogicalAndExpression types a value-position && as a gating AND: slot i
