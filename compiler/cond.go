@@ -586,7 +586,7 @@ func (c *Compiler) extractSlotConds(expr ast.Expression, needed []llvm.Value, te
 	}
 
 	// A value-position && gates per slot: slot i yields the right side's slot i
-	// only when slot i of the left side yielded.
+	// only when slot i of the left side yielded and the slot is needed.
 	if and, ok := ast.IsLogicalAnd(expr); ok && info.HasCondAnd() {
 		return c.extractGatingAndSlots(and, info, needed, temps)
 	}

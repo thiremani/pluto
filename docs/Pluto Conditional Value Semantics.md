@@ -495,9 +495,11 @@ for `Pair(1, 2) > Pair(0, 5)`, which fails its second slot, and `q` for
 `(p && q) && F()` calls `F`. Nor does `p && ((p || F()) > 0)`, whose `&&`
 needs only the comparison's first slot, which the `||` fills from `p`, or
 `(p && Pair(10, 20)) > (p || F())`, whose right operand is needed only where
-the left one yielded. A slot nothing needs does no work, so in
-`p && ((Pair(10, 10) ÷ (p || Pair(F(), F()))) > 0)` nothing divides by the
-slot the `||` leaves empty.
+the left one yielded. A fallback runs only if at least one needed slot is still
+empty, so in `p && ((Pair(10, 10) ÷ (p || Pair(F(), F()))) > 0)` no `F` runs
+and nothing divides by the slot the `||` leaves empty. A call still runs whole
+whenever a slot it feeds is needed: `p && Pair(7, 7 ÷ n)` divides by `n`
+though only its first slot is needed.
 
 An **out-of-bounds read is a failed condition on the lanes it feeds**, and it
 propagates like any other failure. Comparisons and calls are not resolvers:
