@@ -561,12 +561,43 @@ nlA, nlB = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || Loud(1) > 0) 
 nlC, nlD = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || Loud(2) > 0) || 5)
 "NeedLeftSide: -nlA -nlB -nlC -nlD"
 
-# Need stops at a comparison for now: its operands are evaluated whole, so
-# the || inside it runs Loud though no slot the && takes needs it.
+# A comparison passes its need to its operands: the && needs only the first
+# slot, which the || fills from its left side, so no Loud runs, and nothing
+# divides by the slot the || leaves empty.
 ncA, ncB, ncC, ncD = 9, 9, 9, 9
 ncA, ncB = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || Loud(1)) > 0)
 ncC, ncD = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ (Pair(1, 2) > Pair(0, 5) || Pair(Loud(2), Loud(4)))) > 0)
-"NeedStopsAtComparison: -ncA -ncB -ncC -ncD"
+"NeedThroughComparison: -ncA -ncB -ncC -ncD"
+
+# A comparison's right operand needs only the slots its left operand passed.
+ncoA, ncoB = 9, 9
+ncoA, ncoB = (Pair(1, 2) > Pair(0, 5) && Pair(10, 20)) > (Pair(1, 2) > Pair(0, 5) || Loud(12))
+"NeedComparisonOperands: -ncoA -ncoB"
+
+# A later operand needs only the slots the operands before it passed, in a
+# call argument too, though the call then reads its argument whole.
+ncaA, ncaB = 9, 9
+ncaA, ncaB = Swap((Pair(1, 2) > Pair(0, 5)) + (Pair(1, 2) > Pair(0, 5) || Loud(11)))
+"NeedCallArgOperands: -ncaA -ncaB"
+
+# A one-slot side repeated into a comparison's operand is needed whole: only
+# the second slot is needed, and the || still runs Loud for it.
+nrsA, nrsB = 9, 9
+nrsA, nrsB = Pair(1, 2) > Pair(5, 0) && (((1 > 2 || Loud(7)) + Pair(10, 20)) > 0)
+"NeedRepeatedInComparison: -nrsA -nrsB"
+
+# A comparison inside another comparison's operand passes the need on: the
+# inner && runs no Loud, since its left side fails the one slot needed.
+nncA, nncB = 9, 9
+nncA, nncB = Pair(1, 2) > Pair(0, 5) && ((((Pair(1, 2) > Pair(5, 0) && Pair(Loud(1), Loud(2))) > 0) + Pair(1, 1)) > 0)
+"NeedNestedComparison: -nncA -nncB"
+
+# A fallback no needed slot reads never runs, so its zero divisor never
+# stops the program.
+nszZero = 0
+nszA, nszB = 8, 9
+nszA, nszB = (Pair(1, 1) > Pair(2, nszZero)) + (((Pair(1, 1) > Pair(2, nszZero)) || (7 ÷ nszZero)) > -99)
+"NeedSkipsDivide: -nszA -nszB"
 
 # A call needs every slot of its arguments.
 nfA, nfB = 9, 9

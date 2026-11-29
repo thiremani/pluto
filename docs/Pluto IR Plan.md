@@ -1723,16 +1723,24 @@ and at run time by `array/oob_fallback`.
   flags rather than a runtime ownership bit.
 - Need through comparison operands, the rest of #148's rule 3: an `&&` or `||`
   passes the slots its context needs into a comparison's operands, which lower
-  slot by slot, so a slot nothing needs is never computed. Legacy lowering
-  stops need at a comparison, because it computes every operand slot at once.
-  Acceptance tests, with `A` standing for `Pair(1, 2) > Pair(0, 5)`, which
-  fails its second slot, and `G` printing its argument:
-  `x, y = A && ((A || G(7)) > 0)` calls no `G`, and
-  `x, y = A && ((Pair(10, 10) ÷ (A || Pair(G(7), G(8)))) > 0)` calls no `G`
-  and doesn't divide by the slot the `||` leaves empty. `logical_ops`'s
-  `NeedStopsAtComparison` pins the legacy calls, and its `.exp` changes here. So
-  does the stop test's `need_stops_at_a_comparison`: a zero divisor in that right
-  side stops the program today, even for a slot an earlier check failed.
+  slot by slot, so a slot nothing needs is never computed. Acceptance tests,
+  with `A` standing for `Pair(1, 2) > Pair(0, 5)`, which fails its second slot,
+  and `G` printing its argument: `x, y = A && ((A || G(7)) > 0)` calls no `G`,
+  and `x, y = A && ((Pair(10, 10) ÷ (A || Pair(G(7), G(8)))) > 0)` calls no `G`
+  and doesn't divide by the slot the `||` leaves empty. Legacy lowering follows
+  the rule since the seventh slice's first part: extraction narrows the need of
+  every operator's operands, a comparison's included, as the spine narrows
+  arithmetic's, and a slot need excluded still compiles there, under its
+  slot's failed mark, so its work never stops the program. `logical_ops`'s
+  `NeedThroughComparison` pins the acceptance tests on legacy lowering, which
+  PIR's plans of several slots are planned to replace in the slice's later
+  parts. `NeedComparisonOperands` pins a right operand narrowed by its left one,
+  `NeedCallArgOperands` an operand narrowed inside a call argument, where
+  legacy lowering once ran the fallback, `NeedRepeatedInComparison` a one-slot
+  side repeated into a comparison's operand, which is needed whole,
+  `NeedNestedComparison` a comparison inside another one's operand, and
+  `NeedSkipsDivide`, once the stop test's `need_stops_at_a_comparison`, a zero
+  divisor in a fallback no needed slot reads.
 - Calls with an argument whose conditional or checked failure remains
   unresolved (matrix row 6c), which gain checks-first evaluation (§3) with
   regressions: neither `F(sideEffect(), failingArg)` nor
@@ -2237,7 +2245,9 @@ and `TestValidateLastRejects`, and at run time by `cond/logical_ops`
   `ranged_check_before_a_divide` pins today's stop.
 - Step 6's need through comparison operands, for ranged conditionals. Over
   `i = 0:3`, `x, y = Pair(i, 1) > Pair(0, 5) && ((Pair(i, 1) > Pair(0, 5) ||
-  G(i)) > 0)` calls `G` on no iteration (legacy lowering calls it on 1 and 2).
+  G(i)) > 0)` calls `G` on no iteration, as legacy lowering already does since
+  Step 6's seventh slice (it called it on 1 and 2 before), and a domain must
+  keep that.
 - Extend ownership elaboration to carries. Loop emission (`withLoopNest`,
   `createLoopCore`) stays as generic mechanics driven by `domain` regions.
 - Callee-owned domains under #123. Zero iterations mean no assignment,

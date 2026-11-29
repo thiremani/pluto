@@ -109,7 +109,6 @@ func TestZeroDivisorStopsTheProgram(t *testing.T) {
 		{"read_beside_a_later_check", "d = [1 2]\nv = [0]\nn = v[0]\nx = 5\nx = (d[9] + 1) + ((7 ÷ n) > 0)\nx"},
 		{"fallback_before_a_failed_check", "v = [7 0]\na = v[0]\nn = v[1]\nx = 5\nx = ((a > 9) || Quo(7, n)) + (n != 0)\nx"},
 		{"ranged_check_before_a_divide", "v = [0]\nn = v[0]\ni = 0:2\nx = 5\nx = (i > 5) + ((7 ÷ n) > 0)\nx"},
-		{"need_stops_at_a_comparison", "v = [0]\nn = v[0]\np, q = 8, 9\np, q = (Pair(1, 1) > Pair(2, n)) + (((Pair(1, 1) > Pair(2, n)) || (7 ÷ n)) > -99)\np, q"},
 	}
 	dir := buildStopPrograms(t, cases)
 

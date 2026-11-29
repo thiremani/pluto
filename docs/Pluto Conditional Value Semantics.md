@@ -486,15 +486,18 @@ evaluated only when a slot its context still needs depends on it — a needed
 slot whose left side yielded, for an `&&`, or that its left side left empty,
 for an `||`. A statement needs every slot of its value
 and a gate every slot of its condition; an `&&` or `||` passes its need to its
-left side, arithmetic and negation pass each slot's need to their operands, less
-the slots a check before that operand has failed, and a call, an index or a
-comparison needs every slot of its operands whenever it runs. So `c > 0 && (a > 2 || 7)` composes (the inner `||` resolves inside the
+left side, arithmetic, negation and comparisons pass each slot's need to their
+operands, less the slots a check before that operand has failed, and a call or
+an index needs every slot of its operands whenever it runs. So `c > 0 && (a > 2 || 7)` composes (the inner `||` resolves inside the
 gated arm), and regrouping a chain keeps the calls it makes: with `p` standing
 for `Pair(1, 2) > Pair(0, 5)`, which fails its second slot, and `q` for
 `Pair(1, 2) > Pair(5, 0)`, which fails its first, neither `p && (q && F())` nor
-`(p && q) && F()` calls `F`. Need doesn't pass through a comparison yet, though
-#148's rule does: `p && ((p || F()) > 0)` calls `F` for the second slot, which
-the `&&` fails.
+`(p && q) && F()` calls `F`. Nor does `p && ((p || F()) > 0)`, whose `&&`
+needs only the comparison's first slot, which the `||` fills from `p`, or
+`(p && Pair(10, 20)) > (p || F())`, whose right operand is needed only where
+the left one yielded. A slot nothing needs does no work, so in
+`p && ((Pair(10, 10) ÷ (p || Pair(F(), F()))) > 0)` nothing divides by the
+slot the `||` leaves empty.
 
 An **out-of-bounds read is a failed condition on the lanes it feeds**, and it
 propagates like any other failure. Comparisons and calls are not resolvers:

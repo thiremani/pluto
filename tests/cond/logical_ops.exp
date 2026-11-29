@@ -138,10 +138,13 @@ called 3
 NeedRanged: 3 9
 NeedThroughArith: 2 9 -1 9
 NeedLeftSide: 5 9 1 9
-called 1
-called 2
-called 4
-NeedStopsAtComparison: 1 9 10 9
+NeedThroughComparison: 1 9 10 9
+NeedComparisonOperands: 10 9
+NeedCallArgOperands: 9 9
+called 7
+NeedRepeatedInComparison: 9 27
+NeedNestedComparison: 9 9
+NeedSkipsDivide: 8 2
 called 1
 called 2
 NeedCallArgs: 2 9
