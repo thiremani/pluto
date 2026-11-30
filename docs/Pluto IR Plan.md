@@ -967,6 +967,11 @@ The validator rejects a plan unless:
     scope's other work runs only after its checks pass (§3). Enforced from
     Step 6, which revisits the checked-only plans Step 5 builds in today's
     order; later steps build their plans this way from the start.
+26. A mapping's sources all store, or none does: whether a binding holds heap
+    once the statement ends is fixed before it runs, whichever source yields,
+    so a store beside a copy or a move would leave it wrong on some path. The
+    compiler builds none, since a binding a heap value feeds is typed as
+    owning heap (Step 6's seventh slice).
 
 Validator failures are ICEs and include the source statement and the smallest
 relevant PIR excerpt.
@@ -2449,12 +2454,13 @@ Pair(1, 2) && ((i % 4) > 1 || 9)` took 45 ms against legacy lowering's 20,
 its loop no longer vectorized, and a named `||` took 50 ms against 31. Now
 the node an `align` repeats is taken whole, as a node a check names is: one
 value, a select over its sources, and, where it can fail, one bit that says
-it yielded, as legacy lowering computes it. A mapping that stores an unmanaged value lands as one
-store of the value its sources' bits select, the binding's own where none
-yielded; any other lands on a path per source, as before. An `align`'s sources take one transfer, since none is
-owned and a binding that a borrowed value feeds is typed by that value's
-storage, which owns heap. Medians of interleaved runs, in ms, against master
-measured beside each:
+it yielded, as legacy lowering computes it. Where a source's yield decides the
+value, a mapping that stores an unmanaged value lands as one store of the
+value its sources' bits select, and, where it may skip, of the binding's own
+where none yielded; any other lands on a path per source, as before. An
+`align`'s sources take one transfer: none is owned or takes over its owner's
+value, and §14.26 holds a mapping's sources to storing or none storing.
+Medians of interleaved runs, in ms, against master measured beside each:
 
 | Shape | Before | Its master | Now | Its master |
 |---|---|---|---|---|
@@ -2467,9 +2473,10 @@ measured beside each:
 Conditions of one slot run 53.0 ms against master's 52.9, and the `align`'s
 loop vectorizes again. Plan text and behavior are unchanged; a plan whose
 mappings store and may skip lowers to selects, so its IR differs.
-`TestPlanStoresLandBySelect` pins the select landing, and `cond/logical_ops`'
+`TestPlanStoresLandBySelect` pins the select landing, `cond/logical_ops`'
 `AlignedTransferAfter` a side after an `align` over an `||` taking its own
-transfer, under the leak check.
+transfer, under the leak check, and `pir`'s `StoreBesideCopy` rejection
+§14.26.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

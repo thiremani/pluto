@@ -2,6 +2,7 @@ package pir
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/thiremani/pluto/ast"
 )
@@ -863,7 +864,9 @@ func (p *AssignPlan) validateSkipPolicy(m Mapping) error {
 
 // validateBinding checks a local or output mapping: a named target of a
 // compatible type that takes its outcome, from each node that can supply it,
-// by the derived transfer.
+// by the derived transfer. Its sources store, or none does: whether the
+// binding holds heap once the statement ends is fixed before it runs,
+// whichever source yields.
 func (p *AssignPlan) validateBinding(m Mapping, outcome Type, sources []source, compatible func(target, outcome Type) bool) error {
 	if m.Target.Name == "" {
 		return fmt.Errorf("plan %s: binding target has no name", p.Label)
@@ -880,6 +883,9 @@ func (p *AssignPlan) validateBinding(m Mapping, outcome Type, sources []source, 
 		if err := p.validateSourceTransfer(m, src, m.Transfers[i], len(sources) == 1); err != nil {
 			return err
 		}
+	}
+	if slices.Contains(m.Transfers, Store) && (slices.Contains(m.Transfers, Copy) || slices.Contains(m.Transfers, Move)) {
+		return fmt.Errorf("plan %s: target %s stores from one source and takes heap from another, so whether it holds heap would depend on which yields", p.Label, m.Target.Name)
 	}
 	return nil
 }

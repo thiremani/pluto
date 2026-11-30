@@ -2950,7 +2950,8 @@ a, b, s`)
 
 // A mapping that stores an unmanaged value lands as one store of the value
 // its sources' bits select, the binding's own where none yielded, so no
-// source lands on a path of its own.
+// source lands on a path of its own. One that cannot skip never reads its
+// binding: some source yields each of its slots.
 func TestPlanStoresLandBySelect(t *testing.T) {
 	ir, _ := compileScriptAndCodeIR(t, "planSelectLanding", `a, b = Pair(x, y)
     a = x
@@ -2958,9 +2959,12 @@ func TestPlanStoresLandBySelect(t *testing.T) {
 `, `m = 5
 p, q = 1, 9
 p, q = Pair(m, 2) > Pair(3, m) || (m > 7 && 4)
-p, q`)
+r, s = Pair(m, 2) > Pair(3, m) || Pair(5, 6)
+w = m > 7 && 4
+p, q, r, s, w`)
 
-	require.Contains(t, ir, "commit_held", "a slot no source yielded must keep its binding's value")
+	held := regexp.MustCompile(`%commit_held\d* = load`).FindAllString(ir, -1)
+	require.Len(t, held, 3, "only p, q and w, which may skip, keep their bindings' values")
 	require.Contains(t, ir, "commit_select")
 	require.NotContains(t, ir, "assign_write", "no mapping may land on a path of its own")
 }

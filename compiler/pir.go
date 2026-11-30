@@ -738,8 +738,8 @@ func planBindingCompatible(target, outcome pir.Type) bool {
 // covering all, nil where all yield where they ran. together: the node built
 // all its slots, needed or not. transfer: which of a mapping's transfers its
 // value takes, those of the plan's suppliers before it counted. An align's
-// suppliers take one: none is owned, and a target fed a borrowed value owns
-// heap, into which every value copies.
+// suppliers take one: none is owned or takes over its owner's value, and the
+// validator holds a mapping's sources to storing or none storing.
 type loweredSource struct {
 	id       pir.OutcomeID
 	out      []*Symbol
@@ -1736,12 +1736,13 @@ func (c *Compiler) nameFreshTargets(fresh []freshSlot, replaced map[string]*Symb
 	}
 }
 
-// landGroup commits the slots of group of a node's outcome. Where every
-// mapping stores its sources' values as they are, each is one store of the
-// value its sources' yields select, so nothing branches; otherwise each source
-// lands on a path of its own.
+// landGroup commits the slots of group of a node's outcome. Where its sources'
+// yields decide the value and every mapping stores their values as they are,
+// each mapping is one store of the value they select, so nothing branches;
+// otherwise each source lands on a path of its own, which for one source that
+// always yields is just its store.
 func (c *Compiler) landGroup(plan *pir.AssignPlan, n loweredNode, group []int) {
-	if !selectsGroup(plan, n, group) {
+	if !choosesSource(n, group) || !selectsGroup(plan, n, group) {
 		c.landSources(plan, n, group, 0)
 		return
 	}
@@ -1750,6 +1751,12 @@ func (c *Compiler) landGroup(plan *pir.AssignPlan, n loweredNode, group []int) {
 			c.storeValue(m.Target.Name, c.selectedValue(n, m), false)
 		}
 	}
+}
+
+// choosesSource reports a group whose value a source's yield decides: one of
+// several sources, or the one where it can fail.
+func choosesSource(n loweredNode, group []int) bool {
+	return len(n.sources) > 1 || !slotCondAt(n.sources[0].yielded, group[0]).IsNil()
 }
 
 // selectsGroup reports a group of slots of n's outcome that lands by one
@@ -1777,13 +1784,14 @@ func landsIn(m pir.Mapping, id pir.OutcomeID, group []int) bool {
 }
 
 // selectedValue is the value mapping m takes from n's sources: the first
-// one's that yielded its slot, and the binding's own where none did. A source
-// that did not run left its memory unwritten, which no select then takes.
+// one's that yielded its slot, and, where the mapping may skip, the binding's
+// own where none did. A source that did not run left its memory unwritten,
+// which no select then takes.
 func (c *Compiler) selectedValue(n loweredNode, m pir.Mapping) *Symbol {
 	slot := m.Outcome.Slot
 	last := n.sources[len(n.sources)-1]
 	value := c.derefIfPointer(slotAt(last.out, slot), "commit_value")
-	if yielded := slotCondAt(last.yielded, slot); !yielded.IsNil() {
+	if yielded := slotCondAt(last.yielded, slot); !yielded.IsNil() && m.OnSkip != pir.NoSkipPolicy {
 		binding, _ := Get(c.Scopes, m.Target.Name)
 		held := c.derefIfPointer(binding, "commit_held")
 		value = &Symbol{Val: c.builder.CreateSelect(yielded, value.Val, held.Val, "commit_select"), Type: value.Type}

@@ -572,6 +572,27 @@ func ownedAlignPlan() *AssignPlan {
 	}
 }
 
+// storeBesideCopyPlan is `x, y = Pair(5, 7) > Pair(9, 2) && ("q" > "z" ||
+// s)` into bindings declared non-owning, before elaboration: the first an
+// align repeats stores its literal and copies the heap string s holds.
+func storeBesideCopyPlan() *AssignPlan {
+	str := testType("Str")
+	return &AssignPlan{
+		Head: Head{Label: "assign x, y", Source: `x, y = Pair(5, 7) > Pair(9, 2) && ("q" > "z" || s)`},
+		Execute: []Node{&Last{Result: 0, Types: []Type{str, str}, Sides: [][]Node{
+			{&Check{Result: 1, Expr: greater(tuple("Pair", 5, 7), tuple("Pair", 9, 2)), Slots: i64Slots(2)}},
+			{&First{Result: 2, Types: []Type{str}, Sides: [][]Node{
+				{&Check{Result: 3, Expr: greater(strLit("q"), strLit("z")), Slots: []Slot{unmanagedSlot(str)}}},
+				{&Eval{Result: 4, Expr: ident("s"), Slots: []Slot{borrowedSlot(str, "s")}}},
+			}}, &Align{Result: 5, Types: []Type{str, str}, Source: 2}},
+		}}},
+		Commit: []Mapping{
+			{Target: local("x", str), Outcome: OutcomeRef{Outcome: 0, Slot: 0}, OnSkip: KeepOnSkip},
+			{Target: local("y", str), Outcome: OutcomeRef{Outcome: 0, Slot: 1}, OnSkip: KeepOnSkip},
+		},
+	}
+}
+
 // ownedAlignDiscardPlan is `x, _ = Pair(5, 7) > Pair(9, 2) && MkStr(7)`,
 // before elaboration: ownedAlignPlan with its second slot discarded, which
 // would free the string the first binding takes.
@@ -2448,6 +2469,8 @@ func TestValidateSlotsRejects(t *testing.T) {
 			"owned outcome %t2 slot 0 feeds a second mapping, and an owned value has one consumer"},
 		{"OwnedAlignedSlotBoundAndDiscarded", ownedAlignDiscardPlan, func(*AssignPlan) {},
 			"owned outcome %t2 slot 0 feeds a second mapping, and an owned value has one consumer"},
+		{"StoreBesideCopy", storeBesideCopyPlan, func(*AssignPlan) {},
+			"target x stores from one source and takes heap from another"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
