@@ -2396,8 +2396,12 @@ legacy lowering does since the slice's first part. Above, the `first` runs for
 the first slot only, which its check fills, so no `G` runs and nothing divides
 by the slot it leaves empty; with `a = 5`, `x = (Loud(10) ÷ (a > 9 && 1)) > 0`
 runs no `Loud`. Each slot of a named node takes the first of its sources that
-yielded it. A read in the check's own operands is the check's, and one inside
-a named node is that node's, which its fallback resolves.
+yielded it. An operator of one slot over a named node is one of the leaves: it
+runs whole, wherever some slot is needed, every slot it feeds reads its one
+value, and that value is released once, after the last of them, so with
+`z = 0`, `x, y = Pair(1, 2) > Pair(5, 0) && (((2 > 1 || 3) ÷ z) > Pair(0, 0))`
+stops for the second slot. A read in the check's own operands is the check's,
+and one inside a named node is that node's, which its fallback resolves.
 
 A named node is only read: it supplies unmanaged slots, and the check that
 names one holds none either, since what the check's work builds where the named
@@ -2428,9 +2432,13 @@ plans; `nh`, `no` and `nn` do not), on hand-built plans by `pir`'s
 `TestValidateAccepts`, `TestElaborate`, `TestValidateNamesRejects` and
 `TestRenderNamed`, and at run time, with leak checks, by `cond/logical_ops`
 (`NamedGate`, `NamedSkipsWork`, `NamedReleasesTested`, `NamedSlotSides`,
-`NamedOneSlotWhole` and the need blocks above). `NamedBeforeRead` pins
-today's order, which checks-first is planned to change: the `||` a comparison
-names runs before a read in its operand fails the comparison.
+`NamedOneSlotWhole`, `NamedScalarSharedBySlots`, `NamedScalarFeedsSlots` and
+the need blocks above), and by the stop test
+`named_scalar_divides_for_a_later_slot`; a lookup of a mapping's value walks
+the value region and allocates nothing, which `TestValueLookupAllocatesNothing`
+pins. `NamedBeforeRead` pins today's order, which checks-first is planned to
+change: the `||` a comparison names runs before a read in its operand fails
+the comparison.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

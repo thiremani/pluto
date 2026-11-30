@@ -667,6 +667,18 @@ cnrA, cnrB = 9, 9
 cnrA, cnrB = Pair(1, 2) > Pair(5, 0) && (((2 > 1 || Loud(7)) + Pair(10, 20)) > 0)
 "NamedOneSlotWhole: -cnrA -cnrB"
 
+# A value of one slot a comparison computes from the || it names is computed
+# once and read whole by both slots, and the outer concatenation releases the
+# inner one: each string is released once.
+cnuA, cnuB = Pair("a", "b") < ((("z" > "a" || "x") ⊕ "a") ⊕ "b")
+"NamedScalarSharedBySlots: -cnuA -cnuB"
+
+# The same value feeding an operator of several slots, which reads it for each
+# slot and releases it once.
+cnvA, cnvB = "x", "y"
+cnvA, cnvB = Pair("z", "z") > ((("a" > "z" || "b") ⊕ "!") ⊕ Pair("c", "d"))
+"NamedScalarFeedsSlots: -cnvA -cnvB"
+
 # Not checked first yet, pinned so that PIR Step 6, planned to run every check
 # before the work beside it, shows here as a diff: the || a comparison names
 # runs, and calls Loud, before the read in its operand fails the comparison.

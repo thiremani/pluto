@@ -681,11 +681,13 @@ type source struct {
 func (s source) slot() Slot { return s.node.slots()[s.ref.Slot] }
 
 // value returns the node among the values that binds outcome id, nil when
-// none does.
+// none does. It walks the value region back from its end, passing over the
+// nodes each check names, so a lookup for each mapping allocates nothing.
 func (p *AssignPlan) value(id OutcomeID) Node {
-	for _, node := range p.Values() {
-		if bound, binds := result(node); binds && bound == id {
-			return node
+	region := p.valueRegion()
+	for i := len(region) - 1; i >= 0; i -= 1 + namedCount(region[i]) {
+		if bound, binds := result(region[i]); binds && bound == id {
+			return region[i]
 		}
 	}
 	return nil

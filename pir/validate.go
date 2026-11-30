@@ -1075,14 +1075,14 @@ func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 // an eval, a check, a first or a last, never of a node inside one of those or
 // in a gate's condition.
 func (p *AssignPlan) outcomeType(ref OutcomeRef) (Type, error) {
-	for _, node := range p.Values() {
-		if bound, binds := result(node); binds && bound == ref.Outcome {
-			t, inRange := outcomeSlotType(node, ref.Slot)
-			if !inRange {
-				return nil, fmt.Errorf("plan %s: commit references %%t%d slot %d out of range", p.Label, ref.Outcome, ref.Slot)
-			}
-			return t, nil
+	if node := p.value(ref.Outcome); node != nil {
+		t, inRange := outcomeSlotType(node, ref.Slot)
+		if !inRange {
+			return nil, fmt.Errorf("plan %s: commit references %%t%d slot %d out of range", p.Label, ref.Outcome, ref.Slot)
 		}
+		return t, nil
+	}
+	for _, node := range p.Values() {
 		if holds(node, ref.Outcome) {
 			bound, _ := result(node)
 			return nil, fmt.Errorf("plan %s: commit references %%t%d, which sits inside %s %%t%d, whose outcome a mapping takes instead", p.Label, ref.Outcome, word(node), bound)

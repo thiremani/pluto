@@ -2605,6 +2605,9 @@ func TestValidateNamesRejects(t *testing.T) {
 			ch := p.Execute[1].(*Check)
 			ch.Expr, ch.Names[0].Expr = greater(and, intLit(3)), and
 		}, "check %t3 names first %t0 for ((a > 9) && 4)"},
+		{"MapsANamedNode", namedTestedPlan, func(p *AssignPlan) {
+			p.Commit[0].Outcome.Outcome = 0
+		}, "commit references unknown outcome %t0"},
 		{"NamesUnderAComparison", namedGatePlan, func(p *AssignPlan) {
 			or := p.Execute[1].(*Check).Names[0].Expr
 			p.Execute[1].(*Check).Expr = greater(plus(greater(ident("b"), or), intLit(1)), intLit(3))
@@ -2637,6 +2640,21 @@ func TestValidateNamesRejects(t *testing.T) {
 				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
 			}
 		})
+	}
+}
+
+// A mapping's value is looked up for each mapping, so the lookup walks the
+// value region and builds no list of the values: a plan of 256 targets once
+// allocated 14 MB elaborating and validating.
+func TestValueLookupAllocatesNothing(t *testing.T) {
+	for name, p := range map[string]*AssignPlan{"plain": swapPlan(), "named": namedTestedPlan()} {
+		ref := p.Commit[len(p.Commit)-1].Outcome
+		if allocs := testing.AllocsPerRun(100, func() { p.value(ref.Outcome) }); allocs != 0 {
+			t.Errorf("%s: a value lookup allocates %v times", name, allocs)
+		}
+		if allocs := testing.AllocsPerRun(100, func() { _, _ = p.outcomeType(ref) }); allocs != 0 {
+			t.Errorf("%s: an outcome's type allocates %v times", name, allocs)
+		}
 	}
 }
 

@@ -157,6 +157,8 @@ NamedSkipsWork: 6
 NamedReleasesTested: 5
 NamedSlotSides: 1 40
 NamedOneSlotWhole: 9 22
+NamedScalarSharedBySlots: a b
+NamedScalarFeedsSlots: z z
 called 7
 NamedBeforeRead: 5
 called 1

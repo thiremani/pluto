@@ -104,6 +104,7 @@ func TestZeroDivisorStopsTheProgram(t *testing.T) {
 		{"fallback_needed_by_passing_slot", "v = [0]\nn = v[0]\np, q = 8, 9\np, q = (Pair(1, 1) > Pair(n, n)) + ((Pair(1, 1) > Pair(2, n)) || Quo(7, n))\np, q"},
 		{"argument_check_passes_before_zero", "v = [7 0]\na = v[0]\nn = v[1]\np, q = 8, 9\np, q = Pair(1 > n, 1) + ((Pair(a, a) ÷ Pair(n, n)) > 0)\np, q"},
 		{"failed_slot_under_a_gate", "v = [7 0]\na = v[0]\nn = v[1]\nx = 5\nx = ((Pair(1, 1) > Pair(2, n)) + ((Pair(a, a) ÷ Pair(1, n)) > 0)) > 0 6\nx"},
+		{"named_scalar_divides_for_a_later_slot", "v = [0]\nz = v[0]\nx, y = 9, 9\nx, y = Pair(1, 2) > Pair(5, 0) && (((2 > 1 || 3) ÷ z) > Pair(0, 0))\nx, y"},
 		// PIR's checks-first work is planned to make these keep going.
 		{"read_after_the_divide", "d = [1 2]\nv = [0]\nn = v[0]\nx = 5\nx = (7 ÷ n + d[9]) > 0\nx"},
 		{"read_beside_a_later_check", "d = [1 2]\nv = [0]\nn = v[0]\nx = 5\nx = (d[9] + 1) + ((7 ÷ n) > 0)\nx"},
