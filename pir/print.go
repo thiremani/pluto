@@ -98,7 +98,7 @@ func writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, ex
 		case *First, *Last:
 			writeSelection(b, indent, selectionOf(n), by, expanded)
 		case *Check:
-			fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(n.Result, "check", n.Slots, n.Expr, n.Checked, by, expanded))
+			fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(n.Result, "check", n.Slots, checkOperand(n), n.Checked, by, expanded))
 		case *Align:
 			fmt.Fprintf(b, "%s%%t%d = align %s %%t%d\n", indent, n.Result, typesString(n.Types), n.Source)
 		case *All:
@@ -152,6 +152,25 @@ func outcomeLine(id OutcomeID, word string, slots []Slot, expr ast.Expression, c
 		line += fmt.Sprintf(" [on-oob=%s]", by)
 	}
 	return line
+}
+
+// checkOperand is the comparison a check's line spells: its own, each operand
+// subtree a node it names computes spelled as that node's outcome.
+func checkOperand(ch *Check) ast.Expression {
+	outcomes := make(map[ast.Expression]OutcomeID, len(ch.Names))
+	for _, name := range ch.Names {
+		outcomes[name.Expr] = name.Outcome
+	}
+	return spelledNamed(ch.Expr, outcomes)
+}
+
+// spelledNamed is expr with each subtree outcomes names spelled as the
+// outcome, an identifier no source can spell.
+func spelledNamed(expr ast.Expression, outcomes map[ast.Expression]OutcomeID) ast.Expression {
+	if id, isNamed := outcomes[expr]; isNamed {
+		return &ast.Identifier{Value: fmt.Sprintf("%%t%d", id)}
+	}
+	return ast.RewriteExpr(expr, func(child ast.Expression) ast.Expression { return spelledNamed(child, outcomes) })
 }
 
 // selection is what a first and a last print alike: the outcome each binds,

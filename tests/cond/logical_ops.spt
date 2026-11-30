@@ -637,6 +637,44 @@ aosA, aosB = 9, 9
 aosA, aosB = (Pair(1, 2) > Pair(5, 0) && (Pair(4, 5) > Pair(0, 10) || 42)) || Pair(7, 8) > Pair(0, 0)
 "AlignedAndSecondSlot: -aosA -aosB"
 
+# A gate takes the comparison after the || it names: the || yields 2, the
+# comparison fails, and the gate rejects.
+cnN = 5
+cngA = 4
+cngA = (cnN > 9 || 2) > 3  7
+"NamedGate: -cngA"
+
+# A comparison's own work runs only where the && it names yielded: the &&
+# fails, so Loud never runs and nothing divides.
+cnwA = 6
+cnwA = (Loud(10) ÷ (cnN > 9 && 1)) > 0
+"NamedSkipsWork: -cnwA"
+
+# What an || a comparison names only tests is released: the string MkStr
+# builds.
+cnhA = 6
+cnhA = (MkStr(1) > "a" && 5 || 7) > 0
+"NamedReleasesTested: -cnhA"
+
+# Each slot of an || a comparison names takes its own side's value: the first
+# slot the side that held, the second the fallback's.
+cnsA, cnsB = (Pair(1, 2) > Pair(0, 5) || Pair(30, 40)) > 0
+"NamedSlotSides: -cnsA -cnsB"
+
+# An || of one slot that a comparison names is needed whole: only the second
+# slot is needed, and its first side holds, so Loud never runs.
+cnrA, cnrB = 9, 9
+cnrA, cnrB = Pair(1, 2) > Pair(5, 0) && (((2 > 1 || Loud(7)) + Pair(10, 20)) > 0)
+"NamedOneSlotWhole: -cnrA -cnrB"
+
+# Not checked first yet, pinned so that PIR Step 6, planned to run every check
+# before the work beside it, shows here as a diff: the || a comparison names
+# runs, and calls Loud, before the read in its operand fails the comparison.
+cnoArr = [1 2]
+cnoA = 5
+cnoA = cnoArr[9] > (0 > 1 || Loud(7))
+"NamedBeforeRead: -cnoA"
+
 # A call needs every slot of its arguments.
 nfA, nfB = 9, 9
 nfA, nfB = Pair(1, 2) > Pair(0, 5) && Swap(Pair(1, 2) > Pair(0, 5) || Pair(Loud(1), Loud(2)))

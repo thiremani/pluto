@@ -152,6 +152,13 @@ called 8
 AlignedAndBeforeFallback: 42 8
 AlignedAndMixedWidths: 1 40
 AlignedAndSecondSlot: 7 42
+NamedGate: 4
+NamedSkipsWork: 6
+NamedReleasesTested: 5
+NamedSlotSides: 1 40
+NamedOneSlotWhole: 9 22
+called 7
+NamedBeforeRead: 5
 called 1
 called 2
 NeedCallArgs: 2 9

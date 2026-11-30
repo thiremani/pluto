@@ -24,33 +24,9 @@ func Validate(p *AssignPlan, compatible func(target, outcome Type) bool) error {
 		return err
 	}
 
-	slots := 0
-	for _, node := range p.Values() {
-		switch n := node.(type) {
-		case *Eval:
-			if err := validateEval(p.Label, next, n); err != nil {
-				return err
-			}
-		case *Check:
-			if err := validateCheck(p.Label, next, n); err != nil {
-				return err
-			}
-		case *First:
-			if err := validateFirst(p.Label, next, n, compatible); err != nil {
-				return err
-			}
-		case *Last:
-			if err := validateDense(p.Label, "last", n.Result, next); err != nil {
-				return err
-			}
-			if err := validateLast(p.Label, fmt.Sprintf("last %%t%d", next), next+1, n, false, compatible); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("plan %s: unknown execute node %T", p.Label, node)
-		}
-		slots += SlotCount(node)
-		next += Outcomes(node)
+	slots, err := p.validateValues(next, compatible)
+	if err != nil {
+		return err
 	}
 
 	if err := p.validateTested(); err != nil {
@@ -79,12 +55,61 @@ func Validate(p *AssignPlan, compatible func(target, outcome Type) bool) error {
 	return p.validateReleases(replaced)
 }
 
+// validateValues checks the region whose values the commit maps, its nodes
+// starting at next: each value, and the nodes a check among them names just
+// before it. It returns how many slots the values have.
+func (p *AssignPlan) validateValues(next int, compatible func(target, outcome Type) bool) (int, error) {
+	region := p.valueRegion()
+	named, err := namedNodes(p.Label, region)
+	if err != nil {
+		return 0, err
+	}
+
+	slots := 0
+	for i, node := range region {
+		if named[node] {
+			if err := validateNamedNode(p.Label, next, node, compatible); err != nil {
+				return 0, err
+			}
+			next += Outcomes(node)
+			continue
+		}
+
+		switch n := node.(type) {
+		case *Eval:
+			if err := validateEval(p.Label, next, n); err != nil {
+				return 0, err
+			}
+		case *Check:
+			if err := validateCheck(p.Label, next, n, region[i-len(n.Names):i]); err != nil {
+				return 0, err
+			}
+		case *First:
+			if err := validateFirst(p.Label, next, n, compatible); err != nil {
+				return 0, err
+			}
+		case *Last:
+			if err := validateDense(p.Label, "last", n.Result, next); err != nil {
+				return 0, err
+			}
+			if err := validateLast(p.Label, fmt.Sprintf("last %%t%d", next), next+1, n, false, compatible); err != nil {
+				return 0, err
+			}
+		default:
+			return 0, fmt.Errorf("plan %s: unknown execute node %T", p.Label, node)
+		}
+		slots += SlotCount(node)
+		next += Outcomes(node)
+	}
+	return slots, nil
+}
+
 // validateGate checks what a gated plan's execute region holds beside its
-// values: one condition — a check, a last, a first or an eval of any slots,
-// which can fail, or the gate would never reject (validateTested holds an eval
-// to that) — then the gate that takes it and admits a region. It returns the
-// outcome ID the values start at. A gate anywhere else is no value, and the
-// values' own validation rejects it.
+// values: one condition — a check, after the nodes it names, a last, a first
+// or an eval of any slots, which can fail, or the gate would never reject
+// (validateTested holds an eval to that) — then the gate that takes it and
+// admits a region. It returns the outcome ID the values start at. A gate
+// anywhere else is no value, and the values' own validation rejects it.
 func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (int, error) {
 	gate := p.Gate()
 	if gate == nil {
@@ -92,45 +117,151 @@ func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (i
 	}
 
 	before := p.Execute[:len(p.Execute)-1]
-	if len(before) != 1 {
-		return 0, fmt.Errorf("plan %s: gate follows %d nodes and takes one condition", p.Label, len(before))
+	if len(before) == 0 {
+		return 0, fmt.Errorf("plan %s: gate follows 0 nodes and takes one condition", p.Label)
+	}
+	cond := before[len(before)-1]
+	if extra := len(before) - 1 - namedCount(cond); extra > 0 {
+		return 0, fmt.Errorf("plan %s: gate follows %d nodes and takes one condition", p.Label, extra+1)
+	}
+	id, err := validateNamed(p.Label, 0, before[:len(before)-1], cond, compatible)
+	if err != nil {
+		return 0, err
 	}
 
-	switch cond := before[0].(type) {
+	switch c := cond.(type) {
 	case *Check:
-		if err := validateCheck(p.Label, 0, cond); err != nil {
+		if err := validateCheck(p.Label, id, c, before[:len(before)-1]); err != nil {
 			return 0, err
 		}
 	case *Eval:
-		if err := validateEval(p.Label, 0, cond); err != nil {
+		if err := validateEval(p.Label, id, c); err != nil {
 			return 0, err
 		}
 	case *Last:
-		if err := validateDense(p.Label, "last", cond.Result, 0); err != nil {
+		if err := validateDense(p.Label, "last", c.Result, id); err != nil {
 			return 0, err
 		}
-		if err := validateLast(p.Label, "last %t0", 1, cond, true, compatible); err != nil {
+		if err := validateLast(p.Label, fmt.Sprintf("last %%t%d", id), id+1, c, true, compatible); err != nil {
 			return 0, err
 		}
 	case *First:
-		if err := validateFirst(p.Label, 0, cond, compatible); err != nil {
+		if err := validateFirst(p.Label, id, c, compatible); err != nil {
 			return 0, err
 		}
-		if !cond.MayFail() {
-			return 0, fmt.Errorf("plan %s: first %%t0 cannot fail, so the gate that takes it would never reject", p.Label)
+		if !c.MayFail() {
+			return 0, fmt.Errorf("plan %s: first %%t%d cannot fail, so the gate that takes it would never reject", p.Label, id)
 		}
 	default:
-		return 0, fmt.Errorf("plan %s: gate follows %T, which is no condition", p.Label, before[0])
+		return 0, fmt.Errorf("plan %s: gate follows %T, which is no condition", p.Label, cond)
 	}
-	next := Outcomes(before[0])
 
-	if bound, _ := result(before[0]); gate.Cond != bound {
+	if bound, _ := result(cond); gate.Cond != bound {
 		return 0, fmt.Errorf("plan %s: gate takes %%t%d where its condition binds %%t%d", p.Label, gate.Cond, bound)
 	}
 	if len(gate.Body) == 0 {
 		return 0, fmt.Errorf("plan %s: gate admits an empty region", p.Label)
 	}
-	return next, nil
+	return id + Outcomes(cond), nil
+}
+
+// namedNodes returns the nodes of region a check names, once each check has
+// the nodes it names just before it, as validateNamedPlaces checks.
+func namedNodes(plan string, region []Node) (map[Node]bool, error) {
+	named := make(map[Node]bool)
+	for i, node := range region {
+		count := namedCount(node)
+		if count == 0 {
+			continue
+		}
+		if err := validateNamedPlaces(plan, node.(*Check), region[:i]); err != nil {
+			return nil, err
+		}
+		for _, n := range region[i-count : i] {
+			named[n] = true
+		}
+	}
+	return named, nil
+}
+
+// validateNamed checks the nodes a region holds before reader, its value or
+// the node an align or an all names, starting at id: those reader names, as
+// validateNamedPlaces checks, each a node of its own. It returns the ID the
+// reader binds.
+func validateNamed(plan string, id int, before []Node, reader Node, compatible func(target, outcome Type) bool) (int, error) {
+	if namedCount(reader) == 0 {
+		return id, nil
+	}
+	if err := validateNamedPlaces(plan, reader.(*Check), before); err != nil {
+		return 0, err
+	}
+	for _, node := range before {
+		if err := validateNamedNode(plan, id, node, compatible); err != nil {
+			return 0, err
+		}
+		id += Outcomes(node)
+	}
+	return id, nil
+}
+
+// validateNamedPlaces checks the nodes before a check that names some: as
+// many as it names, the last of them, each a first or a last that binds the
+// outcome the check names in its place.
+func validateNamedPlaces(plan string, ch *Check, before []Node) error {
+	if len(ch.Names) > len(before) {
+		return fmt.Errorf("plan %s: check %%t%d names %d nodes, and %d precede it", plan, ch.Result, len(ch.Names), len(before))
+	}
+
+	start := len(before) - len(ch.Names)
+	for j, name := range ch.Names {
+		node := before[start+j]
+		switch node.(type) {
+		case *First, *Last:
+		default:
+			return fmt.Errorf("plan %s: check %%t%d names %%t%d, and the node in its place is %T, no first or last", plan, ch.Result, name.Outcome, node)
+		}
+		if bound, binds := result(node); !binds || bound != name.Outcome {
+			return fmt.Errorf("plan %s: check %%t%d names %%t%d, and the %s in its place binds %s", plan, ch.Result, name.Outcome, word(node), outcomeName(bound, binds))
+		}
+	}
+	return nil
+}
+
+// outcomeName spells the outcome a node binds, or that it binds none.
+func outcomeName(id OutcomeID, binds bool) string {
+	if !binds {
+		return "no outcome"
+	}
+	return fmt.Sprintf("%%t%d", id)
+}
+
+// validateNamedNode checks a node a check names, whose outcome is id: a first
+// or a last, as validateNamedPlaces holds it to, whose sides follow, and which
+// supplies only unmanaged slots, since the check reads its value and releases
+// nothing of it.
+func validateNamedNode(plan string, id int, node Node, compatible func(target, outcome Type) bool) error {
+	switch n := node.(type) {
+	case *First:
+		if err := validateFirst(plan, id, n, compatible); err != nil {
+			return err
+		}
+	case *Last:
+		if err := validateDense(plan, "last", n.Result, id); err != nil {
+			return err
+		}
+		if err := validateLast(plan, fmt.Sprintf("last %%t%d", id), id+1, n, false, compatible); err != nil {
+			return err
+		}
+	}
+
+	for _, src := range slotSources(node, 0) {
+		for s, slot := range src.node.slots() {
+			if slot.Ownership != Unmanaged {
+				return fmt.Errorf("plan %s: %s %%t%d, which a check names, takes %%t%d slot %d, which is not unmanaged, and a check releases nothing it reads", plan, word(node), id, src.ref.Outcome, s)
+			}
+		}
+	}
+	return nil
 }
 
 // validateTested checks that every eval the plan only tests can fail: only
@@ -145,9 +276,10 @@ func (p *AssignPlan) validateTested() error {
 	return nil
 }
 
-// validateCheck checks a check whose outcome is id: well-formed slots, at
-// least one, and a checked bit that matches its operands.
-func validateCheck(plan string, id int, ch *Check) error {
+// validateCheck checks a check whose outcome is id, after named, the nodes it
+// names: well-formed slots, at least one, what it reads of those nodes, and a
+// checked bit that matches its operands outside them.
+func validateCheck(plan string, id int, ch *Check, named []Node) error {
 	if err := validateDense(plan, "check", ch.Result, id); err != nil {
 		return err
 	}
@@ -159,7 +291,50 @@ func validateCheck(plan string, id int, ch *Check) error {
 	if err := validateSlots(plan, node, ch.Slots); err != nil {
 		return err
 	}
-	return validateAccesses(plan, node, ch.Expr, ch.Checked)
+	if err := validateNames(plan, ch, named); err != nil {
+		return err
+	}
+	exprs := make(map[ast.Expression]bool, len(ch.Names))
+	for _, name := range ch.Names {
+		exprs[name.Expr] = true
+	}
+	return validateAccesses(plan, node, ch.Expr, ch.Checked, exprs)
+}
+
+// validateNames checks what a check reads of named, the nodes it names, which
+// validateNamedPlaces has found in their places: it names each || and && its
+// operands hold below their operators, in source order, a first for an || and
+// a last for an &&, each with one slot or the check's own. Its work runs only
+// where they yielded, and what it builds there is released nowhere a plan
+// records, so a check that names a node holds no heap value.
+func validateNames(plan string, ch *Check, named []Node) error {
+	held := Selections(ch.Expr)
+	if len(held) != len(ch.Names) {
+		return fmt.Errorf("plan %s: check %%t%d names %d nodes, and its operands hold %d ||s and &&s below their operators", plan, ch.Result, len(ch.Names), len(held))
+	}
+	if len(held) == 0 {
+		return nil
+	}
+
+	for j, name := range ch.Names {
+		node := named[j]
+		if name.Expr != held[j] {
+			return fmt.Errorf("plan %s: check %%t%d names %%t%d for %s, where its operands hold %s", plan, ch.Result, name.Outcome, name.Expr, held[j])
+		}
+		_, isOr := ast.IsLogicalOr(name.Expr)
+		if _, isFirst := node.(*First); isOr != isFirst {
+			return fmt.Errorf("plan %s: check %%t%d names %s %%t%d for %s", plan, ch.Result, word(node), name.Outcome, name.Expr)
+		}
+		if count := SlotCount(node); count != 1 && count != len(ch.Slots) {
+			return fmt.Errorf("plan %s: check %%t%d names %%t%d of %d slots, and has %d", plan, ch.Result, name.Outcome, count, len(ch.Slots))
+		}
+	}
+	for s, slot := range ch.Slots {
+		if slot.Ownership != Unmanaged {
+			return fmt.Errorf("plan %s: check %%t%d names a node and its slot %d is not unmanaged", plan, ch.Result, s)
+		}
+	}
+	return nil
 }
 
 // validateDense checks that the node word names binds the ID that follows
@@ -268,20 +443,34 @@ func sideOutcomes(side []Node) int {
 
 // validateSide checks side i of a selection that an error names sel, of the
 // kind word, whose nodes start at sideID: a region whose last node is its
-// value, and whose only other node is the one an align repeats or an all
-// folds, just before it. role says how its slots meet types, the selection's.
+// value, after the nodes a check there names, and whose only other node is
+// the one an align repeats or an all folds, just before it. role says how its
+// slots meet types, the selection's.
 func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideRole, types []Type, compatible func(target, outcome Type) bool) error {
 	if len(side) == 0 {
 		return fmt.Errorf("plan %s: side %d of %s is empty", plan, i+1, sel)
 	}
+	at := sourceIndex(side)
+	if at < 0 {
+		return fmt.Errorf("plan %s: %s ends side %d of %s, which holds 1 nodes, and names the one node before it", plan, namerString(side[0]), i+1, sel)
+	}
 
-	name := sideName(i, sideID, side[0])
+	source, before := side[at], side[:at]
+	sourceID := sideID + sideOutcomes(before)
+	name := sideName(i, sourceID, source)
+	if len(before) > namedCount(source) {
+		return fmt.Errorf("plan %s: %s of %s holds %d nodes, and only an align, an all or a check names a node before it", plan, name, sel, len(side))
+	}
+	if _, err := validateNamed(plan, sideID, before, source, compatible); err != nil {
+		return err
+	}
+
 	switch v := sideValue(side).(type) {
 	case *Align:
 		if role != pairs {
 			return fmt.Errorf("plan %s: %s of %s ends with an align, and only a side that pairs repeats a slot", plan, name, sel)
 		}
-		got, err := validateAlign(plan, sel, word, i, sideID, side, v, compatible)
+		got, err := validateAlign(plan, sel, word, i, sourceID, source, before, v, compatible)
 		if err != nil {
 			return err
 		}
@@ -290,17 +479,22 @@ func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideR
 		if role != folds {
 			return fmt.Errorf("plan %s: %s of %s ends with an all, and only a side before a next in the last a gate takes folds", plan, name, sel)
 		}
-		return validateAll(plan, sel, word, i, sideID, side, v, compatible)
+		return validateAll(plan, sel, word, i, sourceID, source, before, v, compatible)
 	}
 
-	if len(side) > 1 {
-		return fmt.Errorf("plan %s: %s of %s holds %d nodes, and only an align or an all names the node before it", plan, name, sel, len(side))
-	}
-	got, err := validateSideNode(plan, sel, word, i, sideID, side[0], false, compatible)
+	got, err := validateSideNode(plan, sel, word, i, sourceID, source, before, false, compatible)
 	if err != nil {
 		return err
 	}
 	return validateSideSlots(plan, name, sel, word, got, role, types, compatible)
+}
+
+// namerString names an align or an all as an error names it, by its outcome.
+func namerString(node Node) string {
+	if all, isAll := node.(*All); isAll {
+		return fmt.Sprintf("all %%t%d", all.Result)
+	}
+	return fmt.Sprintf("align %%t%d", node.(*Align).Result)
 }
 
 // sideName is how an error names side i, whose first node is node, bound at
@@ -345,22 +539,23 @@ func validateSideSlots(plan, name, sel, word string, got []Type, role sideRole, 
 }
 
 // validateSideNode checks node, the value of side i of a selection sel of the
-// kind word, or the node an align or an all there names, as named says, whose
-// outcome is id. It is an eval, a check, or a selection of the other kind,
-// whose sides follow; a selection binds id where an align or an all names it,
-// and none where it is the side's value. It returns the node's slot types.
-func validateSideNode(plan, sel, word string, i, id int, node Node, named bool, compatible func(target, outcome Type) bool) ([]Type, error) {
+// kind word, or the node an align or an all there names, as binds says, whose
+// outcome is id, after before, the nodes it names. It is an eval, a check, or
+// a selection of the other kind, whose sides follow; a selection binds id
+// where an align or an all names it, and none where it is the side's value.
+// It returns the node's slot types.
+func validateSideNode(plan, sel, word string, i, id int, node Node, before []Node, binds bool, compatible func(target, outcome Type) bool) ([]Type, error) {
 	switch n := node.(type) {
 	case *Eval:
 		return slotTypes(n.Slots), validateEval(plan, id, n)
 	case *Check:
-		return slotTypes(n.Slots), validateCheck(plan, id, n)
+		return slotTypes(n.Slots), validateCheck(plan, id, n, before)
 	case *First:
 		if word == "first" {
 			break
 		}
 		nested := fmt.Sprintf("the first in side %d of %s", i+1, sel)
-		sideStart, err := validateNestedResult(plan, nested, word, n.Result, id, named)
+		sideStart, err := validateNestedResult(plan, nested, word, n.Result, id, binds)
 		if err != nil {
 			return nil, err
 		}
@@ -370,7 +565,7 @@ func validateSideNode(plan, sel, word string, i, id int, node Node, named bool, 
 			break
 		}
 		nested := fmt.Sprintf("the last in side %d of %s", i+1, sel)
-		sideStart, err := validateNestedResult(plan, nested, word, n.Result, id, named)
+		sideStart, err := validateNestedResult(plan, nested, word, n.Result, id, binds)
 		if err != nil {
 			return nil, err
 		}
@@ -386,10 +581,10 @@ func validateSideNode(plan, sel, word string, i, id int, node Node, named bool, 
 
 // validateNestedResult checks the outcome a selection nested in a side of a
 // selection of the kind word binds, which an error names nested: id where an
-// align or an all names it, as named says, and none where it is the side's
+// align or an all names it, as binds says, and none where it is the side's
 // value. It returns the ID its own sides start at.
-func validateNestedResult(plan, nested, word string, result OutcomeID, id int, named bool) (int, error) {
-	if !named {
+func validateNestedResult(plan, nested, word string, result OutcomeID, id int, binds bool) (int, error) {
+	if !binds {
 		if result != NoOutcome {
 			return 0, fmt.Errorf("plan %s: %s binds outcome %%t%d, and a side of a %s binds none unless an align or an all names it", plan, nested, result, word)
 		}
@@ -402,62 +597,60 @@ func validateNestedResult(plan, nested, word string, result OutcomeID, id int, n
 }
 
 // validateAlign checks an align that ends side i of a selection sel of the
-// kind word, whose nodes start at sideID: it repeats the one slot of the node
-// just before it, the side's only other node, over at least two types, each
-// of which that slot fits. It returns the align's types.
-func validateAlign(plan, sel, word string, i, sideID int, side []Node, a *Align, compatible func(target, outcome Type) bool) ([]Type, error) {
-	source, err := validateNamedSource(plan, sel, word, "align", i, sideID, side, a.Result, a.Source, compatible)
+// kind word: it repeats the one slot of source, the node just before it,
+// whose outcome is sourceID after before, the nodes it names, over at least
+// two types, each of which that slot fits. It returns the align's types.
+func validateAlign(plan, sel, word string, i, sourceID int, source Node, before []Node, a *Align, compatible func(target, outcome Type) bool) ([]Type, error) {
+	got, err := validateNamedSource(plan, sel, word, "align", i, sourceID, source, before, a.Result, a.Source, compatible)
 	if err != nil {
 		return nil, err
 	}
-	if len(source) != 1 {
-		return nil, fmt.Errorf("plan %s: align %%t%d repeats %%t%d, which has %d slots", plan, a.Result, a.Source, len(source))
+	if len(got) != 1 {
+		return nil, fmt.Errorf("plan %s: align %%t%d repeats %%t%d, which has %d slots", plan, a.Result, a.Source, len(got))
 	}
 	if len(a.Types) < 2 {
 		return nil, fmt.Errorf("plan %s: align %%t%d has %d types, and repeats a slot over several", plan, a.Result, len(a.Types))
 	}
 	for _, t := range a.Types {
-		if !compatible(t, source[0]) {
-			return nil, fmt.Errorf("plan %s: align %%t%d of type %s does not fit %%t%d of type %s", plan, a.Result, typesString(a.Types), a.Source, source[0].String())
+		if !compatible(t, got[0]) {
+			return nil, fmt.Errorf("plan %s: align %%t%d of type %s does not fit %%t%d of type %s", plan, a.Result, typesString(a.Types), a.Source, got[0].String())
 		}
 	}
 	return a.Types, nil
 }
 
 // validateAll checks an all that ends side i of a selection sel of the kind
-// word, whose nodes start at sideID: it folds the slots of the node just
-// before it, the side's only other node, which has several and can fail.
-func validateAll(plan, sel, word string, i, sideID int, side []Node, all *All, compatible func(target, outcome Type) bool) error {
-	source, err := validateNamedSource(plan, sel, word, "all", i, sideID, side, all.Result, all.Source, compatible)
+// word: it folds the slots of source, the node just before it, whose outcome
+// is sourceID after before, the nodes it names, which has several and can
+// fail.
+func validateAll(plan, sel, word string, i, sourceID int, source Node, before []Node, all *All, compatible func(target, outcome Type) bool) error {
+	got, err := validateNamedSource(plan, sel, word, "all", i, sourceID, source, before, all.Result, all.Source, compatible)
 	if err != nil {
 		return err
 	}
-	if len(source) < 2 {
-		return fmt.Errorf("plan %s: all %%t%d folds %%t%d, which has %d slot, already one bit", plan, all.Result, all.Source, len(source))
+	if len(got) < 2 {
+		return fmt.Errorf("plan %s: all %%t%d folds %%t%d, which has %d slot, already one bit", plan, all.Result, all.Source, len(got))
 	}
-	if !side[0].(Outcome).MayFail() {
+	if !source.(Outcome).MayFail() {
 		return fmt.Errorf("plan %s: all %%t%d folds %%t%d, which cannot fail, so the next after it would always run", plan, all.Result, all.Source)
 	}
 	return nil
 }
 
-// validateNamedSource checks the node that namer, an align or an all, names
-// from the end of side i of a selection sel of the kind word, whose nodes
-// start at sideID: the side holds that node and then namer, which binds id
-// after the node's outcomes and names source, the node's own. It returns the
-// node's slot types.
-func validateNamedSource(plan, sel, word, namer string, i, sideID int, side []Node, id, source OutcomeID, compatible func(target, outcome Type) bool) ([]Type, error) {
-	if len(side) != 2 {
-		return nil, fmt.Errorf("plan %s: %s %%t%d ends side %d of %s, which holds %d nodes, and names the one node before it", plan, namer, id, i+1, sel, len(side))
-	}
-	types, err := validateSideNode(plan, sel, word, i, sideID, side[0], true, compatible)
+// validateNamedSource checks source, the node that namer, an align or an all,
+// names from the end of side i of a selection sel of the kind word, whose
+// outcome is sourceID after before, the nodes it names: namer names it by that
+// outcome, and binds id after the source's outcomes. It returns the source's
+// slot types.
+func validateNamedSource(plan, sel, word, namer string, i, sourceID int, source Node, before []Node, id, named OutcomeID, compatible func(target, outcome Type) bool) ([]Type, error) {
+	types, err := validateSideNode(plan, sel, word, i, sourceID, source, before, true, compatible)
 	if err != nil {
 		return nil, err
 	}
-	if bound, _ := result(side[0]); bound != source {
-		return nil, fmt.Errorf("plan %s: %s %%t%d names %%t%d, and the node before it binds %%t%d", plan, namer, id, source, bound)
+	if bound, _ := result(source); bound != named {
+		return nil, fmt.Errorf("plan %s: %s %%t%d names %%t%d, and the node before it binds %%t%d", plan, namer, id, named, bound)
 	}
-	return types, validateDense(plan, namer, id, sideID+Outcomes(side[0]))
+	return types, validateDense(plan, namer, id, sourceID+Outcomes(source))
 }
 
 // ValidatePrint runs on every print plan before lowering (plan §14.1,
@@ -520,7 +713,7 @@ func validateEval(plan string, i int, ev *Eval) error {
 	if err := validateSlots(plan, node, ev.Slots); err != nil {
 		return err
 	}
-	return validateAccesses(plan, node, ev.Expr, ev.Checked)
+	return validateAccesses(plan, node, ev.Expr, ev.Checked, nil)
 }
 
 // validateSlots checks the slots of node, an eval or a check named as an
@@ -547,11 +740,12 @@ func validateSlots(plan, node string, slots []Slot) error {
 }
 
 // validateAccesses checks plan §14.15: a node, an eval or a check, is marked
-// checked exactly where it holds a checked access, so that every one runs
-// under its node's guard. A literal cell resolves a failed access itself, a
-// scope no plan node records.
-func validateAccesses(plan, node string, expr ast.Expression, checked bool) error {
-	outcome, cell := checkedAccesses(expr, false)
+// checked exactly where it holds a checked access outside named, the operand
+// subtrees the nodes a check names compute, which check their own, so that
+// every one runs under its node's guard. A literal cell resolves a failed
+// access itself, a scope no plan node records.
+func validateAccesses(plan, node string, expr ast.Expression, checked bool, named map[ast.Expression]bool) error {
+	outcome, cell := checkedAccesses(expr, false, named)
 	if cell > 0 {
 		return fmt.Errorf("plan %s: %s holds a checked access in a literal cell, a scope no plan node records", plan, node)
 	}
@@ -565,10 +759,13 @@ func validateAccesses(plan, node string, expr ast.Expression, checked bool) erro
 	return nil
 }
 
-// checkedAccesses counts expr's checked accesses by the region that resolves
-// a failed one (plan §9): the eval's outcome, or a literal cell around the
-// access.
-func checkedAccesses(expr ast.Expression, inCell bool) (outcome, cell int) {
+// checkedAccesses counts expr's checked accesses outside named by the region
+// that resolves a failed one (plan §9): the eval's outcome, or a literal cell
+// around the access.
+func checkedAccesses(expr ast.Expression, inCell bool, named map[ast.Expression]bool) (outcome, cell int) {
+	if named[expr] {
+		return 0, 0
+	}
 	switch expr.(type) {
 	case *ast.ArrayRangeExpression:
 		if inCell {
@@ -581,7 +778,7 @@ func checkedAccesses(expr ast.Expression, inCell bool) (outcome, cell int) {
 	}
 
 	for _, child := range ast.ExprChildren(expr) {
-		childOutcome, childCell := checkedAccesses(child, inCell)
+		childOutcome, childCell := checkedAccesses(child, inCell, named)
 		outcome += childOutcome
 		cell += childCell
 	}

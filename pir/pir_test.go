@@ -44,7 +44,23 @@ func concat(left, right ast.Expression) ast.Expression {
 }
 
 func greater(left, right ast.Expression) *ast.InfixExpression {
-	return &ast.InfixExpression{Token: token.Token{Type: token.OPERATOR, Literal: ">"}, Left: left, Operator: ">", Right: right}
+	return &ast.InfixExpression{Token: token.Token{Type: token.GTR, Literal: ">"}, Left: left, Operator: ">", Right: right}
+}
+
+func plus(left, right ast.Expression) ast.Expression {
+	return &ast.InfixExpression{Token: token.Token{Type: token.OPERATOR, Literal: "+"}, Left: left, Operator: "+", Right: right}
+}
+
+func divide(left, right ast.Expression) ast.Expression {
+	return &ast.InfixExpression{Token: token.Token{Type: token.OPERATOR, Literal: "÷"}, Left: left, Operator: "÷", Right: right}
+}
+
+func logicalOr(left, right ast.Expression) *ast.InfixExpression {
+	return &ast.InfixExpression{Token: token.Token{Type: token.OPERATOR, Literal: token.SYM_COND_OR}, Left: left, Operator: token.SYM_COND_OR, Right: right}
+}
+
+func logicalAnd(left, right ast.Expression) *ast.InfixExpression {
+	return &ast.InfixExpression{Token: token.Token{Type: token.OPERATOR, Literal: token.SYM_COND_AND}, Left: left, Operator: token.SYM_COND_AND, Right: right}
 }
 
 // read is `arr[index]`, a checked access.
@@ -576,6 +592,73 @@ func discardedUnneededPlan() *AssignPlan {
 	return p
 }
 
+// namedPlan is `r, s = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5)
+// || G(7)) > 0)`, before elaboration: the last's final side holds the first
+// its check names, then the check.
+func namedPlan() *AssignPlan {
+	i64 := testType("I64")
+	or := logicalOr(greater(tuple("Pair", 1, 2), tuple("Pair", 0, 5)), call("G", intLit(7)))
+	return &AssignPlan{
+		Head: Head{Label: "assign r, s", Source: "r, s = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || G(7)) > 0)"},
+		Execute: []Node{&Last{Result: 0, Types: []Type{i64, i64}, Sides: [][]Node{
+			{&Check{Result: 1, Expr: greater(tuple("Pair", 1, 2), tuple("Pair", 0, 5)), Slots: i64Slots(2)}},
+			{
+				&First{Result: 2, Types: []Type{i64, i64}, Sides: [][]Node{
+					{&Check{Result: 3, Expr: or.Left.(*ast.InfixExpression), Slots: i64Slots(2)}},
+					{&Eval{Result: 4, Expr: or.Right, Slots: i64Slots(1)}, &Align{Result: 5, Types: []Type{i64, i64}, Source: 4}},
+				}},
+				&Check{Result: 6, Expr: greater(or, intLit(0)), Slots: i64Slots(2), Names: []Name{{Expr: or, Outcome: 2}}},
+			},
+		}}},
+		Commit: []Mapping{
+			{Target: local("r", i64), Outcome: OutcomeRef{Outcome: 0, Slot: 0}, OnSkip: KeepOnSkip},
+			{Target: local("s", i64), Outcome: OutcomeRef{Outcome: 0, Slot: 1}, OnSkip: KeepOnSkip},
+		},
+	}
+}
+
+// namedGatePlan is `g = (a > 9 || 4) > 3 7`, before elaboration: the gate
+// takes a check that names the first before it.
+func namedGatePlan() *AssignPlan {
+	i64 := testType("I64")
+	or := logicalOr(greater(ident("a"), intLit(9)), intLit(4))
+	return &AssignPlan{
+		Head: Head{Label: "assign g", Source: "g = (a > 9 || 4) > 3 7"},
+		Execute: []Node{
+			&First{Result: 0, Types: []Type{i64}, Sides: [][]Node{
+				{&Check{Result: 1, Expr: or.Left.(*ast.InfixExpression), Slots: i64Slots(1)}},
+				{&Eval{Result: 2, Expr: or.Right, Slots: i64Slots(1)}},
+			}},
+			&Check{Result: 3, Expr: greater(or, intLit(3)), Slots: i64Slots(1), Names: []Name{{Expr: or, Outcome: 0}}},
+			&Gate{Cond: 3, Body: []Node{&Eval{Result: 4, Expr: intLit(7), Slots: i64Slots(1)}}},
+		},
+		Commit: []Mapping{{Target: local("g", i64), Outcome: OutcomeRef{Outcome: 4}, OnSkip: KeepOnSkip}},
+	}
+}
+
+// namedTestedPlan is `x = (Loud(10) ÷ (MkStr(1) > "a" && 5 || 7)) > 0`,
+// before elaboration: the check names a first, of whose sides a last only
+// tests the heap string the comparison inside it builds.
+func namedTestedPlan() *AssignPlan {
+	i64, str := testType("I64"), testType("Str")
+	and := logicalAnd(greater(call("MkStr", intLit(1)), strLit("a")), intLit(5))
+	or := logicalOr(and, intLit(7))
+	return &AssignPlan{
+		Head: Head{Label: "assign x", Source: `x = (Loud(10) ÷ (MkStr(1) > "a" && 5 || 7)) > 0`},
+		Execute: []Node{
+			&First{Result: 0, Types: []Type{i64}, Sides: [][]Node{
+				{&Last{Result: NoOutcome, Types: []Type{i64}, Sides: [][]Node{
+					{&Check{Result: 1, Expr: and.Left.(*ast.InfixExpression), Slots: []Slot{ownedSlot(str)}}},
+					{&Eval{Result: 2, Expr: and.Right, Slots: i64Slots(1)}},
+				}}},
+				{&Eval{Result: 3, Expr: or.Right, Slots: i64Slots(1)}},
+			}},
+			&Check{Result: 4, Expr: greater(divide(call("Loud", intLit(10)), or), intLit(0)), Slots: i64Slots(1), Names: []Name{{Expr: or, Outcome: 0}}},
+		},
+		Commit: []Mapping{{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 4}, OnSkip: KeepOnSkip}},
+	}
+}
+
 // lastFirstAt is side j, a first, of the last that is node i of p's execute
 // region.
 func lastFirstAt(p *AssignPlan, i, j int) *First { return lastAt(p, i).Sides[j][0].(*First) }
@@ -624,18 +707,27 @@ func TestValidateAccepts(t *testing.T) {
 	Elaborate(alignedFirst)
 	gateList := gateListPlan()
 	Elaborate(gateList)
+	named := namedPlan()
+	Elaborate(named)
+	namedGate := namedGatePlan()
+	Elaborate(namedGate)
+	namedTested := namedTestedPlan()
+	Elaborate(namedTested)
 	for name, p := range map[string]*AssignPlan{
-		"scalar swap":        scalarSwap,
-		"heap swap":          heapSwap,
-		"replace + drop":     replace,
-		"check side":         firstCheck,
-		"&& side":            firstLast,
-		"tested || side":     testedFirst,
-		"read gate":          readGate,
-		"tested read":        testedRead,
-		"aligned side":       alignFirst,
-		"aligned first":      alignedFirst,
-		"gate list with all": gateList,
+		"scalar swap":                scalarSwap,
+		"heap swap":                  heapSwap,
+		"replace + drop":             replace,
+		"check side":                 firstCheck,
+		"&& side":                    firstLast,
+		"tested || side":             testedFirst,
+		"read gate":                  readGate,
+		"tested read":                testedRead,
+		"aligned side":               alignFirst,
+		"aligned first":              alignedFirst,
+		"gate list with all":         gateList,
+		"named first in a side":      named,
+		"gate on a check that names": namedGate,
+		"named first testing a heap": namedTested,
 	} {
 		if err := Validate(p, sameSpelling); err != nil {
 			t.Fatalf("%s: valid plan rejected: %v", name, err)
@@ -914,6 +1006,10 @@ func TestElaborate(t *testing.T) {
 			Unneeded: []OutcomeRef{{Outcome: 4, Slot: 0}, {Outcome: 4, Slot: 1}},
 			Replaced: []string{"x", "y"},
 		}},
+		// The check reads the first's value, which nothing releases, while the
+		// last inside it only tests the string its comparison builds.
+		{"a named node releases what it only tests", namedTestedPlan(), [][]Transfer{{Store}},
+			Releases{Tested: []OutcomeRef{{Outcome: 1}}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2293,7 +2389,7 @@ func TestValidateSlotsRejects(t *testing.T) {
 		{"AlignBeforeItsSource", alignFirstPlan, func(p *AssignPlan) {
 			side := firstAt(p, 0).Sides[1]
 			side[0], side[1] = side[1], side[0]
-		}, "side %t2 of first %t0 holds 2 nodes, and only an align or an all names the node before it"},
+		}, "side %t3 of first %t0 holds 2 nodes, and only an align, an all or a check names a node before it"},
 		{"AlignOfAnotherType", alignFirstPlan, func(p *AssignPlan) {
 			firstAt(p, 0).Sides[1][1].(*Align).Types = []Type{f64, f64}
 		}, "align %t3 of type F64, F64 does not fit %t2 of type I64"},
@@ -2465,6 +2561,162 @@ func TestRenderSlots(t *testing.T) {
         drop %t2#1 [unneeded]
 `
 	if got := unneeded.Render(true); got != want {
+		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Plan §4, §14: a check finds each node it names just before it, a first or a
+// last binding the outcome it names, for each || and && its operands hold
+// below their operators, in source order; a named node supplies unmanaged
+// slots, one or the check's count, and the check holds no heap value.
+func TestValidateNamesRejects(t *testing.T) {
+	i64, str := testType("I64"), testType("Str")
+	cases := []struct {
+		name    string
+		plan    func() *AssignPlan
+		mutate  func(*AssignPlan)
+		wantErr string
+	}{
+		{"NamesMoreThanPrecede", namedGatePlan, func(p *AssignPlan) { p.Execute = p.Execute[1:] },
+			"check %t3 names 1 nodes, and 0 precede it"},
+		{"NamesAnEval", namedGatePlan, func(p *AssignPlan) {
+			p.Execute[0] = &Eval{Result: 0, Expr: intLit(4), Slots: i64Slots(1)}
+		}, "check %t3 names %t0, and the node in its place is *pir.Eval, no first or last"},
+		{"NamesAnotherOutcome", namedPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[1][1].(*Check).Names[0].Outcome = 3
+		}, "check %t6 names %t3, and the first in its place binds %t2"},
+		{"NamedFirstBindsNone", namedPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[1][0].(*First).Result = NoOutcome
+		}, "check %t6 names %t2, and the first in its place binds no outcome"},
+		{"NamedNodeSuppliesHeap", namedTestedPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[1][0].(*Eval).Slots = []Slot{ownedSlot(i64)}
+		}, "first %t0, which a check names, takes %t3 slot 0, which is not unmanaged, and a check releases nothing it reads"},
+		{"NamesNoneOfItsOperandsOr", namedGatePlan, func(p *AssignPlan) {
+			ch := p.Execute[1].(*Check)
+			ch.Result, ch.Names = 0, nil
+			p.Execute = []Node{ch}
+			p.Commit[0].Outcome.Outcome = 0
+		}, "check %t0 names 0 nodes, and its operands hold 1 ||s and &&s below their operators"},
+		{"NamesAnotherOperand", namedPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[1][1].(*Check).Names[0].Expr = greater(tuple("Pair", 1, 2), tuple("Pair", 0, 5))
+		}, "check %t6 names %t2 for (Pair(1, 2) > Pair(0, 5)), where its operands hold"},
+		{"NamesAFirstForAnAnd", namedGatePlan, func(p *AssignPlan) {
+			and := logicalAnd(greater(ident("a"), intLit(9)), intLit(4))
+			ch := p.Execute[1].(*Check)
+			ch.Expr, ch.Names[0].Expr = greater(and, intLit(3)), and
+		}, "check %t3 names first %t0 for ((a > 9) && 4)"},
+		{"NamesUnderAComparison", namedGatePlan, func(p *AssignPlan) {
+			or := p.Execute[1].(*Check).Names[0].Expr
+			p.Execute[1].(*Check).Expr = greater(plus(greater(ident("b"), or), intLit(1)), intLit(3))
+		}, "check %t3 names 1 nodes, and its operands hold 0 ||s and &&s below their operators"},
+		{"NamedNodeOfAnotherCount", namedPlan, func(p *AssignPlan) {
+			f := lastAt(p, 0).Sides[1][0].(*First)
+			f.Types = []Type{i64, i64, i64}
+			f.Sides[0][0].(*Check).Slots = i64Slots(3)
+			f.Sides[1][1].(*Align).Types = f.Types
+		}, "check %t6 names %t2 of 3 slots, and has 2"},
+		{"NamingCheckHoldsHeap", namedGatePlan, func(p *AssignPlan) {
+			p.Execute[1].(*Check).Slots = []Slot{ownedSlot(str)}
+		}, "check %t3 names a node and its slot 0 is not unmanaged"},
+		{"CheckedOnlyWhereItNames", namedGatePlan, func(p *AssignPlan) {
+			or := logicalOr(greater(read("arr", 9), intLit(9)), intLit(4))
+			f := p.Execute[0].(*First)
+			f.Sides[0][0] = &Check{Result: 1, Expr: or.Left.(*ast.InfixExpression), Slots: i64Slots(1), Checked: true}
+			f.Sides[1][0].(*Eval).Expr = or.Right
+			ch := p.Execute[1].(*Check)
+			ch.Expr, ch.Names[0].Expr, ch.Checked = greater(or, intLit(3)), or, true
+		}, "check %t3 is marked checked and holds no checked access"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := tc.plan()
+			Elaborate(p)
+			tc.mutate(p)
+			err := Validate(p, sameSpelling)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+// Plan §12: a node a check names prints on its own lines just before the
+// check, which spells its subtree as the node's outcome, and a node of its
+// own region the gate takes follows it.
+func TestRenderNamed(t *testing.T) {
+	var want string
+	named := namedPlan()
+	Elaborate(named)
+	want = `assign r, s
+    source
+        r, s = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || G(7)) > 0)
+
+    execute
+        %t0 =
+            last I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+            next
+                %t2 =
+                    first I64, I64
+                        %t3 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+                    fallback
+                        %t4 = eval I64 G(7)
+                        %t5 = align I64, I64 %t4
+                %t6 = check I64, I64 %t2 > 0
+
+    commit
+        r = %t0#0 [on-skip=keep]
+        s = %t0#1 [on-skip=keep]
+`
+	if got := named.Render(false); got != want {
+		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+
+	namedGate := namedGatePlan()
+	Elaborate(namedGate)
+	want = `assign g
+    source
+        g = (a > 9 || 4) > 3 7
+
+    execute
+        %t0 =
+            first I64
+                %t1 = check I64 a > 9
+            fallback
+                %t2 = eval I64 4
+        %t3 = check I64 %t0 > 3
+        gate %t3
+            %t4 = eval I64 7
+
+    commit
+        g = %t4 [on-skip=keep]
+`
+	if got := namedGate.Render(false); got != want {
+		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+
+	namedTested := namedTestedPlan()
+	Elaborate(namedTested)
+	want = `assign x
+    source
+        x = (Loud(10) ÷ (MkStr(1) > "a" && 5 || 7)) > 0
+
+    execute
+        %t0 =
+            first I64
+                last I64
+                    %t1 = check owned Str MkStr(1) > "a"
+                next
+                    %t2 = eval I64 5
+            fallback
+                %t3 = eval I64 7
+        %t4 = check I64 (Loud(10) ÷ %t0) > 0
+
+    commit
+        x = %t4 [on-skip=keep]
+        drop %t1
+`
+	if got := namedTested.Render(true); got != want {
 		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }

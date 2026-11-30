@@ -750,6 +750,15 @@ names. A slot a node built with its others where no slot needed it is released
 by `drop %t2#0 [unneeded]`, after the `[on-skip]` and `[on-fallback]` releases
 and before the discarded and replaced ones.
 
+A check names a node for each `||` and `&&` its operands hold below their
+operators, in source order (Step 6's seventh slice): that `first` or `last`
+binds its outcome on lines of its own just before the check, in the check's
+region, and the check's operand spells the subtree as the outcome,
+`%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`. A region's value is its last
+node, the nodes before it being those it names, as an `align` or an `all`
+names the node just before it; in the region before a gate, the gate takes the
+last.
+
 The renderer covers exactly the node kinds the router admits and rejects any
 other as an ICE, so each step that widens the router adds the renderer and
 golden for its new node kinds. An eval operand is always one physical line:
@@ -1752,8 +1761,8 @@ and at run time by `array/oob_fallback`.
   slot's failed mark, so its work never stops the program. `logical_ops`'s
   `NeedThroughComparison` pins the acceptance tests on legacy lowering. The
   slice's second part plans conditions of several slots, which follow the rule
-  in PIR, and its third part is planned to plan the acceptance tests too, whose
-  `||` sits inside a comparison's operand. `NeedComparisonOperands` pins a
+  in PIR, and its third part plans the acceptance tests too, whose `||` sits
+  inside a comparison's operand. `NeedComparisonOperands` pins a
   right operand narrowed by its left one,
   `NeedCallArgOperands` an operand narrowed inside a call argument, where
   legacy lowering once ran the fallback, `NeedRepeatedInComparison` a one-slot
@@ -2333,7 +2342,7 @@ Pair(1, 1)`) or under an operator at a value's top, prints and literal cells,
 ranged statements, a repeated side of one slot that supplies an owned value
 (`x, y = A || MkStr(7)`), a comparison of several slots whose left operand is
 one owned slot (`hlA, hlB = MkStr(4) > Pair("a", "z")`), and an `||` or `&&`
-inside a comparison's operand, which the slice's third part is planned to plan.
+inside a comparison's operand, which the slice's third part plans (below).
 The sixth slice's `p, q = (Pair(1, 2) + arr[0]) && 7` now plans.
 
 Pinned by `TestPlanGoldenSlots`, `TestPlanSlotWorkRunsWhereNeeded`,
@@ -2349,6 +2358,79 @@ time, with leak checks, by `cond/logical_ops` (`GatePairsInOr`,
 `HeapTupleOrCombine` and `GateRepeatsHeapCheck`). The stop test's
 `read_after_a_needed_slot_divides` and its sum form pin a needed slot's divide
 running before a later read, which checks-first is planned to reorder.
+
+**Seventh slice, third part landed — nodes a comparison names.** An `||` or
+an `&&` in a comparison's operand, below its operators, plans as a `first` or
+a `last` of its own that the check names, so the need bullet's acceptance
+tests plan, and so do `x = (a > 9 || 4) > 3` and `g = (n > 9 || 4) > 3 7`:
+
+```text
+assign u, v
+    source
+        u, v = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ (Pair(1, 2) > Pair(0, 5) || Pair(G(7), G(8)))) > 0)
+
+    execute
+        %t0 =
+            last I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+            next
+                %t2 =
+                    first I64, I64
+                        %t3 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+                    fallback
+                        %t4 = eval I64, I64 Pair(G(7), G(8))
+                %t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0
+
+    commit
+        u = %t0#0 [on-skip=keep]
+        v = %t0#1 [on-skip=keep]
+```
+
+The nodes a check names bind their outcomes just before it, in source order,
+in whatever region holds it: the values', a side, or the one before a gate,
+which takes its last node. No mapping takes a named node's outcome. Each named
+node runs for the slots its context needs that the ones before it yielded, and
+the check's own work only where all of them yielded: its operands' leaves where
+some such slot is needed, and each such slot's comparison on its own path, as
+legacy lowering does since the slice's first part. Above, the `first` runs for
+the first slot only, which its check fills, so no `G` runs and nothing divides
+by the slot it leaves empty; with `a = 5`, `x = (Loud(10) ÷ (a > 9 && 1)) > 0`
+runs no `Loud`. Each slot of a named node takes the first of its sources that
+yielded it. A read in the check's own operands is the check's, and one inside
+a named node is that node's, which its fallback resolves.
+
+A named node is only read: it supplies unmanaged slots, and the check that
+names one holds none either, since what the check's work builds where the named
+nodes yielded would be released where that work ran, a scope no release records
+yet. What a named node only tests, as a `last`'s earlier side, is released where
+it was built, as anywhere: `x = (MkStr(1) > "a" && 5 || 7) > 0` drops the
+string `MkStr` built with `drop %t1`. The validator holds a check to naming
+every `||` and `&&` its operands hold below their operators, in source order, a
+`first` for an `||` and a `last` for an `&&`, each with one slot or the check's
+own, found just before it, and to marking itself checked only for the reads
+outside them.
+
+Over the fixtures, 4 statements plan that did not, all in `cond/logical_ops`:
+the need bullet's acceptance tests, `NeedComparisonOperands` and
+`NeedRepeatedInComparison`; their machine code is unchanged. With the router
+held to the second part's shapes, all 89 executables, 104 IR files and every
+plan are byte-identical to it.
+
+Staying legacy: an `||` or `&&` that supplies a heap value
+(`"a" < (s > "z" || sh)`), a check that names one and holds a heap value
+(`MkStr(x) > (s > "z" || "b")`), one under a comparison or a call inside the
+operand (`((x > 9) + 1) > 0`, `Both(x > 2 || 7) > Both(1)`), and a value
+whose top is an operator over a condition, a comparison that would name one
+included (`p, q = A' + ((A' || 7 ÷ z) > -99)`, with `A'` a check).
+
+Pinned by `TestPlanGoldenNamed` and `TestPlanRouterRejections` (`nc, nd`
+plans; `nh`, `no` and `nn` do not), on hand-built plans by `pir`'s
+`TestValidateAccepts`, `TestElaborate`, `TestValidateNamesRejects` and
+`TestRenderNamed`, and at run time, with leak checks, by `cond/logical_ops`
+(`NamedGate`, `NamedSkipsWork`, `NamedReleasesTested`, `NamedSlotSides`,
+`NamedOneSlotWhole` and the need blocks above). `NamedBeforeRead` pins
+today's order, which checks-first is planned to change: the `||` a comparison
+names runs before a read in its operand fails the comparison.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

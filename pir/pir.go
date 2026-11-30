@@ -116,25 +116,86 @@ type All struct {
 // sideMayFail reports a side whose value may fail to yield: its value node,
 // or the node an align or an all repeats or folds.
 func sideMayFail(side []Node) bool {
-	switch sideValue(side).(type) {
-	case *Align, *All:
-		return side[len(side)-2].(Outcome).MayFail()
-	}
-	return sideValue(side).(Outcome).MayFail()
+	return side[sourceIndex(side)].(Outcome).MayFail()
 }
 
 // sideValue returns the node whose value is the side's own: its last.
 func sideValue(side []Node) Node { return side[len(side)-1] }
 
+// sourceIndex returns where a side's source sits: the node an align repeats
+// or an all folds, or the side's own value. The nodes before it are the ones
+// it names, a check reading their values.
+func sourceIndex(side []Node) int {
+	switch sideValue(side).(type) {
+	case *Align, *All:
+		return len(side) - 2
+	}
+	return len(side) - 1
+}
+
 // Check evaluates one comparison (plan §4): its outcome is the left operand,
 // slot by slot, and each slot yields where the comparison holds for it. A
 // failed access in an operand skips every slot as a failed comparison does.
 // A mapping takes the outcome as a value; where none does, it is only tested.
+//
+// An || or an && in an operand, below its operators, is a first or a last of
+// its own that the check names: the nodes it names run just before it in its
+// region, in source order, each only for the slots the ones before it
+// yielded, and the check's operands read their values where they spell them,
+// so a slot yields only where every one of them yielded it.
 type Check struct {
 	Result  OutcomeID
 	Expr    *ast.InfixExpression
 	Slots   []Slot
-	Checked bool // an operand holds a checked access, as Eval.Checked says
+	Names   []Name
+	Checked bool // an operand holds a checked access outside what it names, as Eval.Checked says
+}
+
+// Name is an operand subtree of a check, an || or an &&, whose value the node
+// that binds Outcome computes.
+type Name struct {
+	Expr    ast.Expression
+	Outcome OutcomeID
+}
+
+// Selections lists the ||s and &&s that a comparison's operands hold below
+// their operators, in source order: those a check names. An operator is a
+// prefix or an infix that is no comparison, no || and no &&.
+func Selections(cmp *ast.InfixExpression) []ast.Expression {
+	var found []ast.Expression
+	for _, operand := range cmp.Operands() {
+		found = appendSelections(found, operand)
+	}
+	return found
+}
+
+// appendSelections adds the ||s and &&s expr holds below its operators, expr
+// itself where it is one.
+func appendSelections(found []ast.Expression, expr ast.Expression) []ast.Expression {
+	if isSelection(expr) {
+		return append(found, expr)
+	}
+	op, isOperation := expr.(ast.Operation)
+	if !isOperation || isComparison(expr) {
+		return found
+	}
+	for _, operand := range op.Operands() {
+		found = appendSelections(found, operand)
+	}
+	return found
+}
+
+// isSelection reports an || or an &&.
+func isSelection(expr ast.Expression) bool {
+	_, isOr := ast.IsLogicalOr(expr)
+	_, isAnd := ast.IsLogicalAnd(expr)
+	return isOr || isAnd
+}
+
+// isComparison reports a comparison, whose operands are its own check's.
+func isComparison(expr ast.Expression) bool {
+	infix, isInfix := expr.(*ast.InfixExpression)
+	return isInfix && infix.Token.IsComparison()
 }
 
 // MayFail reports a check that can fail to yield: every one, since its
@@ -289,9 +350,10 @@ func sideSources(side []Node, i int) []source {
 	return slotSources(sideValue(side), i)
 }
 
-// leaves returns every eval and check of node, in the order they run: an eval
-// or a check is its own, and a first or a last has those of every node of its
-// sides.
+// leaves returns the evals and checks a node that is only tested runs whose
+// outcomes are only tested, in the order they run: an eval or a check is its
+// own, and a first or a last has those of each side, as appendRegionLeaves
+// adds a region's.
 func leaves(node Node) []Supplier {
 	if sup, isSupplier := node.(Supplier); isSupplier {
 		return []Supplier{sup}
@@ -299,11 +361,23 @@ func leaves(node Node) []Supplier {
 
 	var sups []Supplier
 	for _, side := range sidesOf(node) {
-		for _, sideNode := range side {
-			sups = append(sups, leaves(sideNode)...)
-		}
+		sups = appendRegionLeaves(sups, side, sourceIndex(side))
 	}
 	return sups
+}
+
+// appendRegionLeaves adds those evals and checks of a region that is only
+// tested, whose node at source gives its value: every one of that node and
+// those after it, and of each node before it, which a check names and reads
+// the value of, only those it tests itself.
+func appendRegionLeaves(tested []Supplier, region []Node, source int) []Supplier {
+	for _, node := range region[:source] {
+		tested = appendTested(tested, node)
+	}
+	for _, node := range region[source:] {
+		tested = append(tested, leaves(node)...)
+	}
+	return tested
 }
 
 // sidesOf returns the sides of a first or a last, and none for any other node.
@@ -331,6 +405,11 @@ func holds(node Node, id OutcomeID) bool {
 		}
 	}
 	return false
+}
+
+// Find returns the node of the plan that binds id, nil when none does.
+func (p *AssignPlan) Find(id OutcomeID) Node {
+	return find(p.Execute, id)
 }
 
 // find returns the node among nodes, or inside one of them, that binds id,
@@ -492,7 +571,8 @@ type Plan interface {
 // AssignPlan is the execution plan for one assignment statement; prepare and
 // finish phases are absent until carries and collectors land. Execute holds
 // the execute region's nodes in execution order: the values the commit maps,
-// or a gate's condition and then the gate, whose region holds them.
+// or a gate's condition and then the gate, whose region holds them. A check
+// among them, a value or the condition, follows the nodes it names.
 type AssignPlan struct {
 	Head
 	Execute []Node
@@ -507,26 +587,28 @@ func (p *AssignPlan) Gate() *Gate {
 	return gate
 }
 
-// Condition returns the node whose outcome a gate takes, the first node of a
-// gated region: a check, a last, a first or an eval. It is nil for a statement
-// without a gate.
+// Condition returns the node whose outcome a gate takes, the one just before
+// it: a check, after the nodes it names, a last, a first or an eval. It is nil
+// for a statement without a gate.
 func (p *AssignPlan) Condition() Node {
 	if p.Gate() == nil {
 		return nil
 	}
-	return p.Execute[0]
+	return p.Execute[len(p.Execute)-2]
 }
 
 // tests returns the evals and checks whose outcomes are only tested, in the
-// order they run: every one in a gate's condition, then those of each value
-// that no mapping takes from.
+// order they run: those of a gate's condition, then those of each value that
+// no mapping takes from, and of each node a check names that the check does
+// not read.
 func (p *AssignPlan) tests() []Supplier {
 	var tested []Supplier
-	if cond := p.Condition(); cond != nil {
-		tested = leaves(cond)
+	if p.Gate() != nil {
+		cond := p.Execute[:len(p.Execute)-1]
+		tested = appendRegionLeaves(tested, cond, len(cond)-1)
 	}
 
-	for _, node := range p.Values() {
+	for _, node := range p.valueRegion() {
 		tested = appendTested(tested, node)
 	}
 	return tested
@@ -538,9 +620,7 @@ func appendTested(tested []Supplier, node Node) []Supplier {
 	switch n := node.(type) {
 	case *Last:
 		for _, side := range n.Sides[:len(n.Sides)-1] {
-			for _, sideNode := range side {
-				tested = append(tested, leaves(sideNode)...)
-			}
+			tested = appendRegionLeaves(tested, side, sourceIndex(side))
 		}
 		return appendTestedSide(tested, n.final())
 	case *First:
@@ -552,22 +632,43 @@ func appendTested(tested []Supplier, node Node) []Supplier {
 }
 
 // appendTestedSide adds the evals and checks of a side whose value a mapping
-// takes that are only tested, as appendTested adds a node's: an align passes
-// its source's value on.
+// takes that are only tested, as appendTested adds a node's: of the node an
+// align repeats, which passes its value on, and of each node a check names,
+// whose value the check reads.
 func appendTestedSide(tested []Supplier, side []Node) []Supplier {
-	if _, isAlign := sideValue(side).(*Align); isAlign {
-		return appendTested(tested, side[len(side)-2])
+	for _, node := range side {
+		tested = appendTested(tested, node)
 	}
-	return appendTested(tested, sideValue(side))
+	return tested
 }
 
-// Values returns the nodes whose outcomes the commit maps: a gate's region,
-// or the whole execute region of a statement without a gate.
+// Values returns the nodes whose outcomes the commit maps: those of the value
+// region no check names.
 func (p *AssignPlan) Values() []Node {
+	var values []Node
+	for _, node := range p.valueRegion() {
+		values = values[:len(values)-namedCount(node)]
+		values = append(values, node)
+	}
+	return values
+}
+
+// valueRegion returns the region that holds the values the commit maps: a
+// gate's, or the whole execute region of a statement without a gate.
+func (p *AssignPlan) valueRegion() []Node {
 	if gate := p.Gate(); gate != nil {
 		return gate.Body
 	}
 	return p.Execute
+}
+
+// namedCount is how many nodes just before node in its region it names: a
+// check's names, and none for any other node.
+func namedCount(node Node) int {
+	if ch, isCheck := node.(*Check); isCheck {
+		return len(ch.Names)
+	}
+	return 0
 }
 
 // source is one node a mapping can take its value from, and the slot it

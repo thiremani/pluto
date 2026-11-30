@@ -91,23 +91,58 @@ func (c *Compiler) planTestedEligible(cond ast.Expression) bool {
 }
 
 // planCheckEligible admits a condition as one check: a comparison whose
-// every slot is a scalar condition and whose operands are each an expression
-// an eval takes, so no range and no condition of their own. A chain's left
-// operand is a condition, so a chain waits for the node that plans it. A left
-// operand of one owned slot that several slots repeat would supply one value
-// to each of them, a move no plan decides yet.
+// every slot is a scalar condition and whose operands plan, as
+// planOperandEligible says. A chain's left operand is a condition, so a chain
+// waits for the node that plans it. A left operand of one owned slot that
+// several slots repeat would supply one value to each of them, a move no plan
+// decides yet. A check that names a node runs its own work only where that
+// node yielded, a scope no release of what the work builds records yet, so it
+// holds no heap value.
 func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 	if !c.scalarComparison(expr) {
 		return false
 	}
 
 	cmp := expr.(*ast.InfixExpression)
+	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
 	for _, operand := range cmp.Operands() {
-		if !c.planExprEligible(operand, true) {
+		if !c.planOperandEligible(operand) {
 			return false
 		}
 	}
-	return !c.repeatsOwned(cmp.Left, len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes))
+	if len(pir.Selections(cmp)) > 0 && !c.unmanaged(cmp.Left, types) {
+		return false
+	}
+	return !c.repeatsOwned(cmp.Left, len(types))
+}
+
+// planOperandEligible admits an operand of a check: an expression an eval
+// takes, an || or an && that a node the check names computes, or an operator
+// over such operands, which the check's own work applies to the named nodes'
+// values. The named node is a first or a last as a side admits one whose
+// value a mapping takes, supplying only unmanaged slots: the check reads its
+// value and releases nothing of it.
+func (c *Compiler) planOperandEligible(expr ast.Expression) bool {
+	if _, isOr := ast.IsLogicalOr(expr); isOr {
+		return c.planFirstEligible(expr, true) && c.suppliesUnmanaged(expr)
+	}
+	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
+		return c.planLastEligible(expr, true) && c.suppliesUnmanaged(expr)
+	}
+
+	op, isOperation := expr.(ast.Operation)
+	if !isOperation || !c.hasCondExprInTree(expr) {
+		return c.planExprEligible(expr, true)
+	}
+	if !c.planNodeEligible(expr) {
+		return false
+	}
+	for _, operand := range op.Operands() {
+		if !c.planOperandEligible(operand) {
+			return false
+		}
+	}
+	return true
 }
 
 // scalarComparison reports a comparison whose every slot is a scalar
@@ -213,32 +248,63 @@ func (c *Compiler) planLastEligible(expr ast.Expression, supplies bool) bool {
 }
 
 // suppliesRepeatedOwned reports a side of one slot that n slots repeat, an
-// owned value supplying it: an || supplies each side's value, an && its final
-// side's, a comparison its left operand's, and any other expression its own.
-// What an && only tests supplies nothing.
+// owned value supplying it.
 func (c *Compiler) suppliesRepeatedOwned(side ast.Expression, n int) bool {
-	if _, isAnd := ast.IsLogicalAnd(side); isAnd {
-		sides := lastSides(side)
-		return c.suppliesRepeatedOwned(sides[len(sides)-1], n)
-	}
-	if _, isOr := ast.IsLogicalOr(side); isOr {
-		for _, inner := range fallbackSides(side) {
-			if c.suppliesRepeatedOwned(inner, n) {
-				return true
-			}
+	for _, value := range c.suppliedValues(side) {
+		if c.repeatsOwned(value, n) {
+			return true
 		}
-		return false
 	}
-	if c.scalarComparison(side) {
-		side = side.(*ast.InfixExpression).Left
+	return false
+}
+
+// suppliesUnmanaged reports an expression whose every supplied value is
+// unmanaged.
+func (c *Compiler) suppliesUnmanaged(expr ast.Expression) bool {
+	for _, value := range c.suppliedValues(expr) {
+		if !c.unmanaged(value, c.ExprCache[key(c.FuncNameMangled, value)].OutTypes) {
+			return false
+		}
 	}
-	return c.repeatsOwned(side, n)
+	return true
+}
+
+// suppliedValues lists the expressions whose values expr supplies, in the
+// order they run: an || each side's, an && its final side's, a comparison its
+// left operand's, and any other expression its own. What an && only tests
+// supplies nothing.
+func (c *Compiler) suppliedValues(expr ast.Expression) []ast.Expression {
+	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
+		sides := lastSides(expr)
+		return c.suppliedValues(sides[len(sides)-1])
+	}
+	if _, isOr := ast.IsLogicalOr(expr); isOr {
+		var values []ast.Expression
+		for _, side := range fallbackSides(expr) {
+			values = append(values, c.suppliedValues(side)...)
+		}
+		return values
+	}
+	if c.scalarComparison(expr) {
+		return []ast.Expression{expr.(*ast.InfixExpression).Left}
+	}
+	return []ast.Expression{expr}
 }
 
 // repeatsOwned reports a value of one owned slot that n slots repeat.
 func (c *Compiler) repeatsOwned(expr ast.Expression, n int) bool {
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
 	return n > 1 && len(types) == 1 && c.planSlot(expr, types[0]).Ownership == pir.Owned
+}
+
+// unmanaged reports a value whose slots, of types, are each unmanaged.
+func (c *Compiler) unmanaged(expr ast.Expression, types []Type) bool {
+	for _, t := range types {
+		if c.planSlot(expr, t).Ownership != pir.Unmanaged {
+			return false
+		}
+	}
+	return true
 }
 
 // lastSides lists the sides of an && in the order they run. A chain is
@@ -315,14 +381,8 @@ func (c *Compiler) planExprEligible(expr ast.Expression, reads bool) bool {
 	default:
 		return false
 	}
-	info := c.ExprCache[key(c.FuncNameMangled, expr)]
-	if info.HasRangeDrivers() || len(info.CollectRanges) > 0 {
+	if !c.planNodeEligible(expr) {
 		return false
-	}
-	for _, m := range info.CompareModes {
-		if m != CondNone {
-			return false
-		}
 	}
 	for _, child := range ast.ExprChildren(expr) {
 		if !c.planExprEligible(child, reads) {
@@ -332,12 +392,37 @@ func (c *Compiler) planExprEligible(expr ast.Expression, reads bool) bool {
 	return true
 }
 
-// planChecked reports an expression that holds an index read, whose bounds
-// its node checks (plan §9).
-func planChecked(expr ast.Expression) bool {
-	var reads []*ast.ArrayRangeExpression
-	collectArrayIndexAccesses(expr, &reads)
-	return len(reads) > 0
+// planNodeEligible reports an expression that has, at its own node, no range
+// and no condition.
+func (c *Compiler) planNodeEligible(expr ast.Expression) bool {
+	info := c.ExprCache[key(c.FuncNameMangled, expr)]
+	if info.HasRangeDrivers() || len(info.CollectRanges) > 0 {
+		return false
+	}
+	for _, m := range info.CompareModes {
+		if m != CondNone {
+			return false
+		}
+	}
+	return true
+}
+
+// planChecked reports an expression that holds an index read outside named,
+// the operand subtrees the nodes a check names compute, which check their
+// own: the reads whose bounds its node checks (plan §9).
+func planChecked(expr ast.Expression, named map[ast.Expression]bool) bool {
+	if named[expr] {
+		return false
+	}
+	if _, isRead := expr.(*ast.ArrayRangeExpression); isRead {
+		return true
+	}
+	for _, child := range ast.ExprChildren(expr) {
+		if planChecked(child, named) {
+			return true
+		}
+	}
+	return false
 }
 
 // planSkipPolicy is what a target holds where its mapping did not commit
@@ -442,65 +527,66 @@ func (c *Compiler) buildLetPlan(stmt *ast.LetStatement, fn string) *pir.AssignPl
 
 	var values []pir.Node
 	for _, expr := range stmt.Value {
-		node := c.buildNode(expr, next, true)
-		values = append(values, node)
-		mayNotCommit := gated || node.(pir.Outcome).MayFail()
-		for slot := range pir.SlotCount(node) {
-			c.mapNextTarget(plan, stmt, pir.OutcomeRef{Outcome: next, Slot: slot}, mayNotCommit)
+		nodes := c.buildNode(expr, next, true)
+		value := nodes[len(nodes)-1]
+		id := next + sideOutcomes(nodes[:len(nodes)-1])
+		mayNotCommit := gated || value.(pir.Outcome).MayFail()
+		for slot := range pir.SlotCount(value) {
+			c.mapNextTarget(plan, stmt, pir.OutcomeRef{Outcome: id, Slot: slot}, mayNotCommit)
 		}
-		next += pir.OutcomeID(pir.Outcomes(node))
+		values = append(values, nodes...)
+		next += sideOutcomes(nodes)
 	}
 
 	plan.Execute = values
 	if gated {
-		plan.Execute = []pir.Node{cond, &pir.Gate{Cond: conditionID, Body: values}}
+		condID := sideOutcomes(cond[:len(cond)-1])
+		plan.Execute = append(cond, &pir.Gate{Cond: condID, Body: values})
 	}
 	return plan
 }
 
-// conditionID is the outcome a gate's condition binds: it runs first.
-const conditionID = pir.OutcomeID(0)
-
-// buildCondition plans a gate's conditions as the node the gate takes, and
-// returns the outcome ID after it: one condition is a check, a first or an
-// eval, and the conjuncts of an && are the sides of a last whose slots are
+// buildCondition plans a gate's conditions as the nodes of the region before
+// the gate, the last of them the one it takes, and returns the outcome ID
+// after them: one condition is a check, after the nodes it names, a first or
+// an eval, and the conjuncts of an && are the sides of a last whose slots are
 // the final one's, each side before it folding into one bit. It returns no
-// node for a statement without a gate.
-func (c *Compiler) buildCondition(conds []ast.Expression) (pir.Node, pir.OutcomeID) {
+// nodes for a statement without a gate.
+func (c *Compiler) buildCondition(conds []ast.Expression) ([]pir.Node, pir.OutcomeID) {
 	if len(conds) == 0 {
-		return nil, conditionID
+		return nil, 0
 	}
 
-	var cond pir.Node
 	if len(conds) > 1 {
-		cond = c.buildLast(conds, c.planTypes(conds[len(conds)-1]), conditionID, conditionID+1, true)
-	} else {
-		cond = c.buildNode(conds[0], conditionID, true)
+		last := c.buildLast(conds, c.planTypes(conds[len(conds)-1]), 0, 1, true)
+		return []pir.Node{last}, pir.OutcomeID(pir.Outcomes(last))
 	}
-	return cond, conditionID + pir.OutcomeID(pir.Outcomes(cond))
+	nodes := c.buildNode(conds[0], 0, true)
+	return nodes, sideOutcomes(nodes)
 }
 
-// buildNode plans expr as one node at id, taking its kind from expr itself:
-// an && is a last, an || a first, a comparison a check, and any other
-// expression an eval. binds says a first or a last binds id, as a value, a
-// gate's condition, or the node an align or an all names does; one that binds
-// none, the value of a side, starts its own sides at id.
-func (c *Compiler) buildNode(expr ast.Expression, id pir.OutcomeID, binds bool) pir.Node {
+// buildNode plans expr as the nodes of a region that compute it, from id on,
+// taking their kind from expr itself: an && is a last, an || a first, a
+// comparison a check, after the nodes it names, and any other expression an
+// eval. The last node is expr's own. binds says a first or a last binds id,
+// as a value, a gate's condition, or the node an align or an all names does;
+// one that binds none, the value of a side, starts its own sides at id.
+func (c *Compiler) buildNode(expr ast.Expression, id pir.OutcomeID, binds bool) []pir.Node {
 	result, sideStart := pir.NoOutcome, id
 	if binds {
 		result, sideStart = id, id+1
 	}
 
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		return c.buildLast(lastSides(expr), c.planTypes(expr), result, sideStart, false)
+		return []pir.Node{c.buildLast(lastSides(expr), c.planTypes(expr), result, sideStart, false)}
 	}
 	if _, isOr := ast.IsLogicalOr(expr); isOr {
-		return c.buildFirst(expr, result, sideStart)
+		return []pir.Node{c.buildFirst(expr, result, sideStart)}
 	}
 	if c.scalarComparison(expr) {
 		return c.buildCheck(expr.(*ast.InfixExpression), id)
 	}
-	return c.buildEval(expr, id)
+	return []pir.Node{c.buildEval(expr, id)}
 }
 
 // buildLast plans sides as one last of types whose outcome is result, its own
@@ -539,24 +625,26 @@ func (c *Compiler) buildFirst(expr ast.Expression, result, sideStart pir.Outcome
 }
 
 // buildSide plans one side of a first or a last as a region whose nodes
-// start at id: the side's own node, which binds no outcome where it is a
-// first or a last, and nothing else, unless pairWith, the selection's types
-// where the side pairs with them, has several for a side of one slot, which
-// an align then repeats, or fold holds for a side of several slots, which an
-// all then folds into one bit. The node an align or an all names binds id.
+// start at id: the side's own nodes, the last of which binds no outcome where
+// it is a first or a last, and nothing else, unless pairWith, the
+// selection's types where the side pairs with them, has several for a side of
+// one slot, which an align then repeats, or fold holds for a side of several
+// slots, which an all then folds into one bit. The node an align or an all
+// names binds an outcome.
 func (c *Compiler) buildSide(side ast.Expression, id pir.OutcomeID, pairWith []pir.Type, fold bool) []pir.Node {
 	count := len(c.ExprCache[key(c.FuncNameMangled, side)].OutTypes)
 	repeat := count == 1 && len(pairWith) > 1
 	if !repeat && !(fold && count > 1) {
-		return []pir.Node{c.buildNode(side, id, false)}
+		return c.buildNode(side, id, false)
 	}
 
-	node := c.buildNode(side, id, true)
-	next := id + pir.OutcomeID(pir.Outcomes(node))
+	nodes := c.buildNode(side, id, true)
+	source := id + sideOutcomes(nodes[:len(nodes)-1])
+	next := id + sideOutcomes(nodes)
 	if repeat {
-		return []pir.Node{node, &pir.Align{Result: next, Types: pairWith, Source: id}}
+		return append(nodes, &pir.Align{Result: next, Types: pairWith, Source: source})
 	}
-	return []pir.Node{node, &pir.All{Result: next, Source: id}}
+	return append(nodes, &pir.All{Result: next, Source: source})
 }
 
 // sideOutcomes counts the outcomes a side's nodes bind.
@@ -568,21 +656,34 @@ func sideOutcomes(side []pir.Node) pir.OutcomeID {
 	return pir.OutcomeID(total)
 }
 
-// buildCheck plans the comparison cmp as one check, whose outcome is its left
-// operand, slot by slot.
-func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) *pir.Check {
+// buildCheck plans the comparison cmp as the nodes of a region from id on: a
+// first or a last for each || and && its operands hold below their operators,
+// each binding an outcome, then one check, whose outcome is its left operand,
+// slot by slot, and which names them.
+func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.Node {
+	var nodes []pir.Node
+	var names []pir.Name
+	named := make(map[ast.Expression]bool)
+	for _, sel := range pir.Selections(cmp) {
+		selNodes := c.buildNode(sel, id, true)
+		nodes = append(nodes, selNodes...)
+		names = append(names, pir.Name{Expr: sel, Outcome: id})
+		named[sel] = true
+		id += sideOutcomes(selNodes)
+	}
+
 	types := c.ExprCache[key(c.FuncNameMangled, cmp)].OutTypes
-	check := &pir.Check{Result: id, Expr: cmp, Slots: make([]pir.Slot, len(types)), Checked: planChecked(cmp)}
+	check := &pir.Check{Result: id, Expr: cmp, Slots: make([]pir.Slot, len(types)), Names: names, Checked: planChecked(cmp, named)}
 	for slot, t := range types {
 		check.Slots[slot] = c.planSlot(cmp.Left, t)
 	}
-	return check
+	return append(nodes, check)
 }
 
 // buildEval plans expr as one eval.
 func (c *Compiler) buildEval(expr ast.Expression, id pir.OutcomeID) *pir.Eval {
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
-	ev := &pir.Eval{Result: id, Expr: expr, Slots: make([]pir.Slot, len(info.OutTypes)), Checked: planChecked(expr)}
+	ev := &pir.Eval{Result: id, Expr: expr, Slots: make([]pir.Slot, len(info.OutTypes)), Checked: planChecked(expr, nil)}
 	for slot, t := range info.OutTypes {
 		ev.Slots[slot] = c.planSlot(expr, t)
 	}
@@ -693,6 +794,7 @@ func landingGroups(node pir.Node) [][]int {
 func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
 	c.pushStmtCtx()
 	defer c.popStmtCtx()
+	c.currentStmtCtx().plan = plan
 
 	// What each commit replaces, by target.
 	replaced := make(map[string]*Symbol)
@@ -725,9 +827,7 @@ func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
 // check releases what it built where it built it. A first or a last runs its
 // sides on paths of their own, so its bits sit in memory, cleared before.
 func (c *Compiler) lowerTested(node pir.Node, need []llvm.Value, tested []pir.OutcomeRef) []llvm.Value {
-	if pir.SlotCount(node) == 1 {
-		need = nil
-	}
+	need = nodeNeed(node, need)
 
 	switch n := node.(type) {
 	case *pir.First:
@@ -786,6 +886,15 @@ func (c *Compiler) lowerTestedLast(sides [][]pir.Node, need []llvm.Value, tested
 	c.withNeed(c.narrowNeeded(need, held, len(need)), "last_next", func(inner []llvm.Value) {
 		c.lowerTestedLast(sides[1:], inner, tested, yielded)
 	})
+}
+
+// nodeNeed is the need node runs under where its context's is need: a node of
+// one slot is needed whenever it runs.
+func nodeNeed(node pir.Node, need []llvm.Value) []llvm.Value {
+	if pir.SlotCount(node) == 1 {
+		return nil
+	}
+	return need
 }
 
 // withNeed runs body where some slot need names is needed, handing it the
@@ -885,19 +994,21 @@ func (c *Compiler) commitValues(plan *pir.AssignPlan, nodes []loweredNode, repla
 	}
 }
 
-// lowerCheck compares a check's operands, under need as lowerSource takes it.
-// It returns the left operand, which is the check's outcome, and the bits
-// that say which slots yielded. A read past the end gives a zero the
-// comparison still computes with, and clears every bit.
+// lowerCheck compares a check's operands, under need as lowerSource takes it,
+// once the nodes it names ran. It returns the left operand, which is the
+// check's outcome, and the bits that say which slots yielded. A read past the
+// end in its own operands gives a zero the comparison still computes with,
+// and clears every bit.
 func (c *Compiler) lowerCheck(ch *pir.Check, need []llvm.Value) ([]*Symbol, []llvm.Value) {
+	named, need := c.lowerNames(ch, need)
 	if !ch.Checked {
-		return c.compareSlots(ch, need)
+		return c.compareSlots(ch, need, named)
 	}
 
 	guard := c.pushBoundsGuard("check_bounds_guard")
 	defer c.popBoundsGuard()
 
-	out, held := c.compareSlots(ch, need)
+	out, held := c.compareSlots(ch, need, named)
 	inBounds := c.createLoad(guard, Int{Width: 1}, "check_bounds_ok")
 	for i := range held {
 		held[i] = c.builder.CreateAnd(held[i], inBounds, "check_yielded")
@@ -905,13 +1016,112 @@ func (c *Compiler) lowerCheck(ch *pir.Check, need []llvm.Value) ([]*Symbol, []ll
 	return out, held
 }
 
+// lowerNames runs the nodes a check names, in source order, each for the
+// slots its context needs that those before it yielded, and returns their
+// values by the operand subtree each computes, nil for a check that names
+// none, and the need the check's own work runs under: the slots every one of
+// them yielded.
+func (c *Compiler) lowerNames(ch *pir.Check, need []llvm.Value) (map[ast.Expression][]*Symbol, []llvm.Value) {
+	if len(ch.Names) == 0 {
+		return nil, need
+	}
+
+	plan := c.currentStmtCtx().plan
+	named := make(map[ast.Expression][]*Symbol, len(ch.Names))
+	for _, name := range ch.Names {
+		values, yielded := c.lowerNamed(plan.Find(name.Outcome), c.ExprCache[key(c.FuncNameMangled, name.Expr)].OutTypes, need, plan.Tested)
+		named[name.Expr] = values
+		need = c.narrowNeeded(need, yielded, len(ch.Slots))
+	}
+	return named, need
+}
+
+// namedFlags names the flags of a named node's sources.
+var namedFlags = flagNames{ran: "named_ran", yielded: "named_yielded"}
+
+// lowerNamed runs a node a check names, of types, where some slot need names
+// is needed, and returns its value, each slot taking the first source that
+// yielded it, and the bits that say which slots yielded, nil where every
+// needed one did. Its flags are cleared before it runs, so they read false
+// where it did not.
+func (c *Compiler) lowerNamed(node pir.Node, types []Type, need []llvm.Value, tested []pir.OutcomeRef) ([]*Symbol, []llvm.Value) {
+	flags := c.appendSideFlags(nil, node, false, len(types), namedFlags)
+	sources := make([]loweredSource, len(flags))
+	c.withNeed(need, "named", func(inner []llvm.Value) {
+		c.lowerSupplying(node, nodeNeed(node, inner), tested, "", sources, flags)
+	})
+	c.loadSources(sources, flags, len(types), namedFlags)
+	return c.selectedValues(sources, types), c.namedYields(sources, len(types))
+}
+
+// selectedValues gives each slot, of types, the value of the first of sources
+// that yielded it, and the last one's where none before it did.
+func (c *Compiler) selectedValues(sources []loweredSource, types []Type) []*Symbol {
+	values := make([]*Symbol, len(types))
+	for i, t := range types {
+		value := c.derefIfPointer(slotAt(sources[len(sources)-1].out, i), "named_value").Val
+		for s := len(sources) - 2; s >= 0; s-- {
+			other := c.derefIfPointer(slotAt(sources[s].out, i), "named_value").Val
+			value = c.builder.CreateSelect(slotCondAt(sources[s].yielded, i), other, value, "named_select")
+		}
+		values[i] = &Symbol{Val: value, Type: t}
+	}
+	return values
+}
+
+// namedYields is the bits that say which of n slots some of sources yielded,
+// nil where the last one yields wherever it runs, as groupYielded gives a
+// group's.
+func (c *Compiler) namedYields(sources []loweredSource, n int) []llvm.Value {
+	if slotCondAt(sources[len(sources)-1].yielded, 0).IsNil() {
+		return nil
+	}
+	yielded := make([]llvm.Value, n)
+	for i := range yielded {
+		yielded[i] = c.groupYielded(loweredNode{sources: sources}, []int{i})
+	}
+	return yielded
+}
+
 // compareSlots compares a check's operands slot by slot: whole where every
-// slot is needed, and otherwise only the needed slots.
-func (c *Compiler) compareSlots(ch *pir.Check, need []llvm.Value) ([]*Symbol, []llvm.Value) {
+// slot is needed and it names no node, and otherwise only the needed slots,
+// reading each named node's value where its operand spells it.
+func (c *Compiler) compareSlots(ch *pir.Check, need []llvm.Value, named map[ast.Expression][]*Symbol) ([]*Symbol, []llvm.Value) {
+	if named != nil {
+		return c.compareNamed(ch, need, named)
+	}
 	if need == nil {
 		return c.compareOperands(ch.Expr, len(ch.Slots))
 	}
 	return c.slotwiseCheck(ch, need)
+}
+
+// compareNamed compares the operands of a check that names nodes where some
+// slot need names is needed, reading each named node's value where its
+// operand spells it: the operands' leaves run there, and each needed slot's
+// comparison on that slot's own path. Whether each slot held, and the left
+// operand, sit in memory, which reads false and no value where it did not run.
+func (c *Compiler) compareNamed(ch *pir.Check, need []llvm.Value, named map[ast.Expression][]*Symbol) ([]*Symbol, []llvm.Value) {
+	held := c.clearedFlags("check_held.mem", len(ch.Slots))
+	var staged []*Symbol
+	c.withNeed(need, "check_named", func(inner []llvm.Value) {
+		staged = c.stageNamedCompare(ch, inner, named, held)
+	})
+	return c.derefSlots(staged), c.loadFlags(held, "check_held")
+}
+
+// stageNamedCompare compares a check's operands under need, as slotwiseCheck
+// does, storing in held whether each slot held, and stages each slot of the
+// left operand in memory.
+func (c *Compiler) stageNamedCompare(ch *pir.Check, need []llvm.Value, named map[ast.Expression][]*Symbol, held []llvm.Value) []*Symbol {
+	left, right, rightIsLeaf := c.slotwiseOperands(ch.Expr, need, named)
+	c.compareEach(ch.Expr, need, left, right, rightIsLeaf, held)
+
+	out := make([]*Symbol, len(ch.Slots))
+	for i := range out {
+		out[i] = slotAt(left, i)
+	}
+	return c.stageSlots(out, "check_left.mem")
 }
 
 // compareOperands evaluates a comparison of n slots: its left operand and the
@@ -959,20 +1169,25 @@ func (c *Compiler) evalSlots(ev *pir.Eval, need []llvm.Value) []*Symbol {
 // are needed (plan §4), the counterpart of legacy's per-slot spine. An eval
 // whose slots come from a call is that call's outcome.
 func (c *Compiler) slotwiseEval(ev *pir.Eval, need []llvm.Value) []*Symbol {
-	out, _ := c.slotwiseValue(ev.Expr, need)
+	out, _ := c.slotwiseValue(ev.Expr, need, nil)
 	return out
 }
 
 // slotwiseValue compiles expr under need in evaluation order and returns its
 // value per slot, and whether expr is a leaf, which compiles whole: a node of
-// one slot or no operator. An operator over several slots compiles its
-// operands first, then each needed slot's work on that slot's own path,
-// staged in memory, so a needed slot's zero divisor stops before a later read
-// clears the guard. What a leaf operand built is released after that work.
-func (c *Compiler) slotwiseValue(expr ast.Expression, need []llvm.Value) ([]*Symbol, bool) {
+// one slot or no operator, holding no operand subtree named, whose value a
+// node a check names gives, as it gives that subtree's. An operator over
+// several slots, or over a named value, compiles its operands first, then
+// each needed slot's work on that slot's own path, staged in memory, so a
+// needed slot's zero divisor stops before a later read clears the guard. What
+// a leaf operand built is released after that work.
+func (c *Compiler) slotwiseValue(expr ast.Expression, need []llvm.Value, named map[ast.Expression][]*Symbol) ([]*Symbol, bool) {
+	if values, isNamed := named[expr]; isNamed {
+		return values, true
+	}
 	op, isOperation := expr.(ast.Operation)
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
-	if !isOperation || len(types) == 1 {
+	if !isOperation || len(types) == 1 && !holdsNamed(expr, named) {
 		return c.compileExpression(expr, nil), true
 	}
 
@@ -980,7 +1195,7 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need []llvm.Value) ([]*Sym
 	values := make([][]*Symbol, len(operands))
 	leaves := make([]bool, len(operands))
 	for j, operand := range operands {
-		values[j], leaves[j] = c.slotwiseValue(operand, need)
+		values[j], leaves[j] = c.slotwiseValue(operand, need, named)
 	}
 
 	mems := make([]llvm.Value, len(types))
@@ -1020,21 +1235,53 @@ func (c *Compiler) stageSlotValue(op ast.Operation, i int, values [][]*Symbol, l
 	}
 }
 
+// holdsNamed reports an expression that is, or holds below its operators, an
+// operand subtree named.
+func holdsNamed(expr ast.Expression, named map[ast.Expression][]*Symbol) bool {
+	if _, isNamed := named[expr]; isNamed {
+		return true
+	}
+	op, isOperation := expr.(ast.Operation)
+	if !isOperation {
+		return false
+	}
+	for _, operand := range op.Operands() {
+		if holdsNamed(operand, named) {
+			return true
+		}
+	}
+	return false
+}
+
 // slotwiseCheck compares a check of several slots under need, its operands
 // compiled as slotwiseValue compiles them, and returns its outcome, the left
 // operand slot by slot, and the bits that say which slots held; a slot no one
-// needed holds neither. A left operand that is a leaf is read where the check
-// ran. The right operand is only compared, so it is released here.
+// needed holds neither.
 func (c *Compiler) slotwiseCheck(ch *pir.Check, need []llvm.Value) ([]*Symbol, []llvm.Value) {
-	cmp := ch.Expr
-	left, leftIsLeaf := c.slotwiseValue(cmp.Left, need)
+	left, right, rightIsLeaf := c.slotwiseOperands(ch.Expr, need, nil)
+	held := c.clearedFlags("check_held.mem", len(ch.Slots))
+	c.compareEach(ch.Expr, need, left, right, rightIsLeaf, held)
+	return left, c.loadFlags(held, "check_held")
+}
+
+// slotwiseOperands compiles a comparison's operands under need, as
+// slotwiseValue compiles them with the values named gives, and returns them,
+// and whether the right one is a leaf. A left operand that is a leaf is read
+// where the check ran.
+func (c *Compiler) slotwiseOperands(cmp *ast.InfixExpression, need []llvm.Value, named map[ast.Expression][]*Symbol) ([]*Symbol, []*Symbol, bool) {
+	left, leftIsLeaf := c.slotwiseValue(cmp.Left, need, named)
 	if leftIsLeaf {
 		left = c.derefSlots(left)
 	}
-	right, rightIsLeaf := c.slotwiseValue(cmp.Right, need)
+	right, rightIsLeaf := c.slotwiseValue(cmp.Right, need, named)
+	return left, right, rightIsLeaf
+}
 
-	held := c.clearedFlags("check_held.mem", len(ch.Slots))
-	for i := range ch.Slots {
+// compareEach compares each slot need names of a comparison's operands and
+// stores whether it holds in held. The right operand is only compared, so it
+// is released here.
+func (c *Compiler) compareEach(cmp *ast.InfixExpression, need []llvm.Value, left, right []*Symbol, rightIsLeaf bool, held []llvm.Value) {
+	for i := range held {
 		c.withCondBranch(slotCondAt(need, i), "slot_need", func() {
 			c.compareSlot(cmp.Operator, slotAt(left, i), slotAt(right, i), !rightIsLeaf, held[i])
 		}, nil)
@@ -1042,7 +1289,6 @@ func (c *Compiler) slotwiseCheck(ch *pir.Check, need []llvm.Value) ([]*Symbol, [
 	if rightIsLeaf {
 		c.freeTemporary(cmp.Right, right)
 	}
-	return left, c.loadFlags(held, "check_held")
 }
 
 // compareSlot compares one slot's operands and stores whether the comparison
@@ -1097,7 +1343,14 @@ func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNam
 	flags := c.appendSideFlags(nil, node, false, n, names)
 	sources := make([]loweredSource, len(flags))
 	c.lowerSupplying(node, nil, tested, "", sources, flags)
+	c.loadSources(sources, flags, n, names)
+	return loweredNode{id: id, sources: sources, groups: landingGroups(node)}
+}
 
+// loadSources reads into sources the flags a selection of n slots set for
+// them, once it ran: where each ran, and which slots it yielded, through the
+// align it sits behind.
+func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int, names flagNames) {
 	i1 := Int{Width: 1}
 	for i := range sources {
 		if !flags[i].ran.IsNil() {
@@ -1111,7 +1364,6 @@ func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNam
 		}
 		sources[i].yielded = c.selectionYields(flags[i], sources[i].yielded, n)
 	}
-	return loweredNode{id: id, sources: sources, groups: landingGroups(node)}
 }
 
 // selectionYields is the bits that say which slots of a selection of n slots
