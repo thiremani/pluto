@@ -1093,7 +1093,8 @@ var (
 // (plan §4) and gives each source that can supply it. A source's flags start
 // false, so they read false wherever the source did not run.
 func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNames, tested []pir.OutcomeRef) loweredNode {
-	flags := c.appendSideFlags(nil, node, false, pir.SlotCount(node), names)
+	n := pir.SlotCount(node)
+	flags := c.appendSideFlags(nil, node, false, n, names)
 	sources := make([]loweredSource, len(flags))
 	c.lowerSupplying(node, nil, tested, "", sources, flags)
 
@@ -1108,17 +1109,22 @@ func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNam
 		if flags[i].yielded != nil {
 			sources[i].yielded = c.loadFlags(flags[i].yielded, names.yielded)
 		}
-		if flags[i].align != nil {
-			sources[i].yielded = c.alignedYields(flags[i].align, sources[i].yielded)
-		}
+		sources[i].yielded = c.selectionYields(flags[i], sources[i].yielded, n)
 	}
 	return loweredNode{id: id, sources: sources, groups: landingGroups(node)}
 }
 
-// alignedYields is the bit per slot with which a source an align repeats
-// yielded: its own, where the align's side needed the slot.
-func (c *Compiler) alignedYields(align, own []llvm.Value) []llvm.Value {
-	needed := c.loadFlags(align, "align_needed")
+// selectionYields is the bits that say which slots of a selection of n slots
+// a source yielded, given own, its own bits: where the selection has several
+// slots, an align the source sits behind repeats own over them, where the
+// align's side needed each slot. Inside the one slot an align repeats, as
+// for any selection of one slot, a source's yield is its own.
+func (c *Compiler) selectionYields(flags sideFlags, own []llvm.Value, n int) []llvm.Value {
+	if n == 1 || flags.align == nil {
+		return own
+	}
+
+	needed := c.loadFlags(flags.align, "align_needed")
 	yielded := make([]llvm.Value, len(needed))
 	for i, bit := range needed {
 		yielded[i] = c.andConds(bit, slotCondAt(own, 0), "align_yielded")
@@ -1238,17 +1244,19 @@ func (c *Compiler) lowerSides(sides [][]pir.Node, need []llvm.Value, tested []pi
 
 // sideYielded is the bits that say which slots the side of a first that just
 // ran yielded: an eval's or a check's own, and for a last, whose sources ran
-// on paths of their own, whether the flag of any of them is set.
+// on paths of their own, whether the flag of any of them is set, as the last's
+// slots see it.
 func (c *Compiler) sideYielded(side []pir.Node, sources []loweredSource, flags []sideFlags) []llvm.Value {
-	if _, isLast := sideSource(side).(*pir.Last); !isLast {
+	last, isLast := sideSource(side).(*pir.Last)
+	if !isLast {
 		return sources[0].yielded
 	}
 
-	i1 := Int{Width: 1}
-	yielded := c.loadFlags(flags[0].yielded, "last_yielded")
+	n := len(last.Types)
+	yielded := c.selectionYields(flags[0], c.loadFlags(flags[0].yielded, "last_yielded"), n)
 	for _, own := range flags[1:] {
-		for i, flag := range own.yielded {
-			yielded[i] = c.builder.CreateOr(yielded[i], c.createLoad(flag, i1, "last_yielded"), "last_any_yielded")
+		for i, bit := range c.selectionYields(own, c.loadFlags(own.yielded, "last_yielded"), n) {
+			yielded[i] = c.builder.CreateOr(yielded[i], bit, "last_any_yielded")
 		}
 	}
 	return yielded

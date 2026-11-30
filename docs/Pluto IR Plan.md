@@ -2286,7 +2286,8 @@ and one of a single slot ends with an `align` that repeats it: above, `G(7)`
 runs once, for the slot the check left empty, and that slot takes its value.
 The node an `align` repeats runs as a node of one slot, deciding its own
 fallbacks by its own yield, and the `align` records which slots take its
-value. A `last`'s earlier side of one slot gates every slot with its one bit. A gate
+value, which a selection of several slots reads both where a fallback around
+it decides and where its mappings land. A `last`'s earlier side of one slot gates every slot with its one bit. A gate
 folds the outcome it takes, admitting where every slot yielded. In its `&&`
 list, a side of several slots before a `next` ends with `%t2 = all %t1`, so the
 next side runs only where the whole side held, and the list's `last` is the
@@ -2342,7 +2343,8 @@ Pinned by `TestPlanGoldenSlots`, `TestPlanSlotWorkRunsWhereNeeded`,
 `op, oq` do not), on hand-built plans by `pir`'s `TestValidateAccepts`,
 `TestElaborate`, `TestValidateSlotsRejects` and `TestRenderSlots`, and at run
 time, with leak checks, by `cond/logical_ops` (`GatePairsInOr`,
-`NeedReadBeforeCall`, `AlignedFirstOwnYield` and the need blocks) and
+`NeedReadBeforeCall`, `AlignedFirstOwnYield`, `AlignedAndBeforeFallback`,
+`AlignedAndMixedWidths`, `AlignedAndSecondSlot` and the need blocks) and
 `cond/value_cond_expr` (`HeapTupleOr`, `HeapTupleOrDiscard`,
 `HeapTupleOrCombine` and `GateRepeatsHeapCheck`). The stop test's
 `read_after_a_needed_slot_divides` and its sum form pin a needed slot's divide

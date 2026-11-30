@@ -619,6 +619,24 @@ aoyA, aoyB = 9, 9
 aoyA, aoyB = Pair(1, 2) > Pair(0, 5) && ((1 > 0 && 42) || (7 ÷ aoyZero))
 "AlignedFirstOwnYield: -aoyA -aoyB"
 
+# An && whose final side an align repeats tells the || around it which slots
+# it filled: the first, so Loud runs once, for the second.
+aoaA, aoaB = 9, 9
+aoaA, aoaB = (Pair(1, 2) > Pair(0, 5) && 42) || Loud(8) > 0
+"AlignedAndBeforeFallback: -aoaA -aoaB"
+
+# So does one whose final side mixes a side an align repeats with one of two
+# slots, slot by slot.
+aomA, aomB = 9, 9
+aomA, aomB = (Pair(1, 2) > Pair(0, 5) && (1 > 0 || Pair(10, 20))) || Pair(30, 40) > Pair(0, 0)
+"AlignedAndMixedWidths: -aomA -aomB"
+
+# An align's yield reaches the || in the slots its side needed, here the
+# second, so the fallback fills the first.
+aosA, aosB = 9, 9
+aosA, aosB = (Pair(1, 2) > Pair(5, 0) && (Pair(4, 5) > Pair(0, 10) || 42)) || Pair(7, 8) > Pair(0, 0)
+"AlignedAndSecondSlot: -aosA -aosB"
+
 # A call needs every slot of its arguments.
 nfA, nfB = 9, 9
 nfA, nfB = Pair(1, 2) > Pair(0, 5) && Swap(Pair(1, 2) > Pair(0, 5) || Pair(Loud(1), Loud(2)))

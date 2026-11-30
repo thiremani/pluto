@@ -148,6 +148,10 @@ NeedNestedComparison: 9 9
 NeedSkipsDivide: 8 2
 NeedReadBeforeCall: 9 9
 AlignedFirstOwnYield: 42 9
+called 8
+AlignedAndBeforeFallback: 42 8
+AlignedAndMixedWidths: 1 40
+AlignedAndSecondSlot: 7 42
 called 1
 called 2
 NeedCallArgs: 2 9
