@@ -147,6 +147,7 @@ NeedRepeatedInComparison: 9 27
 NeedNestedComparison: 9 9
 NeedSkipsDivide: 8 2
 NeedReadBeforeCall: 9 9
+AlignedFirstOwnYield: 42 9
 called 1
 called 2
 NeedCallArgs: 2 9

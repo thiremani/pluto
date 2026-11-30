@@ -737,11 +737,13 @@ func (p *AssignPlan) replacement(name string) (Mapping, bool) {
 
 // validateReleases checks plan §14.19-21: every owned outcome and every
 // replaced held value is consumed or released exactly once, on each path. An
+// owned slot feeds one mapping, which an align repeating it would break. An
 // owned outcome a binding takes where it yields is released where it fails,
 // and where its node built it but did not need it; one that is only tested is
 // released whether or not it yielded.
 func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 	taken := make(map[string]int, len(replaced))
+	consumed := make(map[OutcomeRef]bool)
 	needDiscardDrop := make(map[OutcomeRef]bool)
 	needSkipDrop := make(map[OutcomeRef]bool)
 	needUnneededDrop := make(map[OutcomeRef]bool)
@@ -757,6 +759,10 @@ func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 			if slot.Ownership != Owned {
 				continue
 			}
+			if consumed[src.ref] {
+				return fmt.Errorf("plan %s: owned outcome %%t%d slot %d feeds a second mapping, and an owned value has one consumer", p.Label, src.ref.Outcome, src.ref.Slot)
+			}
+			consumed[src.ref] = true
 			if m.Target.Kind == DiscardTarget {
 				needDiscardDrop[src.ref] = true
 				continue
@@ -869,8 +875,8 @@ func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 }
 
 // outcomeType returns the type of the outcome slot a mapping takes: a slot of
-// an eval, or the one slot of a check, a first or a last, never a node inside
-// one of those or in a gate's condition.
+// an eval, a check, a first or a last, never of a node inside one of those or
+// in a gate's condition.
 func (p *AssignPlan) outcomeType(ref OutcomeRef) (Type, error) {
 	for _, node := range p.Values() {
 		if bound, binds := result(node); binds && bound == ref.Outcome {

@@ -538,6 +538,34 @@ func unneededPlan() *AssignPlan {
 	}
 }
 
+// ownedAlignPlan is `x, y = Pair(5, 7) > Pair(9, 2) && MkStr(7)` over heap
+// strings, before elaboration: an align repeats one owned string, which both
+// bindings would take.
+func ownedAlignPlan() *AssignPlan {
+	str := testType("Str")
+	return &AssignPlan{
+		Head: Head{Label: "assign x, y", Source: "x, y = Pair(5, 7) > Pair(9, 2) && MkStr(7)"},
+		Execute: []Node{&Last{Result: 0, Types: []Type{str, str}, Sides: [][]Node{
+			{&Check{Result: 1, Expr: greater(tuple("Pair", 5, 7), tuple("Pair", 9, 2)), Slots: i64Slots(2)}},
+			{&Eval{Result: 2, Expr: call("MkStr", intLit(7)), Slots: []Slot{ownedSlot(str)}}, &Align{Result: 3, Types: []Type{str, str}, Source: 2}},
+		}}},
+		Commit: []Mapping{
+			{Target: heapLocal("x", str), Outcome: OutcomeRef{Outcome: 0, Slot: 0}, OnSkip: KeepOnSkip},
+			{Target: heapLocal("y", str), Outcome: OutcomeRef{Outcome: 0, Slot: 1}, OnSkip: KeepOnSkip},
+		},
+	}
+}
+
+// ownedAlignDiscardPlan is `x, _ = Pair(5, 7) > Pair(9, 2) && MkStr(7)`,
+// before elaboration: ownedAlignPlan with its second slot discarded, which
+// would free the string the first binding takes.
+func ownedAlignDiscardPlan() *AssignPlan {
+	p := ownedAlignPlan()
+	p.Head = Head{Label: "assign x, _", Source: "x, _ = Pair(5, 7) > Pair(9, 2) && MkStr(7)"}
+	p.Commit[1] = Mapping{Target: Target{Kind: DiscardTarget}, Outcome: OutcomeRef{Outcome: 0, Slot: 1}}
+	return p
+}
+
 // discardedUnneededPlan is `hoA, _ = PairStr(3, 1) > PairStr(1, 5) ||
 // PairStr(9, 9)`, before elaboration: unneededPlan with its second slot
 // discarded.
@@ -2320,6 +2348,10 @@ func TestValidateSlotsRejects(t *testing.T) {
 		{"SkipDropOfAnotherSlot", unneededPlan, func(p *AssignPlan) {
 			p.Skipped = append(p.Skipped, OutcomeRef{Outcome: 1, Slot: 2})
 		}, "skip-path drop of %t1 slot 2"},
+		{"OwnedAlignedSlotMovedTwice", ownedAlignPlan, func(*AssignPlan) {},
+			"owned outcome %t2 slot 0 feeds a second mapping, and an owned value has one consumer"},
+		{"OwnedAlignedSlotBoundAndDiscarded", ownedAlignDiscardPlan, func(*AssignPlan) {},
+			"owned outcome %t2 slot 0 feeds a second mapping, and an owned value has one consumer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

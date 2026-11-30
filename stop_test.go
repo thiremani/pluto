@@ -107,6 +107,8 @@ func TestZeroDivisorStopsTheProgram(t *testing.T) {
 		// PIR's checks-first work is planned to make these keep going.
 		{"read_after_the_divide", "d = [1 2]\nv = [0]\nn = v[0]\nx = 5\nx = (7 ÷ n + d[9]) > 0\nx"},
 		{"read_beside_a_later_check", "d = [1 2]\nv = [0]\nn = v[0]\nx = 5\nx = (d[9] + 1) + ((7 ÷ n) > 0)\nx"},
+		{"read_after_a_needed_slot_divides", "v = [0]\nz = v[0]\nx, y = 9, 9\nx, y = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ Pair(z, 1)) > v[8])\nx, y"},
+		{"read_after_a_needed_slot_divides_in_a_sum", "v = [0]\nz = v[0]\nx, y = 9, 9\nx, y = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ Pair(z, 1)) + v[8])\nx, y"},
 		{"fallback_before_a_failed_check", "v = [7 0]\na = v[0]\nn = v[1]\nx = 5\nx = ((a > 9) || Quo(7, n)) + (n != 0)\nx"},
 		{"ranged_check_before_a_divide", "v = [0]\nn = v[0]\ni = 0:2\nx = 5\nx = (i > 5) + ((7 ÷ n) > 0)\nx"},
 	}

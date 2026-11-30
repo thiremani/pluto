@@ -2283,8 +2283,10 @@ assign x, y
 
 Each side of a `first`, and a `last`'s final side, has the selection's slots,
 and one of a single slot ends with an `align` that repeats it: above, `G(7)`
-runs once, for the slot the check left empty, and that slot takes its value. A
-`last`'s earlier side of one slot gates every slot with its one bit. A gate
+runs once, for the slot the check left empty, and that slot takes its value.
+The node an `align` repeats runs as a node of one slot, deciding its own
+fallbacks by its own yield, and the `align` records which slots take its
+value. A `last`'s earlier side of one slot gates every slot with its one bit. A gate
 folds the outcome it takes, admitting where every slot yielded. In its `&&`
 list, a side of several slots before a `next` ends with `%t2 = all %t1`, so the
 next side runs only where the whole side held, and the list's `last` is the
@@ -2295,13 +2297,14 @@ The lowerer derives each node's need, a bit per slot, from where the node
 sits: a value or a gate's condition needs every slot, a later side of a `first`
 the needed slots still empty, and a later side of a `last` those that held so
 far. A node of one slot runs whole wherever some slot is needed, and so does a
-call, which builds its slots together. An operator over several slots runs its
-leaves whole, once, in source order under its bounds guard, and each needed
-slot's work on that slot's own path, so
+call, which builds its slots together. An operator over several slots runs in
+evaluation order, as the expression compiler does: its operands first, then
+each needed slot's work on that slot's own path. So
 `p, q = (Pair(1, 1) > Pair(m, n)) && (Pair(a, a) ÷ Pair(n, 1))` divides only
 the slots whose check held, and a zero divisor in the other never stops the
-program, while a read past the end still stops a call after it in the same
-node. A slot yields only where it was needed. A node whose every slot is
+program, while a needed slot's zero divisor stops before a later read can clear
+the bounds guard, and a read past the end still stops a call after it. A slot
+yields only where it was needed. A node whose every slot is
 needed compiles as before, through the expression compiler, and every plan of
 one slot keeps its text and its IR.
 
@@ -2312,7 +2315,9 @@ not; elaboration derives one only for an eval whose top is a call, or a check
 whose left operand is one, under a need that can be partial, after a side whose
 slots yield apart or below a selection whose need is. A slot that is only
 tested, or mapped to `_`, is released wherever it was built, with a plain
-`drop`.
+`drop`. The validator holds an owned slot to one consumer, so an `align` that
+repeated an owned value, which the router leaves to legacy, would be an
+internal error rather than a second release.
 
 Over the fixtures as they stood after the first part, 81 statements plan that
 did not (46 in `cond/logical_ops`, 32 in `cond/value_cond_expr` and 3 in
@@ -2337,8 +2342,11 @@ Pinned by `TestPlanGoldenSlots`, `TestPlanSlotWorkRunsWhereNeeded`,
 `op, oq` do not), on hand-built plans by `pir`'s `TestValidateAccepts`,
 `TestElaborate`, `TestValidateSlotsRejects` and `TestRenderSlots`, and at run
 time, with leak checks, by `cond/logical_ops` (`GatePairsInOr`,
-`NeedReadBeforeCall` and the need blocks) and `cond/value_cond_expr`
-(`HeapTupleOr`, `HeapTupleOrDiscard` and `HeapTupleOrCombine`).
+`NeedReadBeforeCall`, `AlignedFirstOwnYield` and the need blocks) and
+`cond/value_cond_expr` (`HeapTupleOr`, `HeapTupleOrDiscard`,
+`HeapTupleOrCombine` and `GateRepeatsHeapCheck`). The stop test's
+`read_after_a_needed_slot_divides` and its sum form pin a needed slot's divide
+running before a later read, which checks-first is planned to reorder.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

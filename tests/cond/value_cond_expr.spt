@@ -966,6 +966,12 @@ _, hoE = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
 hoF, hoG = PairStr(3, 1) > PairStr(1, 5) || (PairStr(9, 9) ⊕ "?")
 "HeapTupleOrCombine: -hoF -hoG"
 
+# A gate's || repeats a string check of one slot over a pair, and releases the
+# string the check built once (leak-checked).
+grA = 4
+grA = MkStr(1) > "a" || PairStr(3, 1) > PairStr(2, 0)  7
+"GateRepeatsHeapCheck: -grA"
+
 # A single fallback repeats to every slot that needs it, and its call runs
 # once; only the second slot needs it here.
 rpA, rpB = Pair(2, 4) > Pair(1, 5) || Loud(-1)
