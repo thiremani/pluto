@@ -2440,6 +2440,37 @@ pins. `NamedBeforeRead` pins today's order, which checks-first is planned to
 change: the `||` a comparison names runs before a read in its operand fails
 the comparison.
 
+**Seventh slice, lowering's cost.** As the second and third parts landed, a
+node taken whole cost more than legacy lowering: each source of the node an
+`align` repeats kept bits of its own, which the landing read slot by slot, and
+every mapping landed on one branch per source. Over 20 million calls of a
+function whose body holds the statement, `u, v = Pair(i % 5, i % 6) >
+Pair(1, 2) && ((i % 4) > 1 || 9)` took 45 ms against legacy lowering's 20,
+its loop no longer vectorized, and a named `||` took 50 ms against 31. Now
+the node an `align` repeats is taken whole, as a node a check names is: one
+value, a select over its sources, and, where it can fail, one bit that says
+it yielded, as legacy lowering computes it. A mapping that stores an unmanaged value lands as one
+store of the value its sources' bits select, the binding's own where none
+yielded; any other lands on a path per source, as before. An `align`'s sources take one transfer, since none is
+owned and a binding that a borrowed value feeds is typed by that value's
+storage, which owns heap. Medians of interleaved runs, in ms, against master
+measured beside each:
+
+| Shape | Before | Its master | Now | Its master |
+|---|---|---|---|---|
+| `first` of two slots | 25.6 | 25.2 | 24.5 | 24.7 |
+| named `\|\|` | 50.0 | 31.5 | 23.4 | 31.1 |
+| `align` | 45.4 | 20.2 | 19.5 | 19.5 |
+| gate of several slots | 20.9 | 21.2 | 20.0 | 20.0 |
+| the four together | 172.6 | 59.9 | 61.7 | 61.1 |
+
+Conditions of one slot run 53.0 ms against master's 52.9, and the `align`'s
+loop vectorizes again. Plan text and behavior are unchanged; a plan whose
+mappings store and may skip lowers to selects, so its IR differs.
+`TestPlanStoresLandBySelect` pins the select landing, and `cond/logical_ops`'
+`AlignedTransferAfter` a side after an `align` over an `||` taking its own
+transfer, under the leak check.
+
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 
 - RHS-local ranges and carries first: `domain` nodes, iteration snapshots, and

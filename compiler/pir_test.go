@@ -2948,6 +2948,23 @@ a, b, s`)
 	require.Contains(t, admitted, "call void @free(ptr %temp_free")
 }
 
+// A mapping that stores an unmanaged value lands as one store of the value
+// its sources' bits select, the binding's own where none yielded, so no
+// source lands on a path of its own.
+func TestPlanStoresLandBySelect(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planSelectLanding", `a, b = Pair(x, y)
+    a = x
+    b = y
+`, `m = 5
+p, q = 1, 9
+p, q = Pair(m, 2) > Pair(3, m) || (m > 7 && 4)
+p, q`)
+
+	require.Contains(t, ir, "commit_held", "a slot no source yielded must keep its binding's value")
+	require.Contains(t, ir, "commit_select")
+	require.NotContains(t, ir, "assign_write", "no mapping may land on a path of its own")
+}
+
 // irCapture returns what the one group of pattern captures at its first match
 // in text.
 func irCapture(t *testing.T, text, pattern string) string {

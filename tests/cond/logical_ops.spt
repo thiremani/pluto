@@ -637,6 +637,14 @@ aosA, aosB = 9, 9
 aosA, aosB = (Pair(1, 2) > Pair(5, 0) && (Pair(4, 5) > Pair(0, 10) || 42)) || Pair(7, 8) > Pair(0, 0)
 "AlignedAndSecondSlot: -aosA -aosB"
 
+# A side after an align over an || takes its own transfer: the align's two
+# sides would copy, and the call after it hands over the string it built for
+# the first slot, which is released once, under the leak check.
+atn = 0
+atu = "u" ⊕ "v"
+atA, atB = Pair("a", "z") > Pair("m", "m") || (atn > 0 && ("q" > "z" || atu)) || PairStr(1, 2)
+"AlignedTransferAfter: -atA -atB"
+
 # A gate takes the comparison after the || it names: the || yields 2, the
 # comparison fails, and the gate rejects.
 cnN = 5

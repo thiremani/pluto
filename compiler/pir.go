@@ -730,12 +730,16 @@ func planBindingCompatible(target, outcome pir.Type) bool {
 	return bindingSlotCompatible(target.(Type), outcome.(Type))
 }
 
-// loweredSource is one eval or check that can supply a node's outcome, after
-// it ran: its slots, in memory where it ran on a path of its own, and bits.
-// ran: the node ran, nil where it ran wherever the sources before it failed.
-// slotRan: each slot's work ran, nil where all ran with the node. yielded:
-// each slot is the outcome, one bit covering all, nil where all yield where
-// they ran. together: the node built all its slots, needed or not.
+// loweredSource is one eval or check that can supply a node's outcome, or the
+// node an align repeats, taken whole, after it ran: its slots, in memory where
+// it ran on a path of its own, and bits. ran: the node ran, nil where it ran
+// wherever the sources before it failed. slotRan: each slot's work ran, nil
+// where all ran with the node. yielded: each slot is the outcome, one bit
+// covering all, nil where all yield where they ran. together: the node built
+// all its slots, needed or not. transfer: which of a mapping's transfers its
+// value takes, those of the plan's suppliers before it counted. An align's
+// suppliers take one: none is owned, and a target fed a borrowed value owns
+// heap, into which every value copies.
 type loweredSource struct {
 	id       pir.OutcomeID
 	out      []*Symbol
@@ -743,6 +747,7 @@ type loweredSource struct {
 	slotRan  []llvm.Value
 	yielded  []llvm.Value
 	together bool
+	transfer int
 }
 
 // ranAt is the bit that says slot i of the selection src supplies ran: its
@@ -975,7 +980,7 @@ func (c *Compiler) lowerSource(sup pir.Supplier, need []llvm.Value) loweredSourc
 func (c *Compiler) commitValues(plan *pir.AssignPlan, nodes []loweredNode, replaced map[string]*Symbol) {
 	for _, n := range nodes {
 		for _, group := range n.groups {
-			c.landSources(plan, n, group, 0)
+			c.landGroup(plan, n, group)
 		}
 	}
 
@@ -1029,53 +1034,55 @@ func (c *Compiler) lowerNames(ch *pir.Check, need []llvm.Value) (map[ast.Express
 	plan := c.currentStmtCtx().plan
 	named := make(map[ast.Expression][]*Symbol, len(ch.Names))
 	for _, name := range ch.Names {
-		values, yielded := c.lowerNamed(plan.Find(name.Outcome), c.ExprCache[key(c.FuncNameMangled, name.Expr)].OutTypes, need, plan.Tested)
+		values, yielded := c.lowerWhole(plan.Find(name.Outcome), need, plan.Tested)
 		named[name.Expr] = values
 		need = c.narrowNeeded(need, yielded, len(ch.Slots))
 	}
 	return named, need
 }
 
-// namedFlags names the flags of a named node's sources.
-var namedFlags = flagNames{ran: "named_ran", yielded: "named_yielded"}
+// wholeFlags names the flags of the sources of a node taken whole.
+var wholeFlags = flagNames{ran: "whole_ran", yielded: "whole_yielded"}
 
-// lowerNamed runs a node a check names, of types, where some slot need names
-// is needed, and returns its value, each slot taking the first source that
-// yielded it, and the bits that say which slots yielded, nil where every
-// needed one did. Its flags are cleared before it runs, so they read false
-// where it did not.
-func (c *Compiler) lowerNamed(node pir.Node, types []Type, need []llvm.Value, tested []pir.OutcomeRef) ([]*Symbol, []llvm.Value) {
-	flags := c.appendSideFlags(nil, node, false, len(types), namedFlags)
+// lowerWhole runs a node taken as one value, a node a check names or one an
+// align repeats, where some slot need names is needed, and returns its value,
+// each slot taking the first source that yielded it, and the bits that say
+// which slots yielded, nil where every needed one did. Its flags are cleared
+// before it runs, so they read false where it did not.
+func (c *Compiler) lowerWhole(node pir.Node, need []llvm.Value, tested []pir.OutcomeRef) ([]*Symbol, []llvm.Value) {
+	n := pir.SlotCount(node)
+	flags := c.appendSideFlags(nil, node, false, n, wholeFlags)
 	sources := make([]loweredSource, len(flags))
-	c.withNeed(need, "named", func(inner []llvm.Value) {
+	c.withNeed(need, "whole", func(inner []llvm.Value) {
 		c.lowerSupplying(node, nodeNeed(node, inner), tested, "", sources, flags)
 	})
-	c.loadSources(sources, flags, len(types), namedFlags)
-	return c.selectedValues(sources, types), c.namedYields(sources, len(types))
+	c.loadSources(sources, flags, n, wholeFlags)
+	values := c.selectedValues(sources, n)
+	if !node.(pir.Outcome).MayFail() {
+		return values, nil
+	}
+	return values, c.wholeYields(sources, n)
 }
 
-// selectedValues gives each slot, of types, the value of the first of sources
+// selectedValues gives each of n slots the value of the first of sources
 // that yielded it, and the last one's where none before it did.
-func (c *Compiler) selectedValues(sources []loweredSource, types []Type) []*Symbol {
-	values := make([]*Symbol, len(types))
-	for i, t := range types {
-		value := c.derefIfPointer(slotAt(sources[len(sources)-1].out, i), "named_value").Val
+func (c *Compiler) selectedValues(sources []loweredSource, n int) []*Symbol {
+	values := make([]*Symbol, n)
+	for i := range values {
+		last := c.derefIfPointer(slotAt(sources[len(sources)-1].out, i), "whole_value")
+		value := last.Val
 		for s := len(sources) - 2; s >= 0; s-- {
-			other := c.derefIfPointer(slotAt(sources[s].out, i), "named_value").Val
-			value = c.builder.CreateSelect(slotCondAt(sources[s].yielded, i), other, value, "named_select")
+			other := c.derefIfPointer(slotAt(sources[s].out, i), "whole_value").Val
+			value = c.builder.CreateSelect(slotCondAt(sources[s].yielded, i), other, value, "whole_select")
 		}
-		values[i] = &Symbol{Val: value, Type: t}
+		values[i] = &Symbol{Val: value, Type: last.Type}
 	}
 	return values
 }
 
-// namedYields is the bits that say which of n slots some of sources yielded,
-// nil where the last one yields wherever it runs, as groupYielded gives a
-// group's.
-func (c *Compiler) namedYields(sources []loweredSource, n int) []llvm.Value {
-	if slotCondAt(sources[len(sources)-1].yielded, 0).IsNil() {
-		return nil
-	}
+// wholeYields is the bits that say which of n slots some of sources yielded,
+// as groupYielded gives a group's, for a node taken whole that can fail.
+func (c *Compiler) wholeYields(sources []loweredSource, n int) []llvm.Value {
 	yielded := make([]llvm.Value, n)
 	for i := range yielded {
 		yielded[i] = c.groupYielded(loweredNode{sources: sources}, []int{i})
@@ -1341,12 +1348,16 @@ func (c *Compiler) derefSlots(syms []*Symbol) []*Symbol {
 // cleared before its selection's sides part. A source of several slots runs
 // under a need per slot no landing infers, so it keeps every bit; one of one
 // slot keeps what its landing can't, ran inside a last and yielded where it
-// can fail. align is the need of the side an align repeats its node over.
+// can fail. align is the need of the side an align repeats its node over,
+// which that side's one source, the node taken whole, stands for. supplies
+// counts the suppliers of the plan the source stands for, the node's sources
+// for an align and one otherwise.
 type sideFlags struct {
-	ran     llvm.Value
-	slotRan []llvm.Value
-	yielded []llvm.Value
-	align   []llvm.Value
+	ran      llvm.Value
+	slotRan  []llvm.Value
+	yielded  []llvm.Value
+	align    []llvm.Value
+	supplies int
 }
 
 // flagNames names the flags of a selection's sources, which read as the kind
@@ -1378,7 +1389,10 @@ func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNam
 // align it sits behind.
 func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int, names flagNames) {
 	i1 := Int{Width: 1}
+	transfer := 0
 	for i := range sources {
+		sources[i].transfer = transfer
+		transfer += flags[i].supplies
 		if !flags[i].ran.IsNil() {
 			sources[i].ran = c.createLoad(flags[i].ran, i1, names.ran)
 		}
@@ -1394,7 +1408,7 @@ func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int
 
 // selectionYields is the bits that say which slots of a selection of n slots
 // a source yielded, given own, its own bits: where the selection has several
-// slots, an align the source sits behind repeats own over them, where the
+// slots, an align the source stands behind repeats own over them, where the
 // align's side needed each slot. Inside the one slot an align repeats, as
 // for any selection of one slot, a source's yield is its own.
 func (c *Compiler) selectionYields(flags sideFlags, own []llvm.Value, n int) []llvm.Value {
@@ -1426,13 +1440,14 @@ func (c *Compiler) appendSideFlags(flags []sideFlags, node pir.Node, inLast bool
 
 	if n > 1 {
 		return append(flags, sideFlags{
-			ran:     c.clearedFlag(names.ran + ".mem"),
-			slotRan: c.clearedFlags(names.ran+"_slot.mem", n),
-			yielded: c.clearedFlags(names.yielded+".mem", n),
+			ran:      c.clearedFlag(names.ran + ".mem"),
+			slotRan:  c.clearedFlags(names.ran+"_slot.mem", n),
+			yielded:  c.clearedFlags(names.yielded+".mem", n),
+			supplies: 1,
 		})
 	}
 
-	var own sideFlags
+	own := sideFlags{supplies: 1}
 	if inLast {
 		own.ran = c.clearedFlag(names.ran + ".mem")
 		own.yielded = []llvm.Value{own.ran}
@@ -1444,29 +1459,46 @@ func (c *Compiler) appendSideFlags(flags []sideFlags, node pir.Node, inLast bool
 }
 
 // appendSideSourceFlags adds the flags of the sources a side supplies, as
-// appendSideFlags adds a node's. The node an align repeats has one slot, so
-// its sources keep the bits of one, beside the align's need, a bit per slot.
+// appendSideFlags adds a node's. The node an align repeats is taken whole, as
+// one source of one slot, which yields where its own bit says, a bit it keeps
+// only where it can fail, beside the align's need, a bit per slot; that need
+// already says where the side ran.
 func (c *Compiler) appendSideSourceFlags(flags []sideFlags, side []pir.Node, inLast bool, n int, names flagNames) []sideFlags {
 	if _, isAlign := side[len(side)-1].(*pir.Align); !isAlign {
 		return c.appendSideFlags(flags, side[len(side)-1], inLast, n, names)
 	}
 
-	align := c.clearedFlags("align_need.mem", n)
-	start := len(flags)
-	flags = c.appendSideFlags(flags, side[len(side)-2], inLast, 1, names)
-	for i := start; i < len(flags); i++ {
-		flags[i].align = align
+	whole := sideFlags{align: c.clearedFlags("align_need.mem", n), supplies: len(pir.SideSuppliers(side))}
+	if side[len(side)-2].(pir.Outcome).MayFail() {
+		whole.yielded = []llvm.Value{c.clearedFlag(names.yielded + ".mem")}
 	}
-	return flags
+	return append(flags, whole)
 }
 
-// sideSource is the node that supplies a side's value: the one an align
-// repeats, or the side's own.
-func sideSource(side []pir.Node) pir.Node {
+// sideSourceCount is how many sources a side supplies as its selection lowers
+// them: one for an align, whose node is taken whole, and its node's otherwise.
+func sideSourceCount(side []pir.Node) int {
 	if _, isAlign := side[len(side)-1].(*pir.Align); isAlign {
-		return side[len(side)-2]
+		return 1
 	}
-	return side[len(side)-1]
+	return nodeSourceCount(side[len(side)-1])
+}
+
+// nodeSourceCount is how many sources a node supplies as its selection lowers
+// them: a first those of every side, a last its final side's, and an eval or a
+// check itself.
+func nodeSourceCount(node pir.Node) int {
+	switch n := node.(type) {
+	case *pir.First:
+		total := 0
+		for _, side := range n.Sides {
+			total += sideSourceCount(side)
+		}
+		return total
+	case *pir.Last:
+		return sideSourceCount(n.Sides[len(n.Sides)-1])
+	}
+	return 1
 }
 
 // lowerSupplying runs node, whose value a mapping takes, under need into
@@ -1485,16 +1517,23 @@ func (c *Compiler) lowerSupplying(node pir.Node, need []llvm.Value, tested []pir
 }
 
 // lowerSide runs a side whose value a mapping takes, as lowerSupplying runs a
-// node. The node an align repeats has one slot, so it runs whole and decides
-// what it yields by its own bits, and the align records the side's need,
-// which says the slots that take the value.
+// node. The node an align repeats has one slot, so it runs whole and is taken
+// as one value, staged in memory named slot, which its own sources chose
+// where they ran, and the align records the side's need, which says the slots
+// that take the value.
 func (c *Compiler) lowerSide(side []pir.Node, need []llvm.Value, tested []pir.OutcomeRef, slot string, sources []loweredSource, flags []sideFlags) {
-	if _, isAlign := side[len(side)-1].(*pir.Align); isAlign {
-		c.storeNeed(flags[0].align, need)
-		c.lowerSupplying(side[len(side)-2], nil, tested, slot, sources, flags)
+	align, isAlign := side[len(side)-1].(*pir.Align)
+	if !isAlign {
+		c.lowerSupplying(side[len(side)-1], need, tested, slot, sources, flags)
 		return
 	}
-	c.lowerSupplying(side[len(side)-1], need, tested, slot, sources, flags)
+
+	c.storeNeed(flags[0].align, need)
+	values, yielded := c.lowerWhole(side[len(side)-2], nil, tested)
+	sources[0] = loweredSource{id: align.Source, out: c.stageSlots(values, slot), yielded: yielded}
+	if flags[0].yielded != nil {
+		c.createStore(yielded[0], flags[0].yielded[0], Int{Width: 1})
+	}
 }
 
 // storeNeed records need in flags, a bit per slot.
@@ -1508,7 +1547,7 @@ func (c *Compiler) storeNeed(flags, need []llvm.Value) {
 // lowerSides runs the first of a first's sides under need and, for the needed
 // slots it left empty, the sides after it.
 func (c *Compiler) lowerSides(sides [][]pir.Node, need []llvm.Value, tested []pir.OutcomeRef, sources []loweredSource, flags []sideFlags) {
-	k := len(pir.SideSuppliers(sides[0]))
+	k := sideSourceCount(sides[0])
 	c.lowerSide(sides[0], need, tested, "first_side.mem", sources[:k], flags[:k])
 	if len(sides) == 1 {
 		return
@@ -1525,7 +1564,7 @@ func (c *Compiler) lowerSides(sides [][]pir.Node, need []llvm.Value, tested []pi
 // on paths of their own, whether the flag of any of them is set, as the last's
 // slots see it.
 func (c *Compiler) sideYielded(side []pir.Node, sources []loweredSource, flags []sideFlags) []llvm.Value {
-	last, isLast := sideSource(side).(*pir.Last)
+	last, isLast := side[len(side)-1].(*pir.Last)
 	if !isLast {
 		return sources[0].yielded
 	}
@@ -1697,6 +1736,65 @@ func (c *Compiler) nameFreshTargets(fresh []freshSlot, replaced map[string]*Symb
 	}
 }
 
+// landGroup commits the slots of group of a node's outcome. Where every
+// mapping stores its sources' values as they are, each is one store of the
+// value its sources' yields select, so nothing branches; otherwise each source
+// lands on a path of its own.
+func (c *Compiler) landGroup(plan *pir.AssignPlan, n loweredNode, group []int) {
+	if !selectsGroup(plan, n, group) {
+		c.landSources(plan, n, group, 0)
+		return
+	}
+	for _, m := range plan.Commit {
+		if landsIn(m, n.id, group) {
+			c.storeValue(m.Target.Name, c.selectedValue(n, m), false)
+		}
+	}
+}
+
+// selectsGroup reports a group of slots of n's outcome that lands by one
+// select per mapping: every mapping of it stores an unmanaged value, which
+// leaves nothing to release where it failed, and a binding that takes back
+// its own value where no source yielded holds what it held.
+func selectsGroup(plan *pir.AssignPlan, n loweredNode, group []int) bool {
+	for _, m := range plan.Commit {
+		if !landsIn(m, n.id, group) {
+			continue
+		}
+		for _, transfer := range m.Transfers {
+			if transfer != pir.Store {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// landsIn reports a mapping that commits a slot of group of outcome id to a
+// binding.
+func landsIn(m pir.Mapping, id pir.OutcomeID, group []int) bool {
+	return m.Outcome.Outcome == id && m.Target.Kind != pir.DiscardTarget && slices.Contains(group, m.Outcome.Slot)
+}
+
+// selectedValue is the value mapping m takes from n's sources: the first
+// one's that yielded its slot, and the binding's own where none did. A source
+// that did not run left its memory unwritten, which no select then takes.
+func (c *Compiler) selectedValue(n loweredNode, m pir.Mapping) *Symbol {
+	slot := m.Outcome.Slot
+	last := n.sources[len(n.sources)-1]
+	value := c.derefIfPointer(slotAt(last.out, slot), "commit_value")
+	if yielded := slotCondAt(last.yielded, slot); !yielded.IsNil() {
+		binding, _ := Get(c.Scopes, m.Target.Name)
+		held := c.derefIfPointer(binding, "commit_held")
+		value = &Symbol{Val: c.builder.CreateSelect(yielded, value.Val, held.Val, "commit_select"), Type: value.Type}
+	}
+	for k := len(n.sources) - 2; k >= 0; k-- {
+		other := c.derefIfPointer(slotAt(n.sources[k].out, slot), "commit_value")
+		value = &Symbol{Val: c.builder.CreateSelect(slotCondAt(n.sources[k].yielded, slot), other.Val, value.Val, "commit_select"), Type: value.Type}
+	}
+	return value
+}
+
 // landSources commits the slots of group of a node's outcome from the first of
 // its sources, from index i on, whose slots yielded, and releases what each
 // one before it built for them.
@@ -1716,11 +1814,11 @@ func (c *Compiler) landSources(plan *pir.AssignPlan, n loweredNode, group []int,
 // the values source i supplies, loaded where they sit in memory.
 func (c *Compiler) commitSource(plan *pir.AssignPlan, n loweredNode, group []int, i int) {
 	for _, m := range plan.Commit {
-		if m.Outcome.Outcome != n.id || m.Target.Kind == pir.DiscardTarget || !slices.Contains(group, m.Outcome.Slot) {
+		if !landsIn(m, n.id, group) {
 			continue
 		}
 		value := c.derefIfPointer(slotAt(n.sources[i].out, m.Outcome.Slot), "commit_value")
-		c.storeValue(m.Target.Name, value, m.Transfers[i] == pir.Copy)
+		c.storeValue(m.Target.Name, value, m.Transfers[n.sources[i].transfer] == pir.Copy)
 	}
 }
 
