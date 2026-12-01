@@ -132,6 +132,31 @@ itself is the terminal consumer, and it consumes the group's owned
 temporaries — formatted strings, materialized cells — on the suppressed path
 too, where elaboration derives their releases.
 
+**Planned: print as a call.** Print is a call to an intrinsic with no
+outputs, so a Step 6 PR is planned to replace `PrintPlan` with a plan that has
+no targets and whose `execute` region ends in the call to `print`: a node of
+its own, with no result slots and no commit mappings, that runs once where
+every argument yielded. An `eval` would not fit, since an eval is a value of
+at least one slot, which the commit maps. Assignments, prints and other call
+statements with no results can then share one concrete `pir.Plan`, no longer
+an interface: its `execute` region determines what runs, and its commit
+mappings identify the values to bind. A print has no commit mappings, nor
+would a call with no results, such as `WriteToConsole("Abc")`. `Head.Label`
+remains the display heading, which nothing reads to decide what runs. The
+call-merge rule above then comes from the call itself, as for any call whose
+argument can fail (matrix row 6c): a failed argument keeps the call from
+running. The arguments are not mapped to `_`: a discard is an independent
+sink per slot, while the invocation needs every argument at once. Two things
+stay as `PrintPlan` has them. A string literal is formatted in place, reading
+the bindings its markers name, so it has no eval and builds no string to
+release. And the solver's choice of which bare ranges a print shows and which
+drive its loop is kept: `i, j` shows two ranges once, while `i, Square(i)`
+prints each `i`, where an ordinary call's range argument always drives its
+loop. Formatting itself (one space between slots, multi-line structs) belongs
+to the intrinsic's lowering. It lands after row 6c's calls plan, since a
+print's failed arguments are that case, and before the gated print (§9),
+whose plan is then the statement gate on a statement with no targets.
+
 **Evaluation order: checks first.** A *failure scope* is the region one
 resolver closes — an RHS slot, a print invocation, a collector cell, a
 `fallback`'s left side — and its *checks* are the comparisons and checked
@@ -508,8 +533,8 @@ once arguments became strict, and was dropped when checks first (§3) made
 `arr[oob], val1, val2` evaluate nothing beside the failed read. It does not
 parse today: the parser builds a `PrintStatement` only from a plain
 expression list. It is a parser/AST/solver feature with its own PR,
-semantics-doc entry, tests, and capability rows; its plan is a `PrintPlan`
-under the statement `gate` Step 6 adds for assignments. A gate admits the
+semantics-doc entry, tests, and capability rows; its plan is a call to `print`
+(§3) under the statement `gate` Step 6 adds for assignments. A gate admits the
 conditions an assignment's gate admits. An index read is one (Step 6's sixth
 slice), and the gate tests the access's in-bounds bit rather than its value,
 so an in-bounds zero still admits the region.
@@ -1779,23 +1804,31 @@ and at run time by `array/oob_fallback`.
   unresolved (matrix row 6c), which gain checks-first evaluation (§3) with
   regressions: neither `F(sideEffect(), failingArg)` nor
   `F(failingArg, sideEffect())` runs the side effect, and
-  `F(sideEffect(), passingArg)` runs it once. After #123 no non-ranged call
+  `F(sideEffect(), passingArg)` runs it once. Unlike the nodes a check names
+  (the seventh slice), whose slots are unmanaged, a call's failing arguments
+  may be owned, as in `F(MkStr(1) > "a" || MkStr(2), arr[oob])`: each is
+  released after the call runs and where a failure suppresses it, and a print's
+  arguments take the same rule. After #123 no non-ranged call
   defers here for its callee's write effects. `value_cond_expr`'s `Pos` blocks
   pin that no call beside a failed check runs, in values, calls, cells and
   prints, and its `PosNotYet` block pins the evaluation still to change, so that
   block's `called` lines go here.
-- The non-ranged prints still on legacy lowering join the ordinary ones
-  Step 4 planned as `PrintPlan`s (§3), so that every non-ranged print lowers
-  from a plan: a call that runs writes every output, so a call argument
-  fails only through its own arguments or invocation.
+- Prints as calls (§3), in their own PR after row 6c's calls plan: every
+  non-ranged print, the ordinary ones Step 4 planned as `PrintPlan`s and those
+  still on legacy lowering, lowers from a plan with no targets whose
+  `execute` region ends in the call to `print`, and `PrintPlan`,
+  `ValidatePrint`, their separate lowering and the `Plan` interface are
+  planned to be retired. A call that runs writes every output, so a call
+  argument fails only through its own arguments or invocation.
   The conditional suppression outcome is retained, and an OOB read becomes a
   check, so its materialized zero becomes invocation suppression (§3, §9). Update
   `tests/array/oob_print.exp` in the same PR, with regressions for a
   side-effecting or owned-heap sibling of a failed conditional or OOB read,
   which never runs or allocates, and for a failed sibling suppressing a
   complete multi-line `Struct` emission.
-- The gated print (§9) lands with this step, in its own PR: the parser, AST
-  and solver first, then its `PrintPlan` under the statement `gate`.
+- The gated print (§9) lands with this step, in its own PR after prints plan
+  as calls: the parser, AST and solver first, then the statement `gate` on a
+  print with no targets.
 
 **First slice landed — the statement gate over one comparison.**
 `x = n > 0 5` plans (matrix rows 5e, 14a, 15, 16, 17). The condition is
