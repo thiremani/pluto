@@ -1759,7 +1759,17 @@ and at run time by `array/oob_fallback`.
   checked read, `last` for the value-position `&&` (§12), `map`,
   `align`, per-slot skip, with the builder splitting every conditional node out
   of `eval` and emitting each failure scope's checks before the work they
-  gate (§3), including in the checked-only plans Step 5 migrated.
+  gate (§3), including in the checked-only plans Step 5 migrated. That work
+  first gives the lowering's slot bits a type that carries its width: the
+  need a context hands a node, and a node's result as its values with the
+  slots that yielded, `ran` staying separate since a node can build what it
+  then fails to yield. A missing need means every slot is needed, and a
+  missing yield that every slot that ran yielded. The width changes are
+  explicit and checked: a repeated scalar runs once when any consumer slot
+  needs it, needed whole once entered, and its yield applies only to the
+  consumer slots that requested it. Several of the seventh slice's bugs came
+  from reading one width's bits at another, a56ec5a's among them. Legacy
+  lowering, which PIR is planned to replace, keeps its slices.
 - Ownership of `require`, `fallback` and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
   its binding or an owned temporary, and nothing is copied where the sides
