@@ -131,7 +131,7 @@ func (c *Compiler) planOperandEligible(expr ast.Expression) bool {
 	}
 
 	op, isOperation := expr.(ast.Operation)
-	if !isOperation || !c.hasCondExprInTree(expr) {
+	if !isOperation {
 		return c.planExprEligible(expr, true)
 	}
 	if !c.planNodeEligible(expr) {
