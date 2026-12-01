@@ -1768,8 +1768,10 @@ and at run time by `array/oob_fallback`.
   explicit and checked: a repeated scalar runs once when any consumer slot
   needs it, needed whole once entered, and its yield applies only to the
   consumer slots that requested it. Several of the seventh slice's bugs came
-  from reading one width's bits at another, a56ec5a's among them. Legacy
-  lowering, which PIR is planned to replace, keeps its slices.
+  from reading one width's bits at another, a56ec5a's among them, so the
+  acceptance test is that a one-slot operator handed a two-slot need it has
+  not converted fails an internal width check, even reading only slot 0.
+  Legacy lowering, which PIR is planned to replace, keeps its slices.
 - Ownership of `require`, `fallback` and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
   its binding or an owned temporary, and nothing is copied where the sides
