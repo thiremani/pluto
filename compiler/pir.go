@@ -110,8 +110,8 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 			return false
 		}
 	}
-	if len(pir.Selections(cmp)) > 0 && !c.unmanaged(cmp.Left, types) {
-		return false
+	if len(pir.Selections(cmp)) > 0 {
+		return c.unmanaged(cmp.Left, types)
 	}
 	return !c.repeatsOwned(cmp.Left, len(types))
 }
