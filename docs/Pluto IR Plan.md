@@ -214,14 +214,14 @@ machinery's last consumer is gone.
 | `collector` | Declare a logical collection result before its domains (`prepare`) |
 | `domain` | Execute a region once per point in one resolved range domain |
 | `check` | Evaluate one comparison: its outcome is the left operand, and it yields where the comparison holds |
-| `gate` | Admit one shared statement iteration to its whole region where the outcome it takes yielded, and reject it elsewhere |
+| `gate` | Admit the statement iteration to the gated region if every slot of the condition yielded; otherwise reject the iteration |
 | `first` | Take the first of its sides that yields: the `||`, in value position or over a gate's conditions, a chain of them as one list however it is grouped |
 | `fallback` | Lazily evaluate the next side of a `first`, where the side before it failed |
 | `last` | Run its sides in order while each yields, and take the final one's value: the `&&`, in value position or over a gate's conditions, a chain of them as one list however it is grouped |
 | `next` | Lazily evaluate the next side of a `last`, where the side before it yielded |
 | `map` | Apply ordinary expression work to yielded child outcomes |
 | `align` | Apply explicit slot, zip-min, or broadcast alignment: repeat a side of one slot over its selection's several (§12) |
-| `all` | Fold a node's slots into one bit, set where every slot yielded: a side of several slots before a `next` in the `last` a gate takes (§12) |
+| `all` | Produce one bit, set if every slot of the node it names yielded; it ends a side of several slots before a `next` in a gate's `&&` list, so the next side runs only if the whole side before it yielded (§12) |
 | `yield` | Produce a value from the current value or cell region |
 | `skip` | Produce no value; the failure propagates to the nearest resolving region |
 | `continue` | Reject the rest of one range iteration |
