@@ -171,8 +171,9 @@ suppressed scope releases what its checks allocated. So
 `res = 1` first, `res = Fact(n - 1) * (n > 1)` stops recursing at `n = 1`: a
 comparison guards the work beside it wherever it is written, as a gate or an
 `&&` left side does. The builder makes the order explicit, emitting a scope's
-checks first and placing the rest of its work in a `require` region on them
-(§4).
+checks first: work that spells a check's outcome runs only where it yielded,
+as a check does with its selections, and work that spells none of them goes
+in a `require` region on them (§4).
 
 Today's lowering already follows this order for comparisons: extraction
 evaluates each one under a guard of those before it, and the other operands
@@ -484,11 +485,13 @@ it still owns its release and is not a borrow — but it is not `unique`, and
 an in-place update must first detach into a private copy. Borrows stay
 strictly non-owning. Expanded PIR prints both annotations.
 
-**Planned: element reads borrow.** A read of a named array's element is
-planned to borrow from that array, printed `borrowed(sarr)`, as a read of a
-binding already borrows from it: a comparison, a print, an `⊕` operand or a
-call argument reads the element in place, and only a consumer that stores it
-copies it. Today every string element read is copied (`arr_str_get`) into an
+**Planned: string element reads borrow.** A read of a named array's string
+element is planned to borrow from that array, printed `borrowed(sarr)`, as a
+read of a binding already borrows from it: a comparison, a print, an `⊕`
+operand or a call argument reads the element in place, and only a consumer
+that stores it copies it. Integer and float elements are unmanaged values
+already, and a matrix row, which a read builds out of the flat buffer, stays
+a copy. Today every string element read is copied (`arr_str_get`) into an
 owned outcome, released where nothing took it, so a failed `sarr[i] > "a"`
 allocates and frees a string it only compared. Borrowed, it allocates
 nothing, and where it holds, `s = (sarr[i] > "a") || h` copies the element
@@ -501,8 +504,8 @@ array and skip that array's release, leaking the rest. The skip rule would
 block it while every read can fail, since a mapping that may skip is never
 promoted, but a read proven in bounds (Step 10) cannot fail. In a domain
 (Step 7), an element borrow ends before its iteration's `advance`, which may
-reallocate a carried array. Step 8's rows take the same rule: a named row is
-borrowed and a fresh one moves in.
+reallocate a carried array. Step 8's array cells take the same rule: a named
+array used as a row is borrowed, and a fresh one moves in.
 
 Elaboration is new analysis, not a port: ownership does not exist before LLVM
 today. `ExprInfo` carries type, range, and conditional facts only, while
@@ -785,8 +788,9 @@ that path. A node that is only tested releases what it built right after it
 runs, so its `drop` follows it in its region: a gate reads only whether its
 condition yielded, which outlives the drop. A check that built a value and
 then failed releases it right after the check, on that path (`[on-skip]` or
-`[on-fallback]`), and a node that built a slot its context did not need
-releases it right after the node (`[unneeded]`). What the commit decides
+`[on-fallback]`); a node that built a slot its context did not need releases
+it right after the node (`[unneeded]`); and an owned value that later nodes
+read is released right after the last of them. What the commit decides
 prints in a `release` block after `commit`: a discard's value, whose `_`
 mapping is in `commit`, and a replaced target's old value, which can be
 freed only once every mapping of the simultaneous group has landed, since a
@@ -804,10 +808,13 @@ the expression goes on computing with it, which is why today's evals carry
 `[on-skip]` and `[on-fallback]` drops. A read's check may still build the
 array or the index it tests, which its node frees where it fails; a `drop`
 on a failure path is left for an owned value a comparison tested, or one an
-earlier check of the same scope built. In `s = ((sarr[i] ⊕ "!") > "a") || h`,
-an `i` out of bounds builds nothing and goes to `h`; in bounds, the
-concatenation builds a string, which moves into `s` where the comparison
-holds and is released before `h` where it fails:
+earlier check of the same scope built. Checks first reads the element of
+`s = ((sarr[i] ⊕ "!") > "a") || h` in a node of its own, and the check
+spells its outcome, `%t1`, as it spells a selection's, so it runs only where
+`%t1` yielded. A bounds miss fails `%t1`, builds nothing and goes to `h`; in
+bounds, the concatenation builds a string, which moves into `s` where the
+comparison holds and is released before `h` where it fails, so the plan
+shows which path owns it:
 
 ```text
 assign s
@@ -817,27 +824,30 @@ assign s
     execute
         %t0 =
             first Str
-                %t1 = check owned Str (sarr[i] ⊕ "!") > "a" [on-oob=fallback]
-                drop %t1 [on-fallback]
+                %t1 = eval borrowed(sarr) Str sarr[i] [on-oob=fallback]
+                %t2 = check owned Str (%t1 ⊕ "!") > "a"
+                drop %t2 [on-fallback]
             fallback
-                %t2 = eval borrowed Str h
+                %t3 = eval borrowed Str h
 
     commit
-        s = %t0 [move %t1] [copy %t2]
+        s = %t0 [move %t2] [copy %t3]
 
     release
         drop old s
 ```
 
 Two paths reach `h` and only one of them owns a string, so the drop follows
-the check rather than heading the fallback. A comparison of the element
-itself, `s = (sarr[i] > "a") || h`, is planned to borrow it (§8) and then
-releases only `s`'s old value. `drop` stays the instruction wherever it sits,
-as `eval` does, and `discard` stays the word for the `_` sink. The lowering
-is planned to run each release where it prints with Step 6's checks-first
-change, which removes the placeholder rather than moving its release. Step
-7's domains are planned to follow the same rule, releasing what an iteration
-left at that iteration's end, inside the domain.
+the check, which runs only on that path, rather than heading the fallback; a
+`drop` binds nothing, so the side's value is still the check. The read is
+drawn borrowed, as §8 plans, and a comparison of the element itself,
+`s = (sarr[i] > "a") || h`, then releases only `s`'s old value. `drop` stays
+the instruction wherever it sits, as `eval` does, and `discard` stays the
+word for the `_` sink. The lowering is planned to run each release where it
+prints with Step 6's checks-first change, which removes the placeholder
+rather than moving its release. Step 7's domains are planned to follow the
+same rule, releasing what an iteration left at that iteration's end, inside
+the domain.
 
 A condition of several slots prints as an eval does (Step 6's seventh slice,
 decided 2026-11-29): a `check`, `first` or `last` lists each slot's type,
@@ -1856,11 +1866,14 @@ and at run time by `array/oob_fallback`.
   With checks first, a failed read builds nothing for its missing element,
   where today's lowering allocates a heap read's placeholder, an owned empty
   string, and frees it. Each release then runs where §12's planned note
-  prints it. A clean leak run cannot show the placeholder gone, since today's
-  is freed too, so the acceptance tests find no allocation on the IR path
-  where a heap read's bounds check fails, and leak-check the three paths of
-  `s = ((sarr[i] ⊕ "!") > "a") || h`: `i` out of bounds, a comparison that
-  fails, and one that holds.
+  prints it. The acceptance tests read the IR of
+  `s = ((sarr[i] ⊕ "!") > "a") || h`: a bounds miss reaches the fallback
+  without fetching the element, allocating the empty string or
+  concatenating, though the fallback still copies `h` into `s`, and a failed
+  comparison frees the concatenation before the fallback's work. A leak
+  check of its three paths, `i` out of bounds, a comparison that fails and
+  one that holds, stays, though it cannot pin the order: today's later
+  release passes it too.
   Legacy lowering, which PIR is planned to replace, keeps its slices.
 - Ownership of `require`, `fallback` and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
@@ -1880,12 +1893,19 @@ and at run time by `array/oob_fallback`.
   concatenation's result; and `x = c > 0 && s || F()` copies `s` when the
   left side yields and moves `F()`'s result otherwise, choosing by the yield
   flags rather than a runtime ownership bit.
-- Element reads borrow (§8), in their own PR after the checks-first split,
-  since today's placeholder would leave a read borrowed in bounds and owning
-  an empty string out of bounds. The validator rejects a promoted element
-  borrow. The acceptance tests take `s = (sarr[i] > "a") || h`: its plan's
-  only `drop` is `drop old s`, its IR allocates nothing but the copy into `s`
-  on any path, and a leak check runs its three paths.
+- String element reads borrow (§8), in their own PR after the checks-first
+  split, since today's placeholder would leave a read borrowed in bounds and
+  owning an empty string out of bounds. The acceptance tests count copies
+  with `s = (sarr[i] > "a") || h`: its plan's only `drop` is `drop old s`,
+  its IR allocates nothing but the copy into `s` on any path, and a leak
+  check runs its three paths. That statement cannot catch a promoted element
+  borrow, since `sarr` is not replaced and its mapping has two sources,
+  either of which already rules out a move. A hand-built plan equivalent to
+  `sarr, s = newArr, sarr[0]`, its read known to be in bounds, pins it:
+  elaboration copies the element rather than promoting it, and the validator
+  rejects the plan with the move forced. At run time the same statement
+  copies the element before the old array is released, and `s` stays valid
+  after it.
 - Need through comparison operands, the rest of #148's rule 3: an `&&` or `||`
   passes the slots its context needs into a comparison's operands, which lower
   slot by slot, so a slot nothing needs is never computed. Acceptance tests,
