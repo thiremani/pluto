@@ -1894,7 +1894,10 @@ and at run time by `array/oob_fallback`.
   does, whether or not `Loud` is a node of its own. And with `a = [0]`,
   `i = 0`, `j` out of bounds and `x = 99`, `x = (10 ÷ a[i]) + (20 ÷ b[j])`
   keeps 99 and runs neither division, whether or not each is a node of its
-  own, where today's lowering stops at the left one.
+  own, where today's lowering stops at the left one. With `j` in bounds, the
+  same statement still stops at the left division, as today: both checks
+  passed, so the zero divisor is a real stop, not work a failed check
+  suppressed.
   Legacy lowering, which PIR is planned to replace, keeps its slices.
 - Ownership of `first` and `last` sides and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
@@ -3002,12 +3005,22 @@ The statement plan can grow without becoming a machine IR:
   the ranges disjoint or the copy direction safe. A target is then a place, a
   binding with projections (`.field`, `[%t1]`), so every target shares one
   commit: `execute` computes an index as a plain integer outcome, and the
-  commit resolves the address, which nothing moves before it lands, since
-  `execute` writes no binding and a call writes only its outputs. A replaced
-  element is released after every mapping, as a replaced binding is. If an
-  out-of-bounds index skips its mapping, as a failed read does, which is the
-  semantics doc's call, its bounds test is one of the scope's checks (§3),
-  so a target that misses runs none of the value's work
+  commit resolves the address, which `execute` cannot move, since it writes
+  no binding and a call writes only its outputs. A sibling mapping could
+  still replace the base during the commit, so a statement that writes a
+  binding and a place inside it, `a, a[i] = shorter, v`, is rejected, as
+  `a, a` is: `i` was checked against the old `a`. Whether `a[i], a[j]` with
+  `i == j` at run time is an error, a skip or the last write winning stays
+  open. A replaced element is released after every mapping, as a replaced
+  binding is, where today's string setters free the displaced string at
+  once: a string-element swap, `sarr[i], sarr[j] = sarr[j], sarr[i]`, needs
+  both old strings until every mapping has landed.
+  If an out-of-bounds index skips its mapping, as a failed read does, which
+  is the semantics doc's call, its bounds test is one of the scope's checks
+  (§3) and removes only its own slot from the need, so a missed target
+  suppresses work only when no surviving target needs it:
+  `sarr[bad], x = PairStr(1, 2)` still calls `PairStr` once for `x` and
+  releases the string `sarr[bad]` would have taken
 - member calls remain solved expressions inside `eval` or `map`
 - source `break` and `continue` extend structured range actions
 - function-result transfer reuses outcome planning with a different terminator
