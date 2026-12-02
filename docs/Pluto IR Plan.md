@@ -3007,14 +3007,17 @@ The statement plan can grow without becoming a machine IR:
   commit: `execute` computes an index as a plain integer outcome, and the
   commit resolves the address, which `execute` cannot move, since it writes
   no binding and a call writes only its outputs. A sibling mapping could
-  still replace the base during the commit, so a statement that writes a
-  binding and a place inside it, `a, a[i] = shorter, v`, is rejected, as
-  `a, a` is: `i` was checked against the old `a`. Whether `a[i], a[j]` with
-  `i == j` at run time is an error, a skip or the last write winning stays
-  open. A replaced element is released after every mapping, as a replaced
-  binding is, where today's string setters free the displaced string at
-  once: a string-element swap, `sarr[i], sarr[j] = sarr[j], sarr[i]`, needs
-  both old strings until every mapping has landed.
+  still replace a container during the commit, so a statement rejects two
+  targets when one is statically known to be the same place as the other or
+  a strict prefix of it, as it rejects `a, a`: in `a, a[i] = shorter, v`
+  and `r.items, r.items[i] = shorter, v`, `i` was checked against the
+  container the sibling replaces. Disjoint places, such as `r.left` and
+  `r.right`, are allowed, and whether `a[i], a[j]` with `i == j` at run time
+  is an error, a skip or the last write winning stays open. A replaced
+  element is released after every mapping, as a replaced binding is, where
+  today's string setters free the displaced string at once: a string-element
+  swap, `sarr[i], sarr[j] = sarr[j], sarr[i]`, needs both old strings until
+  every mapping has landed.
   If an out-of-bounds index skips its mapping, as a failed read does, which
   is the semantics doc's call, its bounds test is one of the scope's checks
   (§3) and removes only its own slot from the need, so a missed target
