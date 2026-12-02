@@ -775,12 +775,12 @@ names. A slot a node built with its others where no slot needed it is released
 by `drop %t2#0 [unneeded]`, after the `[on-skip]` and `[on-fallback]` releases
 and before the discarded and replaced ones.
 
-A check names a node for each `||` and `&&` its operands hold below their
-operators, in source order (Step 6's seventh slice): that `first` or `last`
-binds its outcome on lines of its own just before the check, in the check's
-region, and the check's operand spells the subtree as the outcome,
+Each `||` and `&&` a check's operands hold below their operators, in source
+order, is one of its selections (Step 6's seventh slice): that `first` or
+`last` binds its outcome on lines of its own just before the check, in the
+check's region, and the check's operand spells the subtree as the outcome,
 `%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`. A region's value is its last
-node, the nodes before it being those it names, as an `align` or an `all`
+node, the nodes before it being its selections, as an `align` or an `all`
 names the node just before it; in the region before a gate, the gate takes the
 last.
 
@@ -1816,7 +1816,7 @@ and at run time by `array/oob_fallback`.
   unresolved (matrix row 6c), which gain checks-first evaluation (§3) with
   regressions: neither `F(sideEffect(), failingArg)` nor
   `F(failingArg, sideEffect())` runs the side effect, and
-  `F(sideEffect(), passingArg)` runs it once. Unlike the nodes a check names
+  `F(sideEffect(), passingArg)` runs it once. Unlike a check's selections
   (the seventh slice), whose slots are unmanaged, a call's failing arguments
   may be owned, as in `F(MkStr(1) > "a" || MkStr(2), arr[oob])`: each is
   released after the call runs and where a failure suppresses it, and a print's
@@ -2409,10 +2409,11 @@ time, with leak checks, by `cond/logical_ops` (`GatePairsInOr`,
 `read_after_a_needed_slot_divides` and its sum form pin a needed slot's divide
 running before a later read, which checks-first is planned to reorder.
 
-**Seventh slice, third part landed — nodes a comparison names.** An `||` or
+**Seventh slice, third part landed — a comparison's selections.** An `||` or
 an `&&` in a comparison's operand, below its operators, plans as a `first` or
-a `last` of its own that the check names, so the need bullet's acceptance
-tests plan, and so do `x = (a > 9 || 4) > 3` and `g = (n > 9 || 4) > 3 7`:
+a `last` of its own, one of the check's selections, so the need bullet's
+acceptance tests plan, and so do `x = (a > 9 || 4) > 3` and
+`g = (n > 9 || 4) > 3 7`:
 
 ```text
 assign u, v
@@ -2436,33 +2437,33 @@ assign u, v
         v = %t0#1 [on-skip=keep]
 ```
 
-The nodes a check names bind their outcomes just before it, in source order,
-in whatever region holds it: the values', a side, or the one before a gate,
-which takes its last node. No mapping takes a named node's outcome. Each named
-node runs for the slots its context needs that the ones before it yielded, and
-the check's own work only where all of them yielded: its operands' leaves where
+A check's selections bind their outcomes just before it, in source order, in
+whatever region holds it: the values', a side, or the one before a gate, which
+takes its last node. No mapping takes a selection's outcome. Each selection
+runs for the slots its context needs that the ones before it yielded, and the
+check's own work only where all of them yielded: its operands' leaves where
 some such slot is needed, and each such slot's comparison on its own path, as
 legacy lowering does since the slice's first part. Above, the `first` runs for
 the first slot only, which its check fills, so no `G` runs and nothing divides
 by the slot it leaves empty; with `a = 5`, `x = (Loud(10) ÷ (a > 9 && 1)) > 0`
-runs no `Loud`. Each slot of a named node takes the first of its sources that
-yielded it. An operator of one slot over a named node is one of the leaves: it
+runs no `Loud`. Each slot of a selection takes the first of its sources that
+yielded it. An operator of one slot over a selection is one of the leaves: it
 runs whole, wherever some slot is needed, every slot it feeds reads its one
 value, and that value is released once, after the last of them, so with
 `z = 0`, `x, y = Pair(1, 2) > Pair(5, 0) && (((2 > 1 || 3) ÷ z) > Pair(0, 0))`
 stops for the second slot. A read in the check's own operands is the check's,
-and one inside a named node is that node's, which its fallback resolves.
+and one inside a selection is that selection's, which its fallback resolves.
 
-A named node is only read: it supplies unmanaged slots, and the check that
-names one holds none either, since what the check's work builds where the named
-nodes yielded would be released where that work ran, a scope no release records
-yet. What a named node only tests, as a `last`'s earlier side, is released where
-it was built, as anywhere: `x = (MkStr(1) > "a" && 5 || 7) > 0` drops the
-string `MkStr` built with `drop %t1`. The validator holds a check to naming
+A selection is only read: it supplies unmanaged slots, and a check with one
+holds none either, since what the check's work builds where its selections
+yielded would be released where that work ran, a scope no release records yet.
+What a selection only tests, as a `last`'s earlier side, is released where it
+was built, as anywhere: `x = (MkStr(1) > "a" && 5 || 7) > 0` drops the string
+`MkStr` built with `drop %t1`. The validator holds a check's selections to
 every `||` and `&&` its operands hold below their operators, in source order, a
 `first` for an `||` and a `last` for an `&&`, each with one slot or the check's
-own, found just before it, and to marking itself checked only for the reads
-outside them.
+own, found just before it, and the check to marking itself checked only for
+the reads outside them.
 
 Over the fixtures, 4 statements plan that did not, all in `cond/logical_ops`:
 the need bullet's acceptance tests, `NeedComparisonOperands` and
@@ -2471,23 +2472,23 @@ held to the second part's shapes, all 89 executables, 104 IR files and every
 plan are byte-identical to it.
 
 Staying legacy: an `||` or `&&` that supplies a heap value
-(`"a" < (s > "z" || sh)`), a check that names one and holds a heap value
+(`"a" < (s > "z" || sh)`), a check with one that holds a heap value
 (`MkStr(x) > (s > "z" || "b")`), one under a comparison or a call inside the
 operand (`((x > 9) + 1) > 0`, `Both(x > 2 || 7) > Both(1)`), and a value
-whose top is an operator over a condition, a comparison that would name one
+whose top is an operator over a condition, a comparison that would have one
 included (`p, q = A' + ((A' || 7 ÷ z) > -99)`, with `A'` a check).
 
-Pinned by `TestPlanGoldenNamed` and `TestPlanRouterRejections` (`nc, nd`
+Pinned by `TestPlanGoldenSelections` and `TestPlanRouterRejections` (`nc, nd`
 plans; `nh`, `no` and `nn` do not), on hand-built plans by `pir`'s
-`TestValidateAccepts`, `TestElaborate`, `TestValidateNamesRejects` and
-`TestRenderNamed`, and at run time, with leak checks, by `cond/logical_ops`
+`TestValidateAccepts`, `TestElaborate`, `TestValidateSelectionsRejects` and
+`TestRenderSelections`, and at run time, with leak checks, by `cond/logical_ops`
 (`NamedGate`, `NamedSkipsWork`, `NamedReleasesTested`, `NamedSlotSides`,
 `NamedOneSlotWhole`, `NamedScalarSharedBySlots`, `NamedScalarFeedsSlots` and
 the need blocks above), and by the stop test
 `named_scalar_divides_for_a_later_slot`; a lookup of a mapping's value walks
 the value region and allocates nothing, which `TestValueLookupAllocatesNothing`
 pins. `NamedBeforeRead` pins today's order, which checks-first is planned to
-change: the `||` a comparison names runs before a read in its operand fails
+change: a comparison's `||` selection runs before a read in its operand fails
 the comparison.
 
 **Seventh slice, lowering's cost.** As the second and third parts landed, a
@@ -2496,8 +2497,8 @@ node taken whole cost more than legacy lowering: each source of the node an
 every mapping landed on one branch per source. Over 20 million calls of a
 function whose body holds the statement, `u, v = Pair(i % 5, i % 6) >
 Pair(1, 2) && ((i % 4) > 1 || 9)` took 45 ms against legacy lowering's 20,
-its loop no longer vectorized, and a named `||` took 50 ms against 31. Now
-the node an `align` repeats is taken whole, as a node a check names is: one
+its loop no longer vectorized, and an `||` selection took 50 ms against 31.
+Now the node an `align` repeats is taken whole, as a check's selection is: one
 value, a select over its sources, and, where it can fail, one bit that says
 it yielded, as legacy lowering computes it. Where a source's yield decides the
 value, a mapping that stores an unmanaged value lands as one store of the
@@ -2510,7 +2511,7 @@ Medians of interleaved runs, in ms, against master measured beside each:
 | Shape | Before | Its master | Now | Its master |
 |---|---|---|---|---|
 | `first` of two slots | 25.6 | 25.2 | 24.5 | 24.7 |
-| named `\|\|` | 50.0 | 31.5 | 23.4 | 31.1 |
+| `\|\|` selection | 50.0 | 31.5 | 23.4 | 31.1 |
 | `align` | 45.4 | 20.2 | 19.5 | 19.5 |
 | gate of several slots | 20.9 | 21.2 | 20.0 | 20.0 |
 | the four together | 172.6 | 59.9 | 61.7 | 61.1 |

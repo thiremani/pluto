@@ -154,23 +154,23 @@ func outcomeLine(id OutcomeID, word string, slots []Slot, expr ast.Expression, c
 	return line
 }
 
-// checkOperand is the comparison a check's line spells: its own, each operand
-// subtree a node it names computes spelled as that node's outcome.
+// checkOperand is the comparison a check's line spells: its own, each of its
+// selections spelled as the outcome of the node that computes it.
 func checkOperand(ch *Check) ast.Expression {
-	outcomes := make(map[ast.Expression]OutcomeID, len(ch.Names))
-	for _, name := range ch.Names {
-		outcomes[name.Expr] = name.Outcome
+	outcomes := make(map[ast.Expression]OutcomeID, len(ch.Selections))
+	for _, sel := range ch.Selections {
+		outcomes[sel.Expr] = sel.Outcome
 	}
-	return spelledNamed(ch.Expr, outcomes)
+	return spelledSelections(ch.Expr, outcomes)
 }
 
-// spelledNamed is expr with each subtree outcomes names spelled as the
+// spelledSelections is expr with each subtree outcomes maps spelled as the
 // outcome, an identifier no source can spell.
-func spelledNamed(expr ast.Expression, outcomes map[ast.Expression]OutcomeID) ast.Expression {
-	if id, isNamed := outcomes[expr]; isNamed {
+func spelledSelections(expr ast.Expression, outcomes map[ast.Expression]OutcomeID) ast.Expression {
+	if id, isSelection := outcomes[expr]; isSelection {
 		return &ast.Identifier{Value: fmt.Sprintf("%%t%d", id)}
 	}
-	return ast.RewriteExpr(expr, func(child ast.Expression) ast.Expression { return spelledNamed(child, outcomes) })
+	return ast.RewriteExpr(expr, func(child ast.Expression) ast.Expression { return spelledSelections(child, outcomes) })
 }
 
 // selection is what a first and a last print alike: the outcome each binds,

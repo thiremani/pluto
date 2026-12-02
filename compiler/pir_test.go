@@ -251,9 +251,9 @@ g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, 
 	// A mask, a repeated side or left operand of one owned slot, a condition
 	// in a call argument, and one under an operator at a value's top stay
 	// legacy; a repeated side whose value is borrowed plans, whatever it only
-	// tests. An || in a comparison's operand plans as a node the check names,
-	// unless it supplies a heap value, the check holds one, or a comparison
-	// sits between them.
+	// tests. An || in a comparison's operand plans as one of the check's
+	// selections, unless it supplies a heap value, the check holds one, or a
+	// comparison sits between them.
 	require.Equal(t, []string{"assign x", "assign g", "assign ga", "assign gp, gs", "assign gm", "assign la", "assign ln", "assign lb", "assign ld, le", "assign y", "assign y", "assign s", "assign sg", "assign sh", "assign shc", "assign arr", "assign z", "assign q", "assign _", "assign d", "assign m", "assign tbl", "assign f", "assign fx", "assign fa", "assign fg", "assign fl", "assign fm, fn", "assign rg", "assign ra", "assign rm, rn", "assign bo, bp", "assign vo, vp", "assign nc, nd"}, planLabels(plans))
 }
 
@@ -2618,17 +2618,18 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
 }
 
 // Plan §4, §12: an || or an && in a comparison's operand, below its
-// operators, is a first or a last of its own that the check names: it binds
-// an outcome just before the check in its region, in a value region, a side
-// or a gate's condition, and the check spells its subtree as that outcome. A
-// comparison of a node it names, nested in it, names its own. What a named
-// node only tests is released, and nothing it supplies; a read inside it is
-// its own, which its fallback resolves, and none of the check's.
-func TestPlanGoldenNamed(t *testing.T) {
+// operators, is one of the check's selections, a first or a last of its own:
+// it binds an outcome just before the check in its region, in a value region,
+// a side or a gate's condition, and the check spells its subtree as that
+// outcome. A comparison inside a selection has the selections of its own
+// operands. What a selection only tests is released, and nothing it supplies;
+// a read inside it is its own, which its fallback resolves, and none of the
+// check's.
+func TestPlanGoldenSelections(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
 
-	plans := compileScriptPlans(t, ctx, "planNamed", `a, b = Pair(x, y)
+	plans := compileScriptPlans(t, ctx, "planSelections", `a, b = Pair(x, y)
     a = x
     b = y
 
