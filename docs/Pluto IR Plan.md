@@ -171,9 +171,12 @@ suppressed scope releases what its checks allocated. So
 `res = 1` first, `res = Fact(n - 1) * (n > 1)` stops recursing at `n = 1`: a
 comparison guards the work beside it wherever it is written, as a gate or an
 `&&` left side does. The builder makes the order explicit, emitting a scope's
-checks first: work that spells a check's outcome runs only where it yielded,
-as a check does with its selections, and work that spells none of them goes
-in a `require` region on them (§4).
+checks first, and need does the rest: a node runs only for the slots its
+reader needs, and a reader needs a node only where the nodes it reads before
+that one yielded, as a check needs its selections (§12). So work waits for
+every check of its scope, whether or not it spells the check's outcome: in
+`x = Loud(a[i]) + (b > 0)`, a `Loud` lowered as a node of its own waits for
+`b > 0` through the addition, which reads both.
 
 Today's lowering already follows this order for comparisons: extraction
 evaluates each one under a guard of those before it, and the other operands
@@ -207,7 +210,6 @@ machinery's last consumer is gone.
 | `domain` | Execute a region once per point in one resolved range domain |
 | `check` | Evaluate one comparison: its outcome is the left operand, and it yields where the comparison holds |
 | `gate` | Admit one shared statement iteration to its whole region where the outcome it takes yielded, and reject it elsewhere |
-| `require` | Lazily evaluate a local value region only when the outcomes it requires yield: the work a failure scope's checks gate (§3) |
 | `first` | Take the first of its sides that yields: the `||`, in value position or over a gate's conditions, a chain of them as one list however it is grouped |
 | `fallback` | Lazily evaluate the next side of a `first`, where the side before it failed |
 | `last` | Run its sides in order while each yields, and take the final one's value: the `&&`, in value position or over a gate's conditions, a chain of them as one list however it is grouped |
@@ -229,7 +231,7 @@ docs; a new operation requires its rule to be written there first, so the
 vocabulary cannot grow ahead of the language.
 
 Generic loops and branches are intentionally absent. `domain`, `gate`,
-`require`, `fallback`, and checked accesses record why control exists and
+`next`, `fallback`, and checked accesses record why control exists and
 what a rejected outcome means; the lowerer emits ordinary LLVM branches and
 loops. `skip` stays distinct from `continue`: one RHS may fail while sibling
 RHS expressions still update in the same iteration. A `skip` names no scope of
@@ -254,7 +256,7 @@ layout.
 
 Zero is never a missing-value marker — a successful comparison may yield zero —
 so value and yield information stay separate. A `gate` consumes yield state as
-its region enable. `require`, `map`, and `align` propagate yield state with
+its region enable. `last`, `map`, and `align` propagate yield state with
 their data; the resolving operations consume it per §9's failure-scope table.
 
 `eval` leaves may reference typed AST nodes. The builder splits out everything
@@ -452,7 +454,7 @@ Releases are **derived, not authored**, by a dedicated elaboration pass between
 the builder and the validator: build semantic PIR, elaborate ownership,
 validate, lower. Structured region exit implicitly releases any owned outcome
 no consumer took, on every path — a skip arm, the untaken side of a
-`require` or `fallback`, a rejected iteration, or region end. Elaboration
+`next` or `fallback`, a rejected iteration, or region end. Elaboration
 annotates each outcome, plans transfers, copies, and materializations across
 each simultaneous group, and derives one release obligation per unconsumed
 path; the validator rejects a plan where an outcome is consumed twice or
@@ -575,7 +577,7 @@ Per-iteration order:
 
 1. Enter the range point.
 2. Evaluate shared gates; `continue` if any rejects.
-3. Evaluate each RHS outcome, including `require`, fallbacks, and local OOB
+3. Evaluate each RHS outcome, including `next` sides, fallbacks, and local OOB
    checks.
 4. Collect yielded cells and advance yielded carries simultaneously.
 
@@ -636,7 +638,7 @@ output slot.
 A collector is `(value, activated)` state that activates when **its owning
 region is entered** — for a top-level collector, when the statement runs
 ungated or its shared gate admits at least one point; for a collector inside a
-lazy `require` or `fallback` arm, only when that arm executes. An ungated
+lazy `next` or `fallback` arm, only when that arm executes. An ungated
 collector over an empty domain still activates and commits `[]`; a collector
 whose owning region is never entered stays inactive and `commit` keeps the
 previous target.
@@ -681,8 +683,8 @@ Format rules: four ASCII spaces per level, no tabs, no braces or `end` markers;
 a region ends when indentation returns to its level or an outer one; blank
 lines may separate phases without affecting structure; a line that binds a
 new named result reads `%result = operation Type operands`, where the type
-names the bound value — `%t0 = eval I64 b`, `%selected = require I64
-%condition`, `%t0 = eval I64, F64 pair` for a multi-output outcome —
+names the bound value — `%t0 = eval I64 b`, `%t1 = check I64 a > b`,
+`%t0 = eval I64, F64 pair` for a multi-output outcome —
 while operations that bind no new `%result` (`domain`, `yield`, `collect`,
 `advance`, `commit`, `gate`, `skip`, `continue`, `drop`, among others) print
 no result type, even where, as with `yield`, they produce their region's
@@ -790,7 +792,9 @@ condition yielded, which outlives the drop. A check that built a value and
 then failed releases it right after the check, on that path (`[on-skip]` or
 `[on-fallback]`); a node that built a slot its context did not need releases
 it right after the node (`[unneeded]`); and an owned value that later nodes
-read is released right after the last of them. What the commit decides
+read is released after its last reader on each path, on the exit of a later
+check that fails before that reader runs, and not at all where a mapping
+takes it. What the commit decides
 prints in a `release` block after `commit`: a discard's value, whose `_`
 mapping is in `commit`, and a replaced target's old value, which can be
 freed only once every mapping of the simultaneous group has landed, since a
@@ -837,9 +841,10 @@ assign s
         drop old s
 ```
 
-Two paths reach `h` and only one of them owns a string, so the drop follows
-the check, which runs only on that path, rather than heading the fallback; a
-`drop` binds nothing, so the side's value is still the check. The read is
+Two paths reach `h` and only one of them owns a string: `%t2` runs on both
+paths where the read is in bounds, and only its failure runs the drop, so
+the drop follows the check rather than heading the fallback. A `drop` binds
+nothing, so the side's value is still the check. The read is
 drawn borrowed, as §8 plans, and a comparison of the element itself,
 `s = (sarr[i] > "a") || h`, then releases only `s`'s old value. `drop` stays
 the instruction wherever it sits, as `eval` does, and `discard` stays the
@@ -1038,7 +1043,7 @@ The validator rejects a plan unless:
 3. Every range iterator is bound before an expression references it.
 4. Every `skip` has an unambiguous nearest resolving region; every `continue`
    names its range.
-5. Every lazy `require` and `fallback` keeps its RHS in a lazy region.
+5. Every lazy `next` and `fallback` keeps its RHS in a lazy region.
 6. Outcome arity, types, domain, and yield shape match their consumers.
 7. Sibling RHS expressions in a non-ranged statement read the same pre-commit
    binding snapshot.
@@ -1149,7 +1154,7 @@ node and reads its effects there.
 
 Composition: a checked access is `MayYield`; a `fallback` whose final
 alternative is `MustYield` resolves to `MustYield`, otherwise `MayYield`;
-`require` is `MayYield`; ordinary arithmetic propagates the join of its
+a `last` is `MayYield`; ordinary arithmetic propagates the join of its
 operands.
 
 Comparisons are **not** uniformly `MayYield` — the state follows the solved
@@ -1394,7 +1399,7 @@ Pluto has no users yet, so migration optimizes for the clean end state:
    calls the same conditional and collector helpers, and
    `compileInfixExpression` reads the condLHS frame directly. **Resolution:**
    expression-side orchestration migrates too, as nested PIR regions in
-   Steps 6-8 — a conditional array cell becomes a `require`/`fallback` region
+   Steps 6-8 — a conditional array cell becomes a `first` or `last` region
    inside its collector, a ranged call becomes a `domain` around an `eval`.
    Leaving it in the backend would break §13, since it is exactly AST
    classification and strategy selection. Primitives survive (arithmetic and
@@ -1673,7 +1678,7 @@ append.
 - Checked accesses migrate here in today's order, as the matrix's row 7
   retains it: an out-of-bounds read is still tested where it is read, so
   `y = Loud(1) + arr[oob]` still calls `Loud`. Testing it first needs Step 6's
-  `require` regions, so Step 6 revisits these plans (§3).
+  checks-first order, so Step 6 revisits these plans (§3).
 - Checked-access fallback becomes legal here (decided; see the semantics doc):
   `x = arr[oob] || -1` assigns `-1`, the fallback testing the yielded bit and
   never the value. The solver currently rejects the spelling —
@@ -1847,8 +1852,8 @@ and at run time by `array/oob_fallback`.
 
 ### Step 6: Non-ranged gates, value conditionals, prints (~2-3 weeks)
 
-- `gate` with keep-old/zero commit policies; `require`, `first` beyond a
-  checked read, `last` for the value-position `&&` (§12), `map`,
+- `gate` with keep-old/zero commit policies; `first` beyond a checked read,
+  `last` for the value-position `&&` (§12), `map`,
   `align`, per-slot skip, with the builder splitting every conditional node out
   of `eval` and emitting each failure scope's checks before the work they
   gate (§3), including in the checked-only plans Step 5 migrated. That work
@@ -1865,17 +1870,22 @@ and at run time by `array/oob_fallback`.
   not converted fails an internal width check, even reading only slot 0.
   With checks first, a failed read builds nothing for its missing element,
   where today's lowering allocates a heap read's placeholder, an owned empty
-  string, and frees it. Each release then runs where §12's planned note
-  prints it. The acceptance tests read the IR of
-  `s = ((sarr[i] ⊕ "!") > "a") || h`: a bounds miss reaches the fallback
-  without fetching the element, allocating the empty string or
-  concatenating, though the fallback still copies `h` into `s`, and a failed
-  comparison frees the concatenation before the fallback's work. A leak
-  check of its three paths, `i` out of bounds, a comparison that fails and
-  one that holds, stays, though it cannot pin the order: today's later
-  release passes it too.
+  string, and frees it. A later node reads the read's `eval` as a check reads
+  its selections, so the builder, the validator and the printer accept an
+  `eval` in that place, which today holds only a `first` or a `last`. Each
+  release then runs where §12's planned note prints it. The acceptance tests
+  read the IR of `s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)`: a bounds miss
+  reaches the fallback without fetching the element, allocating the empty
+  string or concatenating, though the fallback builds its own string, and a
+  failed comparison frees the concatenation before the fallback's call,
+  where today's release, during the commit, comes after it. A leak check of
+  its three paths, `i` out of bounds, a comparison that fails and one that
+  holds, stays, though it cannot pin the order. And with `a = [7]`, `i = 0`
+  and `x = 99`, `x = Loud(a[i]) + (b > 0)` keeps 99 without calling `Loud`
+  where `b = 0`, and calls it once, giving 8, where `b = 1`, as today's
+  lowering does, whether or not `Loud` is a node of its own.
   Legacy lowering, which PIR is planned to replace, keeps its slices.
-- Ownership of `require`, `fallback` and repeated values comes from
+- Ownership of `first` and `last` sides and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
   its binding or an owned temporary, and nothing is copied where the sides
   merge. A consumer that stores the value (a commit) copies a borrow and moves
@@ -2987,16 +2997,16 @@ The statement plan can grow without becoming a machine IR:
   nested construction such as `[i && [matrix[i][j]]]`; it must stay local to
   that value and must not become a statement gate or implicit collector — only
   an explicit `[]` closes the bound domain into an array
-- positional outcome groups such as `(m, n)` could later generalize `require`
-  and `fallback` to tuples — `a, b = val > 5 && (m, n) || (1, 2)`. Parentheses
+- positional outcome groups such as `(m, n)` could later generalize `last`
+  and `first` to tuples — `a, b = val > 5 && (m, n) || (1, 2)`. Parentheses
   are pure grouping today, so this is a real language feature (flattened slots
   versus tuple value, per-slot versus group failure, arity, ownership,
   nesting), deferred until after Step 6 handles multiple outcomes. It must
   never become statement-gate-specific fallback sugar, because gate and
-  `require` are different PIR operations with different failure actions (§9):
+  `last` are different PIR operations with different failure actions (§9):
   a rejected gate is `continue` — the region is never entered, a ranged
   collector cell is filtered out (`arr = m > 5 [m + 1/2]`), and a non-ranged
-  commit keeps old — while a `require` failure is `skip`, a missing outcome
+  commit keeps old — while a `last` failure is `skip`, a missing outcome
   that `fallback`, a collector's zero-fill, or `=` resolves
   (`arr = [m > 5 && (m + 1/2) || -1]`). A gate never supplies a value, which is
   why `x = a > 2  3 || 7` stays an error.
