@@ -2622,9 +2622,9 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
 // it binds an outcome just before the check in its region, in a value region,
 // a side or a gate's condition, and the check spells its subtree as that
 // outcome. A comparison inside a selection has the selections of its own
-// operands. What a selection only tests is released, and nothing it supplies;
-// a read inside it is its own, which its fallback resolves, and none of the
-// check's.
+// operands. What a check's selection only tests is released, and nothing it
+// supplies; a read inside it is its own, which its fallback resolves, and none
+// of the check's.
 func TestPlanGoldenSelections(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()

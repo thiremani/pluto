@@ -2590,8 +2590,8 @@ func TestRenderSlots(t *testing.T) {
 
 // Plan §4, §14: a check finds each of its selections just before it, a first
 // or a last binding the outcome it names, for each || and && its operands
-// hold below their operators, in source order; a selection supplies unmanaged
-// slots, one or the check's count, and the check holds no heap value.
+// hold below their operators, in source order; each supplies unmanaged slots,
+// one or the check's count, and the check holds no heap value.
 func TestValidateSelectionsRejects(t *testing.T) {
 	i64, str := testType("I64"), testType("Str")
 	cases := []struct {

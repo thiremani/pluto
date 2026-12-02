@@ -780,9 +780,10 @@ order, is one of its selections (Step 6's seventh slice): that `first` or
 `last` binds its outcome on lines of its own just before the check, in the
 check's region, and the check's operand spells the subtree as the outcome,
 `%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`. A region's value is its last
-node, the nodes before it being its selections, as an `align` or an `all`
-names the node just before it; in the region before a gate, the gate takes the
-last.
+node. A check comes just after its selections, and an `align` or an `all`
+just after the node it names, which may be an `eval`, a `first` or a `last`,
+or a check after its own selections; in the region before a gate, the gate
+takes the last.
 
 The renderer covers exactly the node kinds the router admits and rejects any
 other as an ICE, so each step that widens the router adds the renderer and
@@ -2439,11 +2440,12 @@ assign u, v
 
 A check's selections bind their outcomes just before it, in source order, in
 whatever region holds it: the values', a side, or the one before a gate, which
-takes its last node. No mapping takes a selection's outcome. Each selection
-runs for the slots its context needs that the ones before it yielded, and the
-check's own work only where all of them yielded: its operands' leaves where
-some such slot is needed, and each such slot's comparison on its own path, as
-legacy lowering does since the slice's first part. Above, the `first` runs for
+takes its last node. No commit mapping takes the outcome of a check's
+selection. Each of a check's selections runs for the slots its context needs
+that the ones before it yielded, and the check's own work only where all of
+them yielded: its operands' leaves where some such slot is needed, and each
+such slot's comparison on its own path, as legacy lowering does since the
+slice's first part. Above, the `first` runs for
 the first slot only, which its check fills, so no `G` runs and nothing divides
 by the slot it leaves empty; with `a = 5`, `x = (Loud(10) ÷ (a > 9 && 1)) > 0`
 runs no `Loud`. Each slot of a selection takes the first of its sources that
@@ -2454,9 +2456,10 @@ value, and that value is released once, after the last of them, so with
 stops for the second slot. A read in the check's own operands is the check's,
 and one inside a selection is that selection's, which its fallback resolves.
 
-A selection is only read: it supplies unmanaged slots, and a check with one
-holds none either, since what the check's work builds where its selections
-yielded would be released where that work ran, a scope no release records yet.
+A check's selections supply only unmanaged slots: the check only reads them.
+A check with one holds no heap value either, since what its work builds where
+its selections yielded would be released where that work ran, a scope no
+release records yet.
 What a selection only tests, as a `last`'s earlier side, is released where it
 was built, as anywhere: `x = (MkStr(1) > "a" && 5 || 7) > 0` drops the string
 `MkStr` built with `drop %t1`. The validator holds a check's selections to
@@ -2472,7 +2475,7 @@ held to the second part's shapes, all 89 executables, 104 IR files and every
 plan are byte-identical to it.
 
 Staying legacy: an `||` or `&&` that supplies a heap value
-(`"a" < (s > "z" || sh)`), a check with one that holds a heap value
+(`"a" < (s > "z" || sh)`), a check that has one and holds a heap value
 (`MkStr(x) > (s > "z" || "b")`), one under a comparison or a call inside the
 operand (`((x > 9) + 1) > 0`, `Both(x > 2 || 7) > Both(1)`), and a value
 whose top is an operator over a condition, a comparison that would have one
@@ -2497,8 +2500,8 @@ node taken whole cost more than legacy lowering: each source of the node an
 every mapping landed on one branch per source. Over 20 million calls of a
 function whose body holds the statement, `u, v = Pair(i % 5, i % 6) >
 Pair(1, 2) && ((i % 4) > 1 || 9)` took 45 ms against legacy lowering's 20,
-its loop no longer vectorized, and an `||` selection took 50 ms against 31.
-Now the node an `align` repeats is taken whole, as a check's selection is: one
+its loop no longer vectorized, and a check's `||` took 50 ms against 31. Now
+the node an `align` repeats is taken whole, as a check's selection is: one
 value, a select over its sources, and, where it can fail, one bit that says
 it yielded, as legacy lowering computes it. Where a source's yield decides the
 value, a mapping that stores an unmanaged value lands as one store of the
@@ -2511,7 +2514,7 @@ Medians of interleaved runs, in ms, against master measured beside each:
 | Shape | Before | Its master | Now | Its master |
 |---|---|---|---|---|
 | `first` of two slots | 25.6 | 25.2 | 24.5 | 24.7 |
-| `\|\|` selection | 50.0 | 31.5 | 23.4 | 31.1 |
+| a check's `\|\|` | 50.0 | 31.5 | 23.4 | 31.1 |
 | `align` | 45.4 | 20.2 | 19.5 | 19.5 |
 | gate of several slots | 20.9 | 21.2 | 20.0 | 20.0 |
 | the four together | 172.6 | 59.9 | 61.7 | 61.1 |

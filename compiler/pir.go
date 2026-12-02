@@ -119,9 +119,9 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 // planOperandEligible admits an operand of a check: an expression an eval
 // takes, an || or an && that is one of the check's selections, or an operator
 // over such operands, which the check's own work applies to its selections'
-// values. A selection is a first or a last as a side admits one whose value a
-// mapping takes, supplying only unmanaged slots: the check reads its value
-// and releases nothing of it.
+// values. A check's selection is a first or a last as a side admits one whose
+// value a mapping takes, supplying only unmanaged slots: the check reads its
+// value and releases nothing of it.
 func (c *Compiler) planOperandEligible(expr ast.Expression) bool {
 	if _, isOr := ast.IsLogicalOr(expr); isOr {
 		return c.planFirstEligible(expr, true) && c.suppliesUnmanaged(expr)
