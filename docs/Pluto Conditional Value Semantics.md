@@ -443,7 +443,10 @@ Slots merge where an expression produces its outputs together: a **call's**
 outputs all share every argument's condition (ANDed), so `Sum2(Pair(5, 7) >
 Pair(1, 8))` is gated whole — a failing argument comparison skips the call and
 keeps old, the same hoisting rule a scalar call argument gets
-(`q = Sum2(k > 9, 3)` keeps `q` when `k <= 9`).
+(`q = Sum2(k > 9, 3)` keeps `q` when `k <= 9`). A call is also how a fallback
+covers a condition's slots as a whole:
+`Pair(Pair(5, 7) > Pair(1, 8)) || Pair(-1, -1)` gives `-1 -1`, where the bare
+`||` gives `5 -1`.
 
 The cell-wise **AND** (every cell must hold) applies only where a multi-cell
 comparison is a **gate/condition** (`Pair(1, 2) > Pair(0, 1)  value`, including

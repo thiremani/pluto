@@ -927,6 +927,11 @@ poF = 22
 poE, poF = Pair(5, 7) > Pair(9, 8) || Pair(5, 7) > Pair(8, 9)
 "TupleOrBothFail: -poE -poF"
 
+# A call takes a condition's slots together, so a fallback after the call
+# replaces the whole pair where the bare || above fills only slot 1.
+wfA, wfB = Pair(Pair(5, 7) > Pair(1, 8)) || Pair(-1, -1)
+"TupleCallWhole: -wfA -wfB"
+
 # A || inside a comparison operand resolves to its value before the compare.
 ioA, ioB = Pair(0 > 2 || 7, 9) > Pair(1, 1)
 "InnerOrOperand: -ioA -ioB"

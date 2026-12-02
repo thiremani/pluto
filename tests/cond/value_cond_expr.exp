@@ -256,6 +256,7 @@ TupleOrOldBefore: 11 22
 TupleOrOld: 5 -1
 TupleOrBothFailBefore: 11 22
 TupleOrBothFail: 11 22
+TupleCallWhole: -1 -1
 InnerOrOperand: 7 9
 HeapChainBefore: oldA oldB
 HeapChain: s3! oldB

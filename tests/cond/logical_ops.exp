@@ -134,6 +134,7 @@ NeedAndInOr: 1 9
 NeedGateGrouping: 3 3
 NeedGateAndGrouping: 4 4
 GatePairsInOr: 7
+GateOrSkipsDivide: 3
 called 2
 called 3
 NeedRanged: 3 9
