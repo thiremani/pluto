@@ -171,12 +171,17 @@ suppressed scope releases what its checks allocated. So
 `res = 1` first, `res = Fact(n - 1) * (n > 1)` stops recursing at `n = 1`: a
 comparison guards the work beside it wherever it is written, as a gate or an
 `&&` left side does. The builder makes the order explicit, emitting a scope's
-checks first, and need does the rest: a node runs only for the slots its
-reader needs, and a reader needs a node only where the nodes it reads before
-that one yielded, as a check needs its selections (§12). So work waits for
-every check of its scope, whether or not it spells the check's outcome: in
-`x = Loud(a[i]) + (b > 0)`, a `Loud` lowered as a node of its own waits for
-`b > 0` through the addition, which reads both.
+checks first. Each check that fails removes its slot from the scope's need,
+the rest of the scope's work runs only for the slots left, and each node
+passes that need on to the nodes it reads, so no region marks the work a
+check gates. Work therefore waits for every check of its scope, wherever the
+check sits: with `j` out of bounds, `x = (10 ÷ a[i]) + (20 ÷ b[j])` runs
+neither division. The left one reads only `a[i]`, so gating each node by
+what it reads alone would let it run and stop the program where `a[i]` is
+zero. The scope's resolver
+supplies the need it starts from, as a print's invocation does for its
+arguments, and the left side of an `||` is a scope of its own, so its failed
+checks leave its fallback to run.
 
 Today's lowering already follows this order for comparisons: extraction
 evaluates each one under a guard of those before it, and the other operands
@@ -1856,8 +1861,11 @@ and at run time by `array/oob_fallback`.
   `last` for the value-position `&&` (§12), `map`,
   `align`, per-slot skip, with the builder splitting every conditional node out
   of `eval` and emitting each failure scope's checks before the work they
-  gate (§3), including in the checked-only plans Step 5 migrated. That work
-  first gives the lowering's slot bits a type that carries its width: the
+  gate (§3), including in the checked-only plans Step 5 migrated, and the
+  lowering narrowing each scope's need by the checks that failed before any
+  of its work runs, which `lowerCheckSelections` does today only through a
+  check's listed selections. That work first gives the lowering's slot bits
+  a type that carries its width: the
   need a context hands a node, and a node's result as its values with the
   slots that yielded, `ran` staying separate since a node can build what it
   then fails to yield. A missing need means every slot is needed, and a
@@ -1880,10 +1888,13 @@ and at run time by `array/oob_fallback`.
   failed comparison frees the concatenation before the fallback's call,
   where today's release, during the commit, comes after it. A leak check of
   its three paths, `i` out of bounds, a comparison that fails and one that
-  holds, stays, though it cannot pin the order. And with `a = [7]`, `i = 0`
-  and `x = 99`, `x = Loud(a[i]) + (b > 0)` keeps 99 without calling `Loud`
-  where `b = 0`, and calls it once, giving 8, where `b = 1`, as today's
-  lowering does, whether or not `Loud` is a node of its own.
+  holds, stays, though it cannot pin the order. With `a = [7]`, `i = 0` and
+  `x = 99`, `x = Loud(a[i]) + (b > 0)` keeps 99 without calling `Loud` where
+  `b = 0`, and calls it once, giving 8, where `b = 1`, as today's lowering
+  does, whether or not `Loud` is a node of its own. And with `a = [0]`,
+  `i = 0`, `j` out of bounds and `x = 99`, `x = (10 ÷ a[i]) + (20 ÷ b[j])`
+  keeps 99 and runs neither division, whether or not each is a node of its
+  own, where today's lowering stops at the left one.
   Legacy lowering, which PIR is planned to replace, keeps its slices.
 - Ownership of `first` and `last` sides and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
@@ -2988,7 +2999,15 @@ The statement plan can grow without becoming a machine IR:
   effect analysis prove the iterations independent — RHS reads, calls, I/O,
   collectors, and carries can still impose order; an overlapping read and
   write range stages through a temporary unless §11's affine analysis proves
-  the ranges disjoint or the copy direction safe
+  the ranges disjoint or the copy direction safe. A target is then a place, a
+  binding with projections (`.field`, `[%t1]`), so every target shares one
+  commit: `execute` computes an index as a plain integer outcome, and the
+  commit resolves the address, which nothing moves before it lands, since
+  `execute` writes no binding and a call writes only its outputs. A replaced
+  element is released after every mapping, as a replaced binding is. If an
+  out-of-bounds index skips its mapping, as a failed read does, which is the
+  semantics doc's call, its bounds test is one of the scope's checks (§3),
+  so a target that misses runs none of the value's work
 - member calls remain solved expressions inside `eval` or `map`
 - source `break` and `continue` extend structured range actions
 - function-result transfer reuses outcome planning with a different terminator
