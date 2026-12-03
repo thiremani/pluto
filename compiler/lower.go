@@ -464,20 +464,22 @@ func (c *Compiler) slotwiseEval(ev *pir.Eval, need []llvm.Value) []*Symbol {
 // slot, which runs whole wherever some slot is needed, every slot it feeds
 // reading its one value, or one of a check's selections, whose value its node
 // gives. What a leaf operand built is released once, after the work that
-// reads it. An operator over several slots compiles its operands first, then
-// each needed slot's work on that slot's own path, staged in memory, so a
-// needed slot's zero divisor stops before a later read clears the guard.
+// reads it. An operator over several slots or holding a selection compiles
+// its operands first, then each needed slot's work on that slot's own path,
+// staged in memory, so a needed slot's zero divisor stops before a later read
+// clears the guard.
 func (c *Compiler) slotwiseValue(expr ast.Expression, need []llvm.Value, selectionValues map[ast.Expression][]*Symbol) ([]*Symbol, bool) {
 	if values, isSelection := selectionValues[expr]; isSelection {
 		return values, true
 	}
 	op, isOperation := expr.(ast.Operation)
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
-	if !isOperation {
+	whole := len(types) == 1
+	if !isOperation || whole && !holdsSelection(op, selectionValues) {
 		return c.compileExpression(expr, nil), true
 	}
-	if len(types) == 1 {
-		return c.wholeValue(op, types[0], selectionValues), true
+	if whole {
+		need = nil
 	}
 
 	operands := op.Operands()
@@ -504,7 +506,7 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need []llvm.Value, selecti
 	for i, t := range types {
 		out[i] = &Symbol{Val: c.createLoad(mems[i], t, "slot_value"), Type: t}
 	}
-	return out, false
+	return out, whole
 }
 
 // stageSlotValue applies op to slot i of its operands' values and stores the
@@ -522,28 +524,6 @@ func (c *Compiler) stageSlotValue(op ast.Operation, i int, values [][]*Symbol, l
 			c.freeSymbolValue(args[j], "slot_intermediate")
 		}
 	}
-}
-
-// wholeValue compiles an operator of one slot, of type t, whole: through the
-// expression compiler, or, where it holds a check's selection, from its
-// operands' values, each a leaf, which it releases once it has consumed them.
-func (c *Compiler) wholeValue(op ast.Operation, t Type, selectionValues map[ast.Expression][]*Symbol) []*Symbol {
-	if !holdsSelection(op, selectionValues) {
-		return c.compileExpression(op, nil)
-	}
-
-	operands := op.Operands()
-	values := make([][]*Symbol, len(operands))
-	args := make([]*Symbol, len(operands))
-	for j, operand := range operands {
-		values[j], _ = c.slotwiseValue(operand, nil, selectionValues)
-		args[j] = values[j][0]
-	}
-	out := c.coerceSymbolForType(c.compileOperation(op.Op(), args, t), t, "whole_value_coerced")
-	for j, operand := range operands {
-		c.freeTemporary(operand, values[j])
-	}
-	return []*Symbol{out}
 }
 
 // holdsSelection reports an expression that is, or holds below its
