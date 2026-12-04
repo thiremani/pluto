@@ -314,7 +314,11 @@ At an assignment root the two spellings agree: `y = a > 2 && 10` and the
 statement gate `y = a > 2  10` both keep `y`'s old value when `a <= 2` — one
 keep-old rule, reached by propagation or by the gate. The removed bracket form
 `y = (a > 2 10)` was the odd one out (it always assigned, zero on failure);
-spell that `y = a > 2 && 10 || 0`.
+spell that `y = a > 2 && 10 || 0`. A gate's condition is everything left of
+its value, so when it is an `||`, the `&&` spelling needs parentheses:
+`y = a > 2 || b > 5  10` agrees with `y = (a > 2 || b > 5) && 10`, while
+`y = a > 2 || b > 5 && 10` reads as `a > 2 || (b > 5 && 10)` and gives `a`
+when `a > 2`.
 
 They also agree on ranges: a bare range in either value iterates (#146). They
 differ in how often the condition runs. A statement gate's condition runs once
