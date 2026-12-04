@@ -794,18 +794,6 @@ func (p *StmtParser) parseStructBody(value *ast.StructLiteral) bool {
 	return true
 }
 
-// flattenCondAnd returns a condition's top-level && conjuncts, left to right.
-// The condition slot's && is the statement-level conjunction/domain list: each
-// conjunct is validated like a former comma-list element, so bare range
-// drivers nest (i && j walks the cartesian product) and comparisons gate. The
-// compiler short-circuits the resulting condition list left to right.
-func flattenCondAnd(exp ast.Expression) []ast.Expression {
-	if infix, ok := ast.IsLogicalAnd(exp); ok {
-		return append(flattenCondAnd(infix.Left), flattenCondAnd(infix.Right)...)
-	}
-	return []ast.Expression{exp}
-}
-
 func (p *StmtParser) conditionsOk(expList []ast.Expression) bool {
 	before := len(p.errors)
 	for _, exp := range expList {
@@ -861,7 +849,10 @@ func (p *StmtParser) parseLetStatement(identList []*ast.Identifier) *ast.LetStat
 		return nil
 	}
 
-	stmt.Condition = flattenCondAnd(expList[0])
+	// The condition's top-level && is the statement-level conjunction/domain
+	// list: bare range drivers nest (i && j walks the cartesian product) and
+	// comparisons gate, short-circuiting left to right.
+	stmt.Condition = ast.LogicalSides(expList[0], token.SYM_COND_AND)
 
 	p.nextToken()
 	stmt.Value = p.parseExpList(prefixSplitNone, 0) // a condition's value starts on its line
