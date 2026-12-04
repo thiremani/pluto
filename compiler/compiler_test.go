@@ -119,6 +119,26 @@ out`
 	require.Less(t, guard, falseLabel, "the second condition must not escape the lazy RHS block")
 }
 
+// A value-position && chain stores its value once, so a borrowed array is
+// copied as often whatever the number of conditions before it.
+func TestValueAndChainCopiesItsValueOnce(t *testing.T) {
+	oneCondition := `arr = [1 2]
+j = 0:3
+x = [0]
+x = j >= 0 && arr
+x`
+	fourConditions := `arr = [1 2]
+j = 0:3
+x = [0]
+x = j >= 0 && j < 3 && j != 9 && j > -1 && arr
+x`
+
+	oneIR, _ := compileScriptAndCodeIR(t, "and_one_condition", "", oneCondition)
+	fourIR, _ := compileScriptAndCodeIR(t, "and_four_conditions", "", fourConditions)
+	require.Equal(t, strings.Count(oneIR, "call ptr @arr_i64_copy("), strings.Count(fourIR, "call ptr @arr_i64_copy("),
+		"a condition must not copy the chain's value again")
+}
+
 func TestI64DivisionRunsBehindItsGuard(t *testing.T) {
 	cases := []struct {
 		name, script, divide string

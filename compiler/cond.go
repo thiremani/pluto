@@ -816,16 +816,22 @@ func (c *Compiler) extractFallbackOrSlots(or *ast.InfixExpression, info *ExprInf
 	return c.finishLogicalSlots(slots, or, temps)
 }
 
-// extractGatingAndSlots resolves a value-position && into the shared
-// extraction form: the right side's values stashed in the condLHS frame under
-// the && node, per-slot yield flags returned as the slot conditions. The left
-// runs as a tested condition and contributes only its yield flags. The right
-// evaluates at most once, as a unit, when a left slot the context needs
-// yielded; its per-slot stores then fill only the slots whose left side
-// yielded, so slot i yields exactly when every side's slot i does. A right of
-// one slot takes the left whole, its slots folded into one bit as a gate folds
-// its condition's.
+// extractGatingAndSlots resolves a value-position && chain into the shared
+// extraction form: the chain's value stashed in the condLHS frame under the
+// && node, per-slot yield flags returned as the slot conditions.
 func (c *Compiler) extractGatingAndSlots(and *ast.InfixExpression, info *ExprInfo, needed []llvm.Value, temps []condTemp) ([]llvm.Value, []condTemp) {
+	slots := c.newLogicalSlots(info.OutTypes)
+	c.resolveGatedSides(slots, and, needed)
+	return c.finishLogicalSlots(slots, and, temps)
+}
+
+// resolveGatedSides runs and's left side as a tested condition and, for the
+// needed slots where it held, the rest of the chain: the next && the same way,
+// into the same slots, and the chain's value once, at its end, as a unit whose
+// per-slot stores fill only the slots every condition held for. A value of one
+// slot takes each condition whole, its slots folded into one bit as a gate
+// folds its condition's.
+func (c *Compiler) resolveGatedSides(slots []logicalSlot, and *ast.InfixExpression, needed []llvm.Value) {
 	lConds := c.runTestedSide(and.Left, needed)
 
 	// The solver rejects a left that cannot fail, so the fold is never nil.
@@ -833,18 +839,20 @@ func (c *Compiler) extractGatingAndSlots(and *ast.InfixExpression, info *ExprInf
 	if held.IsNil() {
 		panic("internal: value-position && requires a failable left operand")
 	}
-
-	slots := c.newLogicalSlots(info.OutTypes)
 	if len(slots) == 1 {
 		lConds = []llvm.Value{held}
 	}
+
 	taken := c.narrowNeeded(needed, lConds, len(slots))
 	c.withCondBranch(c.orSlotConds(taken, "and_some_yielded"), "and_rhs", func() {
 		c.markSlotChecks(and.Right, c.slotChecksWith(and, taken))
-		c.resolveLogicalSide(slots, and.Right, taken)
+		next, isAnd := ast.IsLogicalAnd(and.Right)
+		if !isAnd {
+			c.resolveLogicalSide(slots, and.Right, taken)
+			return
+		}
+		c.resolveGatedSides(slots, next, ownNeed(c.ExprCache[key(c.FuncNameMangled, next)], taken))
 	}, nil)
-
-	return c.finishLogicalSlots(slots, and, temps)
 }
 
 // runTestedSide runs side, a condition whose value nothing takes, for the
