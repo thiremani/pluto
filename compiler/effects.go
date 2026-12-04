@@ -192,6 +192,9 @@ func (analyzer *effectAnalyzer) deriveInfix(expr *ast.InfixExpression) []YieldEf
 	left := analyzer.deriveExpr(expr.Left)
 	right := analyzer.deriveExpr(expr.Right)
 	info.YieldEffects = make([]YieldEffect, len(info.OutTypes))
+	if expr.IsLogicalAnd() && len(info.OutTypes) == 1 {
+		left = []YieldEffect{foldYieldEffects(left)}
+	}
 
 	for i := range info.YieldEffects {
 		leftEffect := yieldSlot(left, i)
