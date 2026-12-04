@@ -2668,8 +2668,8 @@ loop vectorizes again. Plan text and behavior are unchanged; a plan whose
 mappings store and may skip lowers to selects, so its IR differs.
 `TestPlanStoresLandBySelect` pins the select landing, `cond/logical_ops`'
 `AlignedTransferAfter` a side after an `align` over an `||` taking its own
-transfer, under the leak check, and `pir`'s `StoreBesideCopy` rejection
-§14.26.
+transfer, under the leak check, and `pir`'s `StoreBesideCopy` and
+`StoreBesideMove` rejections §14.26.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 
