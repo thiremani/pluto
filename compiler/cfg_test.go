@@ -1436,6 +1436,20 @@ c, d = F(n)
 			errors: []string{"assignment mismatch: 2 targets but 1 value"},
 		},
 		{
+			// A value of one slot takes conditions of any counts.
+			name: "AndFoldsMixedCounts",
+			code: `p, q = Pair(n)
+    p, q = n, n + 1
+
+a, b, c = Three(n)
+    a, b, c = n, n, n
+
+y = F(n)
+    y = 0
+    y = Pair(n) > 0 && Three(n) > 0 && n`,
+			errors: []string{},
+		},
+		{
 			// An operator whose sides do not line up has an invalid count too.
 			name: "OperandCountMismatch",
 			code: `p, q = Pair(n)
