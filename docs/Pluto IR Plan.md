@@ -2547,7 +2547,7 @@ Pinned by `TestPlanGoldenSlots`, `TestPlanSlotWorkRunsWhereNeeded`,
 `op, oq` do not), on hand-built plans by `pir`'s `TestValidateAccepts`,
 `TestElaborate`, `TestValidateSlotsRejects` and `TestRenderSlots`, and at run
 time, with leak checks, by `cond/logical_ops` (`GatePairsInOr`,
-`NeedReadBeforeCall`, `AlignedSideOwnYield`, `AndBeforeAlignedFallback`,
+`NeedReadBeforeCall`, `AlignedFirstOwnYield`, `AndBeforeAlignedFallback`,
 `AlignedAndMixedWidths`, `AlignedAndSecondSlot` and the need blocks) and
 `cond/value_cond_expr` (`HeapTupleOr`, `HeapTupleOrDiscard`,
 `HeapTupleOrCombine` and `GateRepeatsHeapCheck`). The stop test's
