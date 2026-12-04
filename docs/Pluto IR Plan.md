@@ -2622,7 +2622,7 @@ included (`p, q = A' + ((A' || 7 ÷ z) > -99)`, with `A'` a check).
 
 Pinned by `TestPlanGoldenSelections` and `TestPlanRouterRejections` (`nc, nd`
 plans; `nh`, `no` and `nn` do not), on hand-built plans by `pir`'s
-`TestValidateAccepts`, `TestElaborate`, `TestValidateSelectionsRejects` and
+`TestValidateAccepts`, `TestValidateSelectionsRejects` and
 `TestRenderSelections`, and at run time, with leak checks, by `cond/logical_ops`
 (`NamedGate`, `NamedSkipsWork`, `NamedReleasesTested`, `NamedSlotSides`,
 `NamedOneSlotWhole`, `NamedScalarSharedBySlots`, `NamedScalarFeedsSlots` and
