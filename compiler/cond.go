@@ -851,7 +851,7 @@ func (c *Compiler) resolveGatedSides(slots []logicalSlot, and *ast.InfixExpressi
 			c.resolveLogicalSide(slots, and.Right, taken)
 			return
 		}
-		c.resolveGatedSides(slots, next, c.ownNeed(c.ExprCache[key(c.FuncNameMangled, next)], taken))
+		c.resolveGatedSides(slots, next, taken)
 	}, nil)
 }
 
