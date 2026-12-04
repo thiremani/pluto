@@ -582,7 +582,7 @@ gdM = Pair(5, 7) > Pair(1, 8) || (Pair(50, 70) ÷ Pair(gdZero, 1)) > Pair(8, 1) 
 # takes also passes the inner condition, in order.
 nrI = 0:4
 nrA, nrB = 9, 9
-nrA, nrB = Pair(nrI, 1) > Pair(0, 5) && (Pair(nrI, 1) > Pair(1, 0) && Pair(Loud(nrI), Loud(nrI)))
+nrA, nrB = Pair(nrI, 1) > Pair(0, 5) && (Pair(nrI, 1) > Pair(1, 0) && Dup(Loud(nrI)))
 "NeedRanged: -nrA -nrB"
 
 # Arithmetic and negation pass each slot's need to their operands.
@@ -762,12 +762,12 @@ nzE, nzF = Pair(1, 2) > Pair(0, 0) && (Pair(1, 2) > Pair(5, 5) || Loud(3))
 
 # Mixed widths call Loud the same way in either grouping.
 nwA, nwB, nwC, nwD = 9, 9, 9, 9
-nwA, nwB = (Pair(1, 2) > Pair(5, 0) && 1 > 0) && Pair(Loud(1), Loud(1))
-nwC, nwD = Pair(1, 2) > Pair(5, 0) && (1 > 0 && Pair(Loud(2), Loud(2)))
+nwA, nwB = (Pair(1, 2) > Pair(5, 0) && 1 > 0) && Dup(Loud(1))
+nwC, nwD = Pair(1, 2) > Pair(5, 0) && (1 > 0 && Dup(Loud(2)))
 "NeedWidthsN1N: -nwA -nwB -nwC -nwD"
 nvA, nvB, nvC, nvD = 9, 9, 9, 9
-nvA, nvB = (1 > 0 && Pair(1, 2) > Pair(5, 0)) && Pair(Loud(3), Loud(3))
-nvC, nvD = 1 > 0 && (Pair(1, 2) > Pair(5, 0) && Pair(Loud(4), Loud(4)))
+nvA, nvB = (1 > 0 && Pair(1, 2) > Pair(5, 0)) && Dup(Loud(3))
+nvC, nvD = 1 > 0 && (Pair(1, 2) > Pair(5, 0) && Dup(Loud(4)))
 "NeedWidths1NN: -nvA -nvB -nvC -nvD"
 
 # A needed slot runs its whole call and takes its array whole; the slot the

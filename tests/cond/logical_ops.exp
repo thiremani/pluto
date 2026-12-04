@@ -141,8 +141,6 @@ NeedGateAndGrouping: 4 4
 GatePairsInOr: 7
 GateOrSkipsDivide: 3
 called 2
-called 2
-called 3
 called 3
 NeedRanged: 3 9
 NeedThroughArith: 2 9 -1 9
@@ -183,13 +181,9 @@ called 2
 called 3
 NeedRepeatedFallback: 1 9 2 9 3 3
 called 1
-called 1
-called 2
 called 2
 NeedWidthsN1N: 9 1 9 2
 called 3
-called 3
-called 4
 called 4
 NeedWidths1NN: 9 3 9 4
 called 7

@@ -478,8 +478,11 @@ gate). Other counts are rejected (`Pair(1, 2) > 0 && Three(1)`). A value of
 one slot never repeats over a condition's slots:
 `x, y = Pair(5, 7) > Pair(9, 2) && 9` has one value for two targets and is
 rejected; give each slot its value (`x, y = Pair(5, 7) > Pair(9, 2) &&
-Pair(9, 9)` keeps `x` and sets `y` to 9), naming a call's result first where
-it must run once.
+Pair(9, 9)` keeps `x` and sets `y` to 9). To give every slot one call's
+result, pass it through a function that returns it once per slot: with
+`Dup(v)` returning `v, v`, `x, y = Pair(5, 7) > Pair(9, 2) && Dup(F(1))` runs
+`F` once, and not at all where both slots fail, while a result named on a line
+before runs `F` even then.
 
 So an `&&` of one value is how an `||` takes each alternative whole. With `p`
 standing for `Pair(1, 2) > Pair(0, 5)`, which fails its second slot, and `q`
