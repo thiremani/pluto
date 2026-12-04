@@ -235,7 +235,7 @@ func (c *Compiler) planSideEligible(side ast.Expression, n int, supplies bool) b
 // a final side, whose value the last yields and which pairs with its slots;
 // supplies says a mapping takes that value.
 func (c *Compiler) planLastEligible(expr ast.Expression, supplies bool) bool {
-	sides := lastSides(expr)
+	sides := ast.AndSides(expr)
 	for _, side := range sides[:len(sides)-1] {
 		if !c.planTestedEligible(side) {
 			return false
@@ -273,7 +273,7 @@ func (c *Compiler) suppliesUnmanaged(expr ast.Expression) bool {
 // supplies nothing.
 func (c *Compiler) suppliedValues(expr ast.Expression) []ast.Expression {
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		sides := lastSides(expr)
+		sides := ast.AndSides(expr)
 		return c.suppliedValues(sides[len(sides)-1])
 	}
 	if _, isOr := ast.IsLogicalOr(expr); isOr {
@@ -303,17 +303,6 @@ func (c *Compiler) unmanaged(expr ast.Expression, types []Type) bool {
 		}
 	}
 	return true
-}
-
-// lastSides lists the sides of an && in the order they run. A chain is
-// conditions and then one value however it is grouped, so it is one list; any
-// other expression is its own one side.
-func lastSides(expr ast.Expression) []ast.Expression {
-	and, isAnd := ast.IsLogicalAnd(expr)
-	if !isAnd {
-		return []ast.Expression{expr}
-	}
-	return append(lastSides(and.Left), lastSides(and.Right)...)
 }
 
 // fallbackSides lists the sides of an || in the order they are tried. A chain
@@ -576,7 +565,7 @@ func (c *Compiler) buildNode(expr ast.Expression, id pir.OutcomeID, binds bool) 
 	}
 
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		return []pir.Node{c.buildLast(lastSides(expr), c.planTypes(expr), result, sideStart, false)}
+		return []pir.Node{c.buildLast(ast.AndSides(expr), c.planTypes(expr), result, sideStart, false)}
 	}
 	if _, isOr := ast.IsLogicalOr(expr); isOr {
 		return []pir.Node{c.buildFirst(expr, result, sideStart)}

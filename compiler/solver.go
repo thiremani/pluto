@@ -2142,7 +2142,7 @@ func (ts *TypeSolver) typeRootExpression(expr ast.Expression, tested bool) []Typ
 // used.
 func (ts *TypeSolver) validateTestedAnds(expr ast.Expression, tested bool) {
 	if and, ok := ast.IsLogicalAnd(expr); ok {
-		sides := lastSides(expr)
+		sides := ast.AndSides(expr)
 		for _, side := range sides[:len(sides)-1] {
 			ts.validateTestedAnds(side, true)
 		}

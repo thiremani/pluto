@@ -71,7 +71,8 @@ var leftBindingPower = map[string]float64{
 // Only include operators where RBP != LBP (non-left-associative operators)
 // For left-associative operators, RBP defaults to LBP
 var rightBindingPower = map[string]float64{
-	token.SYM_EXP: EXP - 0.5, // 8.5: Right-associative, blocks * but allows ⋅ in exponents
+	token.SYM_EXP:      EXP - 0.5,      // 8.5: Right-associative, blocks * but allows ⋅ in exponents
+	token.SYM_COND_AND: COND_AND - 0.5, // Right-associative: a chain nests to the right as it parses
 }
 
 // Kept for compatibility, now uses leftBindingPower
@@ -794,18 +795,6 @@ func (p *StmtParser) parseStructBody(value *ast.StructLiteral) bool {
 	return true
 }
 
-// flattenCondAnd returns a condition's top-level && conjuncts, left to right.
-// The condition slot's && is the statement-level conjunction/domain list: each
-// conjunct is validated like a former comma-list element, so bare range
-// drivers nest (i && j walks the cartesian product) and comparisons gate. The
-// compiler short-circuits the resulting condition list left to right.
-func flattenCondAnd(exp ast.Expression) []ast.Expression {
-	if infix, ok := ast.IsLogicalAnd(exp); ok {
-		return append(flattenCondAnd(infix.Left), flattenCondAnd(infix.Right)...)
-	}
-	return []ast.Expression{exp}
-}
-
 func (p *StmtParser) conditionsOk(expList []ast.Expression) bool {
 	before := len(p.errors)
 	for _, exp := range expList {
@@ -861,7 +850,10 @@ func (p *StmtParser) parseLetStatement(identList []*ast.Identifier) *ast.LetStat
 		return nil
 	}
 
-	stmt.Condition = flattenCondAnd(expList[0])
+	// The condition's top-level && is the statement-level conjunction/domain
+	// list: bare range drivers nest (i && j walks the cartesian product) and
+	// comparisons gate, short-circuiting left to right.
+	stmt.Condition = ast.AndSides(expList[0])
 
 	p.nextToken()
 	stmt.Value = p.parseExpList(prefixSplitNone, 0) // a condition's value starts on its line
@@ -1684,7 +1676,8 @@ func (p *StmtParser) parseInfixExpression(left ast.Expression) ast.Expression {
 
 // nestAndRight joins and to the && chain its left side ends, however it was
 // grouped, so that the chain nests to the right: each && holds one condition
-// and the rest of the chain, which ends with the chain's value.
+// and the rest of the chain, which ends with the chain's value. && binds to the
+// right, so its left side is a chain only where parentheses grouped one.
 func nestAndRight(and *ast.InfixExpression) *ast.InfixExpression {
 	left, isAnd := ast.IsLogicalAnd(and.Left)
 	if !isAnd {

@@ -491,6 +491,24 @@ func IsLogicalAnd(exp Expression) (*InfixExpression, bool) {
 	return infix, true
 }
 
+// AndSides lists the sides of an && chain in the order they run, however it
+// is grouped: its conditions, then its value. Any other expression is its own
+// one side.
+func AndSides(exp Expression) []Expression {
+	return appendAndSides(nil, exp)
+}
+
+func appendAndSides(sides []Expression, exp Expression) []Expression {
+	for {
+		and, ok := IsLogicalAnd(exp)
+		if !ok {
+			return append(sides, exp)
+		}
+		sides = appendAndSides(sides, and.Left)
+		exp = and.Right
+	}
+}
+
 func (ie *InfixExpression) expressionNode()        {}
 func (ie *InfixExpression) Tok() token.Token       { return ie.Token }
 func (ie *InfixExpression) Op() string             { return ie.Operator }
