@@ -855,8 +855,8 @@ func (c *Compiler) resolveGatedSides(slots []logicalSlot, and *ast.InfixExpressi
 	}, nil)
 }
 
-// runTestedSide runs side, a condition whose value nothing takes, for the
-// slots needed names: its checks, and where they held its work, which a spine
+// runTestedSide runs side, a condition whose value nothing takes, for its own
+// need (ownNeed): its checks, and where they held its work, which a spine
 // otherwise defers until a slot commits, so a divide in it still stops the
 // program. It releases what side built and returns side's slot conditions.
 func (c *Compiler) runTestedSide(side ast.Expression, needed []llvm.Value) []llvm.Value {
@@ -864,8 +864,10 @@ func (c *Compiler) runTestedSide(side ast.Expression, needed []llvm.Value) []llv
 	conds, temps := c.prepareSpine(side, needed, nil)
 
 	if _, framed := c.requireCondLHSFrame()[key(c.FuncNameMangled, side)]; !framed {
-		for i, outType := range c.ExprCache[key(c.FuncNameMangled, side)].OutTypes {
-			ran := c.andConds(slotCondAt(needed, i), slotCondAt(conds, i), fmt.Sprintf("tested_ran_%d", i))
+		info := c.ExprCache[key(c.FuncNameMangled, side)]
+		need := ownNeed(info, needed)
+		for i, outType := range info.OutTypes {
+			ran := c.andConds(slotCondAt(need, i), slotCondAt(conds, i), fmt.Sprintf("tested_ran_%d", i))
 			c.withCondBranch(ran, fmt.Sprintf("tested_work_%d", i), func() {
 				val, _ := c.spineSlotValue(side, i, outType)
 				c.freeSymbolValue(val, "tested_value")

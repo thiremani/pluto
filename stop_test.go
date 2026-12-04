@@ -97,6 +97,7 @@ func TestZeroDivisorStopsTheProgram(t *testing.T) {
 		{"passing_check_in_and", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = (m > 0) && ((m != 0) + 7 ÷ n)\nx"},
 		{"and_condition_divides", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = ((m != 0) ÷ n) && 7\nx"},
 		{"and_chain_condition_divides", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = m > 0 && ((m != 0) ÷ n) && 7\nx"},
+		{"and_scalar_condition_divides_for_a_later_slot", "v = [0]\nz = v[0]\nx, y = 4, 4\nx, y = Pair(0, 1) > 0 && ((1 > 0) ÷ z) && Pair(7, 8)\nx, y"},
 		{"call_beside_passing_check", "v = [7 0]\nx = 5\nx = Quo(v[0], v[1]) > (v[0] != 0)\nx"},
 		{"passing_check_before_a_call", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = (m != 0) + (Quo(7, n) > 0)\nx"},
 		{"later_check_other_slot_failed", "v = [7 0]\na = v[0]\nn = v[1]\np, q = 8, 9\np, q = (Pair(1, 1) > Pair(2, n)) + ((Pair(a, a) ÷ Pair(1, n)) > 0)\np, q"},
