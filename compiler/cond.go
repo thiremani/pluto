@@ -577,7 +577,7 @@ func (c *Compiler) extractSlotConds(expr ast.Expression, needed []llvm.Value, te
 		}
 		return broadcastConds(all, len(info.OutTypes)), temps
 	}
-	needed = ownNeed(info, needed)
+	needed = c.ownNeed(info, needed)
 
 	// A value-position || resolves per slot: slot i falls back only when slot i
 	// of the left side failed to yield and the slot is needed.
@@ -888,14 +888,17 @@ func (c *Compiler) narrowNeeded(needed, conds []llvm.Value, n int) []llvm.Value 
 }
 
 // ownNeed is the need of a node with info's slots whose context needs the
-// slots needed names. A one-slot node is needed whenever it runs: under a
-// one-slot parent its slot is the parent's, and repeated into several slots it
-// fills them all, so reading only the parent's first slot would miss the others.
-func ownNeed(info *ExprInfo, needed []llvm.Value) []llvm.Value {
-	if len(info.OutTypes) == 1 {
+// slots needed names. A node of one slot fills every slot it is repeated into,
+// so it is needed where any of them is, as PIR's withNeed decides.
+func (c *Compiler) ownNeed(info *ExprInfo, needed []llvm.Value) []llvm.Value {
+	if len(info.OutTypes) > 1 || len(needed) <= 1 {
+		return needed
+	}
+	some := c.orSlotConds(needed, "need_any")
+	if some.IsNil() {
 		return nil
 	}
-	return needed
+	return []llvm.Value{some}
 }
 
 // missedConds negates each slot's condition: the slots an || left side
@@ -958,18 +961,18 @@ func (c *Compiler) resolveLogicalSide(slots []logicalSlot, side ast.Expression, 
 	return conds
 }
 
-// resolveRepeatedSide resolves a single-slot side once, into a slot of its
-// own typed by the storage its value is copied from, and copies its value
-// into every needed result slot, so each result slot owns its payload. The
-// side's slot is released after the copies.
+// resolveRepeatedSide resolves a single-slot side once, for its own need
+// (ownNeed), into a slot of its own typed by the storage its value is copied
+// from, and copies its value into every needed result slot, so each result
+// slot owns its payload. The side's slot is released after the copies.
 func (c *Compiler) resolveRepeatedSide(slots []logicalSlot, side ast.Expression, needed []llvm.Value) []llvm.Value {
-	own := c.ExprCache[key(c.FuncNameMangled, side)].OutTypes
-	sideType := yieldedStorage(c.ExprCache, c.FuncNameMangled, c.FuncCache[c.FuncNameMangled].Vars, side, own)[0]
+	info := c.ExprCache[key(c.FuncNameMangled, side)]
+	sideType := yieldedStorage(c.ExprCache, c.FuncNameMangled, c.FuncCache[c.FuncNameMangled].Vars, side, info.OutTypes)[0]
 	if ptr, ok := sideType.(Ptr); ok {
 		sideType = ptr.Elem
 	}
 	single := c.newLogicalSlots([]Type{sideType})
-	conds := c.resolveLogicalSide(single, side, nil)
+	conds := c.resolveLogicalSide(single, side, c.ownNeed(info, needed))
 	yields, values := c.loadLogicalResults(single)
 
 	for i, sl := range slots {
@@ -1504,7 +1507,7 @@ type spineLeaf struct {
 // the leaves left to run.
 func (c *Compiler) prepareSpineChecks(expr ast.Expression, needed []llvm.Value, temps []condTemp) ([]llvm.Value, []spineLeaf, []condTemp) {
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
-	needed = ownNeed(info, needed)
+	needed = c.ownNeed(info, needed)
 
 	var conds []llvm.Value
 	if or, ok := ast.IsLogicalOr(expr); ok && info.HasFallbackOr() {
