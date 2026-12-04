@@ -221,7 +221,7 @@ machinery's last consumer is gone.
 | `next` | Lazily evaluate the next side of a `last`, where the side before it yielded |
 | `map` | Apply ordinary expression work to yielded child outcomes |
 | `align` | Apply explicit slot, zip-min, or broadcast alignment: repeat a side of one slot over its selection's several (§12) |
-| `all` | Produce one bit, set if every slot of the node it names yielded; it ends a side of several slots before a `next` in a gate's `&&` list, so the next side runs only if the whole side before it yielded (§12) |
+| `all` | Produce one bit, set if every slot of the node it names yielded; it ends a side of several slots before a `next` in a gate's `&&` list or in a `last` whose value has one slot, so the next side runs only if the whole side before it yielded (§12) |
 | `yield` | Produce a value from the current value or cell region |
 | `skip` | Produce no value; the failure propagates to the nearest resolving region |
 | `continue` | Reject the rest of one range iteration |
@@ -865,10 +865,11 @@ decided 2026-11-29): a `check`, `first` or `last` lists each slot's type,
 mapping or a release names one slot of any outcome of several with `#N`,
 `x = %t0#1` and `drop %t1#0 [on-fallback]`. A side is a region whose last
 node is its value. A side of one slot that pairs with several, as each side of
-a `first` and a `last`'s final side do, ends with `%t3 = align I64, I64 %t2`,
+a `first` does, ends with `%t3 = align I64, I64 %t2`,
 which repeats the one slot of the node just before it; building nothing, it
 prints no ownership word, and transfers and releases name the node it repeats.
-In the `last` a gate takes, a side of several slots before a `next` ends with
+In the `last` a gate takes, and in one whose value has one slot, a side of
+several slots before a `next` ends with
 `%t2 = all %t1`, the first line that binds a result and prints no type, having
 no value: one bit, set where every slot of the node before it yielded. A
 `first` or a `last` that an `align` or an `all` names binds the outcome it
@@ -2480,18 +2481,22 @@ assign x, y
         y = %t0#1
 ```
 
-Each side of a `first`, and a `last`'s final side, has the selection's slots,
+Each side of a `first` has the selection's slots,
 and one of a single slot ends with an `align` that repeats it: above, `G(7)`
 runs once, for the slot the check left empty, and that slot takes its value.
 The node an `align` repeats runs as a node of one slot, deciding its own
 fallbacks by its own yield, and the `align` records which slots take its
 value, which a selection of several slots reads both where a fallback around
-it decides and where its mappings land. A `last`'s earlier side of one slot gates every slot with its one bit. A gate
-folds the outcome it takes, admitting where every slot yielded. In its `&&`
-list, a side of several slots before a `next` ends with `%t2 = all %t1`, so the
-next side runs only where the whole side held, and the list's `last` is the
-ordinary `&&` over one-bit sides; an `&&` inside a gate's `||` is the operator
-and pairs slots.
+it decides and where its mappings land. A `last` has its final side's slots,
+since an `&&` takes its value's count (decided 2026-12-04), so its final side
+never aligns. Its earlier side of one slot gates every slot with its one bit,
+and where the final side has one slot, an earlier side of several before a
+`next` ends with `%t2 = all %t1`, so the next side runs only where the whole
+side held. A gate folds the outcome it takes, admitting where every slot
+yielded, and in its `&&` list a side of several slots before a `next` ends with
+an `all` whatever the final side's count, the list's `last` being the ordinary
+`&&` over one-bit sides; an `&&` inside a gate's `||` is the operator and
+takes its value's count.
 
 The lowerer derives each node's need, a bit per slot, from where the node
 sits: a value or a gate's condition needs every slot, a later side of a `first`

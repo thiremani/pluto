@@ -312,7 +312,12 @@ and the `||` resolves a failure of **either** link.
 
 At an assignment root the two spellings agree: `y = a > 2 && 10` and the
 statement gate `y = a > 2  10` both keep `y`'s old value when `a <= 2` — one
-keep-old rule, reached by propagation or by the gate. The removed bracket form
+keep-old rule, reached by propagation or by the gate. They agree for a
+condition of several slots too, since an `&&` before a value of one slot needs
+every slot of its condition, as the gate does: `y = Pair(1, 2) > Pair(0, 5) &&
+10` keeps `y` like `y = Pair(1, 2) > Pair(0, 5)  10`. Only a value of several
+slots tells them apart: the `&&` pairs it with the condition slot by slot, and
+the gate admits it whole ("Multi-return comparisons"). The removed bracket form
 `y = (a > 2 10)` was the odd one out (it always assigned, zero on failure);
 spell that `y = a > 2 && 10 || 0`. A gate's condition is everything left of
 its value, so when it is an `||`, the `&&` spelling needs parentheses:
@@ -452,34 +457,47 @@ covers a condition's slots as a whole:
 `Pair(Pair(5, 7) > Pair(1, 8)) || Pair(-1, -1)` gives `-1 -1`, where the bare
 `||` gives `5 -1`.
 
-The cell-wise **AND** (every cell must hold) applies only where a multi-cell
+The cell-wise **AND** (every cell must hold) applies where a multi-cell
 comparison is a **gate/condition** (`Pair(1, 2) > Pair(0, 1)  value`, including
-chained gates `Pair > Pair < Pair  value`) — never to the value itself. A ranged
-statement condition gates iterations without changing the value's per-slot
-semantics.
+chained gates `Pair > Pair < Pair  value`) or a condition of an `&&` whose
+value has one slot (below) — never to a value itself. A ranged statement
+condition gates iterations without changing the value's per-slot semantics.
 
-A value-position `&&` zips slots like `||` does: slot *i* of the right side
-commits exactly when slot *i* of the left yields, so a multi-cell condition
-gates a multi-value right per slot, not as a unit
-(`Pair(1, 2) > Pair(0, 5) && Pair(7, 7)` → `7 0`).
+A value-position `&&` takes its slot count from its value. An `&&` chain is
+conditions followed by one value, however it is grouped, and the result has
+the value's slots. A value of one slot needs every slot of each condition,
+whatever their counts, as a gate does: `p = Pair(5, 7) > Pair(1, 2) && 9`
+gives 9 only when both slots hold and keeps `p` otherwise, and with `Three`
+returning three values, `h = Pair(1, 2) > 0 && Three(1) > 0 && 7` checks all
+five slots. A value of several slots pairs with conditions of as many: slot
+*i* of the value commits exactly when slot *i* of each condition yields, so a
+multi-cell condition gates a multi-value right per slot, not as a unit
+(`Pair(1, 2) > Pair(0, 5) && Pair(7, 7)` → `7 0`), and a condition of one slot
+gates every slot together (`x, y = a > 2 && Pair(10, 20)`, like the statement
+gate). Other counts are rejected (`Pair(1, 2) > 0 && Three(1)`). A value of
+one slot never repeats over a condition's slots:
+`x, y = Pair(5, 7) > Pair(9, 2) && 9` has one value for two targets and is
+rejected; give each slot its value (`x, y = Pair(5, 7) > Pair(9, 2) &&
+Pair(9, 9)` keeps `x` and sets `y` to 9), naming a call's result first where
+it must run once.
 
-Value operators pair their sides' slots the same way, `&&`, `||`, arithmetic and
-comparisons alike: by position, a side with a single slot repeating to match
-the other. Counts that differ and are both above one are rejected. One
-condition gating a multi-value right repeats over it
-(`x, y = a > 2 && Pair(10, 20)` gates both slots together, like the statement
-gate), and a single value gated by a multi-slot condition repeats under each
-slot's own condition (`x, y = Pair(5, 7) > Pair(9, 2) && 9` keeps `x` and sets
-`y` to 9). A value operator never folds a multi-slot condition:
-`p = Pair(5, 7) > Pair(1, 2) && 9` has two values for one target and is
-rejected, and checking that every slot holds takes a statement gate, which
-admits only when every slot yields (`p = Pair(5, 7) > Pair(1, 2)  9`), or an
-explicit `&&` chain (`5 > 1 && 7 > 2 && 9`). A gate's top-level `&&` chain is
-not this operator but the statement's condition list: each condition gates on
-its own, so their counts need not line up. With `Three` returning three
-values, `x = Pair(1, 2) > 0 && Three(1) > 0  7` checks all five slots, though
-the same `&&` in value position is rejected; an `&&` under a gate's `||` is the
-operator again, and pairs its sides.
+So an `&&` of one value is how an `||` takes each alternative whole. With `p`
+standing for `Pair(1, 2) > Pair(0, 5)`, which fails its second slot, and `q`
+for `Pair(1, 2) > Pair(5, 0)`, which fails its first, `g = p && 7 || q && 7`
+keeps `g`, since neither alternative holds whole, while `g = (p || q) && 7`
+gives 7, its `||` filling each slot from whichever side yields it. An
+alternative that fails whole also meets a fallback of several slots whole:
+`x, y = (p && 7) || Pair(-1, -1)` gives `-1 -1`.
+
+The other value operators, `||`, arithmetic and comparisons, pair their sides'
+slots by position, a side with a single slot repeating to match the other, and
+reject counts that differ and are both above one. A gate's top-level `&&`
+chain is not the `&&` operator but the statement's condition list: each
+condition gates on its own and folds, so their counts need not line up, nor
+match the value's: `x, y = Pair(1, 2) > 0 && Three(1) > 0  Pair(7, 8)` checks
+all five slots and sets both, where the value-position chain
+`Pair(1, 2) > 0 && Three(1) > 0 && Pair(7, 8)` is rejected. An `&&` under a
+gate's `||` is the operator again, and takes its value's count.
 A single fallback repeats to every slot that needs it
 (`Pair(2, 4) > Pair(3, 3) || -1` → `-1 4`), and a single operand to every slot
 of arithmetic or a comparison (`Pair(1, 2) * 2` → `2 4`; `3 > Pair(1, 5)` →
@@ -493,7 +511,8 @@ evaluated only when a slot its context still needs depends on it — a needed
 slot whose left side yielded, for an `&&`, or that its left side left empty,
 for an `||`. A statement needs every slot of its value
 and a gate every slot of its condition; an `&&` or `||` passes its need to its
-left side, arithmetic, negation and comparisons pass each slot's need to their
+left side (an `&&` whose value has one slot needs every slot of each
+condition), arithmetic, negation and comparisons pass each slot's need to their
 operands, less the slots a check before that operand has failed, and a call or
 an index needs every slot of its operands whenever it runs. So `c > 0 && (a > 2 || 7)` composes (the inner `||` resolves inside the
 gated arm), and regrouping a chain keeps the calls it makes: with `p` standing
@@ -597,7 +616,8 @@ follow when they migrate in Steps 7 and 8.
   condition position (per slot over multi-return values); value-position
   comparisons (yield the left operand), resolved per slot through chains,
   arithmetic, and `||`/`&&` by one extraction pass; the value-position
-  conditional `&&` (yields its right side per slot, lazy right, last-wins chains, binds
+  conditional `&&` (yields its value with the value's slots, per slot or, before
+  a value of one, over every slot of each condition; lazy right, last-wins chains, binds
   tighter than `||`, so `c && v || w` is a per-slot if-else); comparisons, `&&`
   and `||` bind tighter than arithmetic (#151, "Precedence"); conditions are
   value positions, so chained comparisons gate directly (`i > 2 < 8`,
