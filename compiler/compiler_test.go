@@ -32,6 +32,15 @@ func compileScriptAndCodeIR(t *testing.T, moduleName, codeSrc, scriptSrc string)
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
 
+	sc, cc := compileScriptAndCode(t, ctx, moduleName, codeSrc, scriptSrc)
+	return sc.Compiler.GenerateIR(), cc.Compiler.GenerateIR()
+}
+
+// compileScriptAndCode compiles codeSrc, and scriptSrc linked against it, in
+// ctx, requiring both modules to verify.
+func compileScriptAndCode(t *testing.T, ctx llvm.Context, moduleName, codeSrc, scriptSrc string) (*ScriptCompiler, *CodeCompiler) {
+	t.Helper()
+
 	codeAST := ast.NewCode()
 	if strings.TrimSpace(codeSrc) != "" {
 		codeAST = mustParseCode(t, codeSrc)
@@ -51,7 +60,22 @@ func compileScriptAndCodeIR(t *testing.T, moduleName, codeSrc, scriptSrc string)
 	require.Empty(t, errs)
 	require.NoError(t, llvm.VerifyModule(sc.Compiler.Module, llvm.ReturnStatusAction), "script module must verify")
 
-	return sc.Compiler.GenerateIR(), cc.Compiler.GenerateIR()
+	return sc, cc
+}
+
+// optimizedMainIR compiles scriptSrc against codeSrc, runs LLVM's O3 pipeline
+// over the script module and returns its main function's IR.
+func optimizedMainIR(t *testing.T, moduleName, codeSrc, scriptSrc string) string {
+	t.Helper()
+
+	ctx := llvm.NewContext()
+	defer ctx.Dispose()
+
+	sc, _ := compileScriptAndCode(t, ctx, moduleName, codeSrc, scriptSrc)
+	pbo := llvm.NewPassBuilderOptions()
+	defer pbo.Dispose()
+	require.NoError(t, sc.Compiler.Module.RunPasses("default<O3>", llvm.TargetMachine{}, pbo), "optimize the script module")
+	return sc.Compiler.Module.NamedFunction("main").String()
 }
 
 func TestEmittedIRIsDeterministic(t *testing.T) {
@@ -137,6 +161,38 @@ x`
 	fourIR, _ := compileScriptAndCodeIR(t, "and_four_conditions", "", fourConditions)
 	require.Equal(t, strings.Count(oneIR, "call ptr @arr_i64_copy("), strings.Count(fourIR, "call ptr @arr_i64_copy("),
 		"a condition must not copy the chain's value again")
+}
+
+func TestOneSlotSideRunsOnlyWhereASlotNeedsIt(t *testing.T) {
+	code := `a, b = Pair(x, y)
+    a = x
+    b = y`
+	// Every result slot fails before the side, so its concatenation is dead.
+	cases := []struct {
+		name, script string
+	}{
+		{"ConditionBeforeTwoSlots", `s = "z"
+x, y = 4, 4
+x, y = (Pair(0, 0) > 0) + (((s > "a") ⊕ "!") && Pair(7, 8))
+x, y`},
+		{"ChainOfOneSlot", `s = "z"
+x, y = 4, 4
+x, y = (Pair(0, 0) > 0) + (((s > "a") ⊕ "!") && 5)
+x, y`},
+		{"OneSlotStatement", `s = "z"
+x = 4
+x = (0 > 1) + (((s > "a") ⊕ "!") && 5)
+x`},
+		{"RepeatedOrSide", `s = "z"
+x, y = "p", "q"
+x, y = (Pair("a", "b") > "y") ⊕ (((s > "a") ⊕ "!") || Pair("m", "n"))
+x, y`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NotContains(t, optimizedMainIR(t, "unneeded_side", code, tc.script), "@str_concat(")
+		})
+	}
 }
 
 func TestI64DivisionRunsBehindItsGuard(t *testing.T) {
