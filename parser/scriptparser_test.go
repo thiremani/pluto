@@ -1275,25 +1275,29 @@ func TestLogicalAndValueExpression(t *testing.T) {
 	require.Truef(t, testIntegerLiteral(t, and.Right, 10), "right mismatch")
 }
 
-func TestLogicalAndChainLeftAssociative(t *testing.T) {
-	// a > 2 && b > 3 && 10 parses as ((a > 2 && b > 3) && 10): last one wins
-	// when all hold.
-	const input = "x = a > 2 && b > 3 && 10"
-	sp := NewScriptParser(lexer.New("TestLogicalAndChainLeftAssociative", input))
-	program := sp.Parse()
-	require.Emptyf(t, sp.Errors(), "unexpected errors: %v", sp.Errors())
+func TestLogicalAndChainNestsRight(t *testing.T) {
+	// An && chain is conditions followed by one value however it is grouped,
+	// so it nests to the right, each && keeping the token written after its
+	// condition: a > 2 && b > 3 && 10 and (a > 2 && b > 3) && 10 both parse as
+	// a > 2 && (b > 3 && 10).
+	for _, input := range []string{"x = a > 2 && b > 3 && 10", "x = (a > 2 && b > 3) && 10"} {
+		sp := NewScriptParser(lexer.New("TestLogicalAndChainNestsRight", input))
+		program := sp.Parse()
+		require.Emptyf(t, sp.Errors(), "input %q: unexpected errors: %v", input, sp.Errors())
 
-	stmt := requireOnlyLetStmt(t, program)
-	require.Len(t, stmt.Value, 1, "expected one value")
-	outer, ok := stmt.Value[0].(*ast.InfixExpression)
-	require.Truef(t, ok, "expected *ast.InfixExpression, got %T", stmt.Value[0])
-	require.Equal(t, "&&", outer.Operator)
-	require.Truef(t, testIntegerLiteral(t, outer.Right, 10), "outer right mismatch")
-	inner, ok := outer.Left.(*ast.InfixExpression)
-	require.Truef(t, ok, "expected inner infix, got %T", outer.Left)
-	require.Equal(t, "&&", inner.Operator)
-	require.Truef(t, testInfixExpression(t, inner.Left, "a", ">", 2), "inner left mismatch")
-	require.Truef(t, testInfixExpression(t, inner.Right, "b", ">", 3), "inner right mismatch")
+		stmt := requireOnlyLetStmt(t, program)
+		require.Len(t, stmt.Value, 1, "expected one value")
+		outer, ok := stmt.Value[0].(*ast.InfixExpression)
+		require.Truef(t, ok, "expected *ast.InfixExpression, got %T", stmt.Value[0])
+		require.Equal(t, "&&", outer.Operator)
+		require.Truef(t, testInfixExpression(t, outer.Left, "a", ">", 2), "outer left mismatch")
+		inner, ok := outer.Right.(*ast.InfixExpression)
+		require.Truef(t, ok, "expected inner infix, got %T", outer.Right)
+		require.Equal(t, "&&", inner.Operator)
+		require.Truef(t, testInfixExpression(t, inner.Left, "b", ">", 3), "inner left mismatch")
+		require.Truef(t, testIntegerLiteral(t, inner.Right, 10), "inner right mismatch")
+		require.Less(t, outer.Token.Column, inner.Token.Column, "input %q: tokens out of source order", input)
+	}
 }
 
 func TestLogicalAndBindsTighterThanOr(t *testing.T) {

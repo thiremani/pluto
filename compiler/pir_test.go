@@ -234,7 +234,7 @@ fk = x > 2 && (x > 9 < 20 || x > 0)
 fm, fn = arr[9] || Both(x)
 rg = arr[0] 13
 ra = arr[9] && 10
-rm, rn = (arr[0] + Both(x)) && 10
+rm, rn = (arr[0] + Both(x)) && Both(10)
 mk, ml = Mix(x) > Mix(1)
 ro, rp = PairS(x) > PairS(1) || MkStr(x)
 bo, bp = PairS(x) > PairS(1) || sh
@@ -2402,10 +2402,11 @@ s, c, v`)
 
 // Plan §4, §12: conditions of several slots plan as checks, firsts and lasts
 // of several slots. A side of one slot that pairs with several ends with an
-// align, which names a first that binds its outcome for it; a side of several
-// before a next in the last a gate takes ends with an all, while an && inside
-// a gate's || pairs; and a fallback's call releases the slots it built that no
-// slot needed. Each is the design's worked plan of its shape.
+// align, which names a last that binds its outcome for it; a side of several
+// before a next in a last of one slot or in the last a gate takes ends with an
+// all, while an && inside a gate's || pairs; and a fallback's call releases
+// the slots it built that no slot needed. Each is the design's worked plan of
+// its shape.
 func TestPlanGoldenSlots(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
@@ -2438,16 +2439,16 @@ m = 0
 m = Pair(5, 7) > Pair(1, 8) || Pair(5, 7) > Pair(8, 1)  3
 n = 5
 lx, ly = n > 2 && Pair(10, 20)
-kx, ky = Pair(5, 7) > Pair(9, 2) && 9
+k = Pair(5, 7) > Pair(9, 2) && 9
 c = PairStr(3, 1) > PairStr(2, 0) "match"
 j = 4
 j = (Pair(1, 2) > Pair(0, 5) && Pair(1, 2) > Pair(0, 5)) || Pair(1, 2) > Pair(5, 0)  7
 hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
-sx, sy = Pair(1, 2) > Pair(5, 0) && (1 > 2 || Loud(7))
-fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
+sx, sy = (Pair(1, 2) > Pair(5, 0) && 7) || Pair(-1, -1)
+fx, fy, g, h, m, lx, ly, k, c, j, hoA, hoB, sx, sy`)
 
 	require.Equal(t, []string{"assign fx, fy", "assign g", "assign g", "assign h", "assign h", "assign m",
-		"assign m", "assign n", "assign lx, ly", "assign kx, ky", "assign c", "assign j", "assign j",
+		"assign m", "assign n", "assign lx, ly", "assign k", "assign c", "assign j", "assign j",
 		"assign hoA, hoB", "assign sx, sy"}, planLabels(plans))
 
 	require.Equal(t, `assign fx, fy
@@ -2527,21 +2528,20 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
         lx = %t0#0 [on-skip=zero]
         ly = %t0#1 [on-skip=zero]
 `, plans[8].Render(false))
-	require.Equal(t, `assign kx, ky
+	require.Equal(t, `assign k
     source
-        kx, ky = Pair(5, 7) > Pair(9, 2) && 9
+        k = Pair(5, 7) > Pair(9, 2) && 9
 
     execute
         %t0 =
-            last I64, I64
+            last I64
                 %t1 = check I64, I64 Pair(5, 7) > Pair(9, 2)
+                %t2 = all %t1
             next
-                %t2 = eval I64 9
-                %t3 = align I64, I64 %t2
+                %t3 = eval I64 9
 
     commit
-        kx = %t0#0 [on-skip=zero]
-        ky = %t0#1 [on-skip=zero]
+        k = %t0 [on-skip=zero]
 `, plans[9].Render(false))
 	require.Equal(t, `assign c
     source
@@ -2597,23 +2597,24 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
 `, plans[13].Render(true))
 	require.Equal(t, `assign sx, sy
     source
-        sx, sy = Pair(1, 2) > Pair(5, 0) && (1 > 2 || Loud(7))
+        sx, sy = (Pair(1, 2) > Pair(5, 0) && 7) || Pair(-1, -1)
 
     execute
         %t0 =
-            last I64, I64
-                %t1 = check I64, I64 Pair(1, 2) > Pair(5, 0)
-            next
-                %t2 =
-                    first I64
-                        %t3 = check I64 1 > 2
-                    fallback
-                        %t4 = eval I64 Loud(7)
-                %t5 = align I64, I64 %t2
+            first I64, I64
+                %t1 =
+                    last I64
+                        %t2 = check I64, I64 Pair(1, 2) > Pair(5, 0)
+                        %t3 = all %t2
+                    next
+                        %t4 = eval I64 7
+                %t5 = align I64, I64 %t1
+            fallback
+                %t6 = eval I64, I64 Pair((-1), (-1))
 
     commit
-        sx = %t0#0 [on-skip=zero]
-        sy = %t0#1 [on-skip=zero]
+        sx = %t0#0
+        sy = %t0#1
 `, plans[14].Render(false))
 }
 

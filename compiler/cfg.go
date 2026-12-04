@@ -342,7 +342,9 @@ func (cfg *CFG) rejectMisalignedOperands(infix *ast.InfixExpression) {
 
 // operandsLineUp reports whether an operator's sides pair slot by slot: equal
 // counts, or a single slot that repeats to match the other side. Every
-// operator follows it, and the result has the larger count.
+// operator follows it, and the result has the larger count, except an &&: it
+// has its right side's, the count of its chain's value, and a value of one
+// slot needs every slot of its condition instead of repeating.
 func operandsLineUp(left, right int) bool {
 	return left == right || min(left, right) == 1
 }
@@ -615,9 +617,10 @@ func (cfg *CFG) drivesAny(exprs []ast.Expression, ranges map[string]struct{}) bo
 const invalidSlots = -1
 
 // valueSlots counts the targets a value fills, read from the text the way the
-// solver counts a tuple: a call fills its template's outputs, and an operator
-// its larger side's. A call that names no template, an operator whose sides
-// do not line up, and a value built on either count invalidSlots.
+// solver counts a tuple: a call fills its template's outputs, an && its right
+// side's, and any other operator its larger side's. A call that names no
+// template, an operator whose sides do not line up, and a value built on
+// either count invalidSlots.
 func (cfg *CFG) valueSlots(value ast.Expression) int {
 	switch v := value.(type) {
 	case *ast.CallExpression:
@@ -630,6 +633,9 @@ func (cfg *CFG) valueSlots(value ast.Expression) int {
 		left, right := cfg.valueSlots(v.Left), cfg.valueSlots(v.Right)
 		if left == invalidSlots || right == invalidSlots || !operandsLineUp(left, right) {
 			return invalidSlots
+		}
+		if v.IsLogicalAnd() {
+			return right
 		}
 		return max(left, right)
 	case *ast.PrefixExpression:

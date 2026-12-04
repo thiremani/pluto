@@ -251,8 +251,8 @@ cjRangeHeap = gi >= 0 && gi < 9 && MkStr(gi)
 
 # Multi-cell comparison condition: a comparison of multi-return operands
 # (Pair > Pair) gating one scalar value is a statement gate — the gate is the
-# cell-wise conjunction ("did it yield?"), and every cell must hold. In
-# value-position && the slot counts would have to match instead.
+# cell-wise conjunction ("did it yield?"), and every cell must hold, as it
+# must before a value-position && whose value has one slot.
 cjMcBoth = Pair(1, 2) > Pair(0, 1) 7
 "CjMcBoth: -cjMcBoth"
 cjMcFail = Pair(1, 2) > Pair(0, 2) 7
@@ -281,12 +281,14 @@ cjMcCombo = Pair(1, 2) > Pair(0, 1) && a > 2 7
 "CjMcCombo: -cjMcCombo"
 
 # A gate's && chain lists separate conditions, so their slot counts need not
-# line up: each conjunct folds on its own, and one failing slot turns the gate
-# off.
+# line up, even before a value of two slots: each conjunct folds on its own,
+# and one failing slot turns the gate off.
 cjMcCounts = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 1, 2) 7
 "CjMcCounts: -cjMcCounts"
 cjMcCountsOff = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 5, 2) 7
 "CjMcCountsOff: -cjMcCountsOff"
+cjMcCountsA, cjMcCountsB = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 1, 2) Pair(7, 8)
+"CjMcCountsPair: -cjMcCountsA -cjMcCountsB"
 
 # && and || composed in one expression: per-slot if-else across a tuple.
 # Slot 0's condition fails (5 > 8), so its && misses and the || fills it;
@@ -377,53 +379,74 @@ abG = 55
 abG = 5 > 9 && 7 > 2 && 9
 "AndOneFails: -abG"
 
-# A multi-slot condition gates a single value slot by slot: the value
-# repeats, its call runs once, and the slot whose condition fails keeps its
-# old value.
-abH, abI = 5, 5
-abH, abI = Pair(5, 7) > Pair(9, 2) && Loud(9)
-"AndRepeatsValue: -abH -abI"
+# A value of one slot takes its multi-slot condition whole: a failing slot,
+# here the first, keeps the old value, and the value's call never runs.
+abH = 5
+abH = Pair(5, 7) > Pair(9, 2) && Loud(9)
+"AndFoldsFirstFails: -abH"
 
-# A repeated value that no slot takes never runs.
-anA, anB = 4, 4
-anA, anB = Pair(1, 2) > Pair(5, 5) && Loud(6)
-"AndRepeatsNone: -anA -anB"
+# So does a failing second slot.
+anA = 4
+anA = Pair(1, 2) > Pair(0, 5) && Loud(6)
+"AndFoldsSecondFails: -anA"
 
-# A repeated heap value is built once, though both slots take it, and each
-# owns a copy (leak-checked).
-ahA, ahB = PairStr(3, 1) > PairStr(2, 0) && (LoudStr(8) ⊕ "?")
-"AndRepeatsHeap: -ahA -ahB"
+# Where every slot holds, a heap value is built once, and the heap condition
+# is freed (leak-checked).
+ahA = PairStr(3, 1) > PairStr(2, 0) && (LoudStr(8) ⊕ "?")
+"AndFoldsHeap: -ahA"
 
-# A repeated array gives each slot that takes it its own copy.
-aaA, aaB = [9], [9]
-aaA, aaB = Pair(1, 9) > 2 && [7 8]
-"AndRepeatsArray: -aaA -aaB"
+# An array value replaces the old one whole.
+aaA = [9]
+aaA = Pair(3, 9) > 2 && [7 8]
+"AndFoldsArray: -aaA"
 
-# A repeated mask is built once, and each slot that takes it owns a copy,
-# though the slot before it skipped the value.
-amA, amB = [9], [9]
-amA, amB = Pair(1, 9) > 2 && [1 5] > 2
-"AndRepeatsMask: -amA -amB"
+# So does a mask.
+amA = [9]
+amA = Pair(3, 9) > 2 && [1 5] > 2
+"AndFoldsMask: -amA"
 
-# A printed && repeats its value the same way.
-"AndPrintRepeats:", Pair(5, 7) > Pair(1, 2) && 9
+# A printed && folds the same way.
+"AndPrintFolds:", Pair(5, 7) > Pair(1, 2) && 9
 
-# A repeated value that fails leaves every slot it would fill unchanged.
-afA, afB = 4, 4
-afA, afB = Pair(5, 7) > Pair(1, 2) && b > 99
-"AndRepeatedValueFails: -afA -afB"
+# A value that fails where every slot holds keeps the old value.
+afA = 4
+afA = Pair(5, 7) > Pair(1, 2) && b > 99
+"AndFoldedValueFails: -afA"
 
-# Widths N, 1, 1 pair the same way however the chain is grouped.
+# Conditions of any counts before a value of one slot hold in every slot or
+# not at all, however the chain is grouped, as in a gate's && list.
+mcA, mcB = 4, 4
+mcA = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 0, 0) && 7
+mcB = (Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 5, 0)) && 7
+"AndFoldsMixedCounts: -mcA -mcB"
+
+# An && whose value has one slot is one whole alternative of an ||: neither
+# side yields here, while an || inside the && fills each slot from either
+# side, and a pair after it falls back in both slots.
+waA, waB = 4, 4
+waA = Pair(1, 2) > Pair(0, 5) && 7 || Pair(1, 2) > Pair(5, 0) && 7
+waB = (Pair(1, 2) > Pair(0, 5) || Pair(1, 2) > Pair(5, 0)) && 7
+waC, waD = (Pair(1, 2) > Pair(0, 5) && 7) || Pair(-1, -1)
+"AndWholeAlternative: -waA -waB -waC -waD"
+
+# Across iterations, a value of one slot runs only where every slot of its
+# condition holds.
+rfI = 0:4
+rfA = 9
+rfA = Pair(rfI, 3) > Pair(0, rfI) && Loud(rfI)
+"AndFoldsRanged: -rfA"
+
+# Widths N, 1, N pair the same way however the chain is grouped.
 wnA, wnB, wnC, wnD = 4, 4, 4, 4
-wnA, wnB = (Pair(1, 9) > 2 && 3 > 0) && 5
-wnC, wnD = Pair(1, 9) > 2 && (3 > 0 && 5)
-"AndWidthsN11: -wnA -wnB -wnC -wnD"
+wnA, wnB = (Pair(1, 9) > 2 && 3 > 0) && Pair(5, 5)
+wnC, wnD = Pair(1, 9) > 2 && (3 > 0 && Pair(5, 5))
+"AndWidthsN1N: -wnA -wnB -wnC -wnD"
 
-# Widths 1, N, 1.
+# Widths 1, N, N.
 w1A, w1B, w1C, w1D = 4, 4, 4, 4
-w1A, w1B = (1 > 0 && Pair(1, 9) > 2) && 5
-w1C, w1D = 1 > 0 && (Pair(1, 9) > 2 && 5)
-"AndWidths1N1: -w1A -w1B -w1C -w1D"
+w1A, w1B = (1 > 0 && Pair(1, 9) > 2) && Pair(5, 5)
+w1C, w1D = 1 > 0 && (Pair(1, 9) > 2 && Pair(5, 5))
+"AndWidths1NN: -w1A -w1B -w1C -w1D"
 
 # Widths 1, 1, N.
 wvA, wvB = (1 > 0 && 2 > 1) && Pair(3, 4)
@@ -559,7 +582,7 @@ gdM = Pair(5, 7) > Pair(1, 8) || (Pair(50, 70) ÷ Pair(gdZero, 1)) > Pair(8, 1) 
 # takes also passes the inner condition, in order.
 nrI = 0:4
 nrA, nrB = 9, 9
-nrA, nrB = Pair(nrI, 1) > Pair(0, 5) && (Pair(nrI, 1) > Pair(1, 0) && Loud(nrI))
+nrA, nrB = Pair(nrI, 1) > Pair(0, 5) && (Pair(nrI, 1) > Pair(1, 0) && Pair(Loud(nrI), Loud(nrI)))
 "NeedRanged: -nrA -nrB"
 
 # Arithmetic and negation pass each slot's need to their operands.
@@ -570,7 +593,7 @@ naC, naD = Pair(1, 2) > Pair(0, 5) && -(Pair(1, 2) > Pair(0, 5) || Loud(2))
 
 # The left side of an && or || takes its node's need too.
 nlA, nlB, nlC, nlD = 9, 9, 9, 9
-nlA, nlB = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || Loud(1) > 0) && 5)
+nlA, nlB = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || Loud(1) > 0) && Pair(5, 5))
 nlC, nlD = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || Loud(2) > 0) || 5)
 "NeedLeftSide: -nlA -nlB -nlC -nlD"
 
@@ -619,18 +642,18 @@ nrdA, nrdB = 9, 9
 nrdA, nrdB = Pair(1, 2) > Pair(0, 5) && (nrdArr[9] + Pair(Loud(1), Loud(2)))
 "NeedReadBeforeCall: -nrdA -nrdB"
 
-# A first an align repeats decides its fallback by its own yield, not by the
-# slots that take it: its first side yields, so 7 ÷ aoyZero never runs.
+# A side an align repeats decides the fallback after it by its own yield, not
+# by the slots that take it: it yields, so Pair(7, 7) ÷ aoyZero never runs.
 aoyZero = 0
 aoyA, aoyB = 9, 9
-aoyA, aoyB = Pair(1, 2) > Pair(0, 5) && ((1 > 0 && 42) || (7 ÷ aoyZero))
-"AlignedFirstOwnYield: -aoyA -aoyB"
+aoyA, aoyB = Pair(1, 2) > Pair(0, 5) && ((1 > 0 && 42) || (Pair(7, 7) ÷ aoyZero))
+"AlignedSideOwnYield: -aoyA -aoyB"
 
-# An && whose final side an align repeats tells the || around it which slots
-# it filled: the first, so Loud runs once, for the second.
+# An && tells the || around it which slots it filled: the first, so Loud runs
+# once, for the second.
 aoaA, aoaB = 9, 9
-aoaA, aoaB = (Pair(1, 2) > Pair(0, 5) && 42) || Loud(8) > 0
-"AlignedAndBeforeFallback: -aoaA -aoaB"
+aoaA, aoaB = (Pair(1, 2) > Pair(0, 5) && Pair(42, 42)) || Loud(8) > 0
+"AndBeforeAlignedFallback: -aoaA -aoaB"
 
 # So does one whose final side mixes a side an align repeats with one of two
 # slots, slot by slot.
@@ -707,9 +730,9 @@ nfA, nfB = 9, 9
 nfA, nfB = Pair(1, 2) > Pair(0, 5) && Swap(Pair(1, 2) > Pair(0, 5) || Pair(Loud(1), Loud(2)))
 "NeedCallArgs: -nfA -nfB"
 
-# A repeated right side runs when any slot needs it, here only the second.
+# A repeated fallback runs when any slot needs it, here only the second.
 nsA, nsB = 9, 9
-nsA, nsB = Pair(1, 2) > Pair(5, 0) && (1 > 2 || Loud(7))
+nsA, nsB = Pair(1, 2) > Pair(5, 0) && (Pair(1, 1) > 2 || Loud(7))
 "NeedRepeatSecond: -nsA -nsB"
 
 # A scalar repeated into multi-slot arithmetic, or on a multi-slot &&'s left
@@ -730,13 +753,13 @@ nzE, nzF = Pair(1, 2) > Pair(0, 0) && (Pair(1, 2) > Pair(5, 5) || Loud(3))
 
 # Mixed widths call Loud the same way in either grouping.
 nwA, nwB, nwC, nwD = 9, 9, 9, 9
-nwA, nwB = (Pair(1, 2) > Pair(5, 0) && 1 > 0) && Loud(1)
-nwC, nwD = Pair(1, 2) > Pair(5, 0) && (1 > 0 && Loud(2))
-"NeedWidthsN11: -nwA -nwB -nwC -nwD"
+nwA, nwB = (Pair(1, 2) > Pair(5, 0) && 1 > 0) && Pair(Loud(1), Loud(1))
+nwC, nwD = Pair(1, 2) > Pair(5, 0) && (1 > 0 && Pair(Loud(2), Loud(2)))
+"NeedWidthsN1N: -nwA -nwB -nwC -nwD"
 nvA, nvB, nvC, nvD = 9, 9, 9, 9
-nvA, nvB = (1 > 0 && Pair(1, 2) > Pair(5, 0)) && Loud(3)
-nvC, nvD = 1 > 0 && (Pair(1, 2) > Pair(5, 0) && Loud(4))
-"NeedWidths1N1: -nvA -nvB -nvC -nvD"
+nvA, nvB = (1 > 0 && Pair(1, 2) > Pair(5, 0)) && Pair(Loud(3), Loud(3))
+nvC, nvD = 1 > 0 && (Pair(1, 2) > Pair(5, 0) && Pair(Loud(4), Loud(4)))
+"NeedWidths1NN: -nvA -nvB -nvC -nvD"
 
 # A needed slot runs its whole call and takes its array whole; the slot the
 # && fails takes nothing (leak-checked).
@@ -842,10 +865,10 @@ raOut = aoStrs[9] && 7
 
 # A read in a side of two slots before && yields the right side in each slot
 # where its index exists, and keeps both old values where it does not.
-rpIn1, rpIn2 = (Pair(1, 2) + rgArr[1]) && 7
+rpIn1, rpIn2 = (Pair(1, 2) + rgArr[1]) && Pair(7, 7)
 rpOut1 = 5
 rpOut2 = 6
-rpOut1, rpOut2 = (Pair(1, 2) + rgArr[9]) && 7
+rpOut1, rpOut2 = (Pair(1, 2) + rgArr[9]) && Pair(7, 7)
 "ReadPairAndLeft: -rpIn1 -rpIn2 -rpOut1 -rpOut2"
 
 # A read that ends an || an && only tests is its last alternative.

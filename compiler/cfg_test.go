@@ -1412,7 +1412,7 @@ out = Inc(n)
 		},
 		{
 			// A single slot repeats to match the other side, for every
-			// operator.
+			// operator, the condition of an && included.
 			name: "SingleSlotRepeats",
 			code: `p, q = Pair(n)
     p, q = n, n + 1
@@ -1420,19 +1420,20 @@ out = Inc(n)
 a, b, c, d = F(n)
     a, b = Pair(n) * 2
     c, d = 0, 0
-    c, d = Pair(n) > 0 && n`,
+    c, d = n > 0 && Pair(n)`,
 			errors: []string{},
 		},
 		{
-			// A && never folds a multi-slot condition, so one target cannot
-			// take the values it gates.
-			name: "AndDoesNotFold",
+			// An && takes its value's count, so a value of one slot never
+			// repeats over its condition's slots.
+			name: "AndTakesItsValueCount",
 			code: `p, q = Pair(n)
     p, q = n, n + 1
 
-c = F(n)
-    c = Pair(n) > 0 && n`,
-			errors: []string{"assignment mismatch: 1 target but 2 values"},
+c, d = F(n)
+    c, d = 0, 0
+    c, d = Pair(n) > 0 && n`,
+			errors: []string{"assignment mismatch: 2 targets but 1 value"},
 		},
 		{
 			// An operator whose sides do not line up has an invalid count too.
@@ -1506,8 +1507,8 @@ y = F(n)
 			errors: []string{"undefined function: Missing"},
 		},
 		{
-			// A && pairs its slots like any operator, so two conditions cannot
-			// gate three values.
+			// An && takes its value's count, and a value of three slots takes
+			// conditions of three slots or one, so two conditions cannot gate it.
 			name: "AndOperandMismatch",
 			code: `p, q = Pair(n)
     p, q = n, n + 1
@@ -1521,7 +1522,8 @@ a, b, c = F(n)
 		},
 		{
 			// A gate's top-level && chain lists separate conditions, whose
-			// counts need not line up, but an && under || pairs its sides.
+			// counts need not line up, but an && under || is the operator, whose
+			// value of three slots two conditions cannot gate.
 			name: "AndUnderOrInGate",
 			code: `p, q = Pair(n)
     p, q = n, n + 1

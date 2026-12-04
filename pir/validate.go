@@ -353,14 +353,18 @@ func validateDense(plan, word string, id OutcomeID, next int) error {
 type sideRole int
 
 const (
-	// pairs is a side of a first or a last's final side: it has the
-	// selection's slots, and one of one slot repeats it with an align.
+	// pairs is a side of a first: it has the first's slots, and one of one
+	// slot repeats it with an align.
 	pairs sideRole = iota
-	// gates is a side before the final one of a value last: it has the
-	// last's slots, or one, which gates every slot.
+	// ends is a last's final side: it has the last's slots, since a last
+	// takes its final side's count, so no align repeats it.
+	ends
+	// gates is a side before the final one of a value last of several
+	// slots: it has the last's slots, or one, which gates every slot.
 	gates
-	// folds is a side before a next in the last a gate takes: it yields one
-	// bit, and one of several slots ends with an all.
+	// folds is a side before a next in a last of one slot or in the last a
+	// gate takes: it yields one bit, and one of several slots ends with an
+	// all.
 	folds
 )
 
@@ -368,8 +372,9 @@ const (
 // at sideStart: at least two sides, numbered in execution order. Every side
 // before the final one is only tested and can fail, since the next after one
 // that cannot would always run; validateTested holds an eval to that. Such a
-// side gates the final one, or folds into one bit in the last a gate takes,
-// as gateList says this one is, and the final side pairs with its types.
+// side gates the final one, or folds into one bit in a last of one slot and
+// in the last a gate takes, as gateList says this one is, and the final side
+// has the last's types.
 func validateLast(plan, name string, sideStart int, l *Last, gateList bool, compatible func(target, outcome Type) bool) error {
 	if len(l.Types) == 0 {
 		return fmt.Errorf("plan %s: %s has no type", plan, name)
@@ -378,12 +383,13 @@ func validateLast(plan, name string, sideStart int, l *Last, gateList bool, comp
 		return fmt.Errorf("plan %s: %s has %d sides and needs a next", plan, name, len(l.Sides))
 	}
 
+	fold := gateList || len(l.Types) == 1
 	final := len(l.Sides) - 1
 	sideID := sideStart
 	for i, side := range l.Sides {
-		role := pairs
+		role := ends
 		switch {
-		case i < final && gateList:
+		case i < final && fold:
 			role = folds
 		case i < final:
 			role = gates
@@ -471,7 +477,7 @@ func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideR
 	switch v := sideValue(side).(type) {
 	case *Align:
 		if role != pairs {
-			return fmt.Errorf("plan %s: %s of %s ends with an align, and only a side that pairs repeats a slot", plan, name, sel)
+			return fmt.Errorf("plan %s: %s of %s ends with an align, and only a side of a first repeats a slot", plan, name, sel)
 		}
 		got, err := validateAlign(plan, sel, word, i, sourceID, source, before, v, compatible)
 		if err != nil {
@@ -480,7 +486,7 @@ func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideR
 		return validateSideSlots(plan, name, sel, word, got, role, types, compatible)
 	case *All:
 		if role != folds {
-			return fmt.Errorf("plan %s: %s of %s ends with an all, and only a side before a next in the last a gate takes folds", plan, name, sel)
+			return fmt.Errorf("plan %s: %s of %s ends with an all, and only a side before a next in a last of one slot or in the last a gate takes folds", plan, name, sel)
 		}
 		return validateAll(plan, sel, word, i, sourceID, source, before, v, compatible)
 	}

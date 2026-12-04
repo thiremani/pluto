@@ -649,7 +649,7 @@ a, b, c = Three(n)
 		{name: "UndefinedFunction", script: "a = Missing(1)\na", err: "undefined function: Missing"},
 		{name: "OperandMismatch", script: "a = Pair(1) * Three(1)\na", err: `operand mismatch: "*" has 2 values on its left but 3 values on its right`},
 		{name: "AndOperandMismatch", script: "a = Pair(1 > 0) && Three(1)\na", err: `operand mismatch: "&&" has 2 values on its left but 3 values on its right`},
-		{name: "AndDoesNotFold", script: "a = Pair(1) > 0 && 1\na", err: "assignment mismatch: 1 target but 2 values"},
+		{name: "AndTakesItsValueCount", script: "a, b = Pair(1) > 0 && 1\na", err: "assignment mismatch: 2 targets but 1 value"},
 	}
 
 	for _, test := range tests {

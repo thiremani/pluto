@@ -587,21 +587,17 @@ func (c *Compiler) buildNode(expr ast.Expression, id pir.OutcomeID, binds bool) 
 	return []pir.Node{c.buildEval(expr, id)}
 }
 
-// buildLast plans sides as one last of types whose outcome is result, its own
-// sides starting at sideStart; result is pir.NoOutcome for a last that is a
-// side of a first, which binds none. Its final side pairs with types; a side
-// before it gates them, or folds into one bit in the last a gate takes, as
-// gateList says this one is.
+// buildLast plans sides as one last of types, its final side's, whose outcome
+// is result, its own sides starting at sideStart; result is pir.NoOutcome for
+// a last that is a side of a first, which binds none. A side before the final
+// one gates its slots, or folds into one bit in the last a gate takes, as
+// gateList says this one is, and before a final side of one slot.
 func (c *Compiler) buildLast(sides []ast.Expression, types []pir.Type, result, sideStart pir.OutcomeID, gateList bool) *pir.Last {
 	last := &pir.Last{Result: result, Types: types, Sides: make([][]pir.Node, len(sides))}
+	folds := gateList || len(types) == 1
 	next := sideStart
-	final := len(sides) - 1
 	for i, side := range sides {
-		var pairWith []pir.Type
-		if i == final {
-			pairWith = types
-		}
-		last.Sides[i] = c.buildSide(side, next, pairWith, gateList && i < final)
+		last.Sides[i] = c.buildSide(side, next, nil, folds && i < len(sides)-1)
 		next += sideOutcomes(last.Sides[i])
 	}
 	return last

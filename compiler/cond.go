@@ -823,7 +823,8 @@ func (c *Compiler) extractFallbackOrSlots(or *ast.InfixExpression, info *ExprInf
 // temporaries are released on the spot. The right evaluates at most once, as
 // a unit, when a left slot the context needs yielded; its per-slot stores then
 // fill only the slots whose left side yielded, so slot i yields exactly when
-// every side's slot i does.
+// every side's slot i does. A right of one slot takes the left whole, its
+// slots folded into one bit as a gate folds its condition's.
 func (c *Compiler) extractGatingAndSlots(and *ast.InfixExpression, info *ExprInfo, needed []llvm.Value, temps []condTemp) ([]llvm.Value, []condTemp) {
 	before := c.frameMaskKeys()
 	lConds, leftTemps := c.prepareSpine(and.Left, needed, nil)
@@ -831,11 +832,15 @@ func (c *Compiler) extractGatingAndSlots(and *ast.InfixExpression, info *ExprInf
 	c.freeUnmovedMasksSince(before)
 
 	// The solver rejects a left that cannot fail, so the fold is never nil.
-	if c.foldSlotConds(lConds).IsNil() {
+	held := c.foldSlotConds(lConds)
+	if held.IsNil() {
 		panic("internal: value-position && requires a failable left operand")
 	}
 
 	slots := c.newLogicalSlots(info.OutTypes)
+	if len(slots) == 1 {
+		lConds = []llvm.Value{held}
+	}
 	taken := c.narrowNeeded(needed, lConds, len(slots))
 	c.withCondBranch(c.orSlotConds(taken, "and_some_yielded"), "and_rhs", func() {
 		c.markSlotChecks(and.Right, c.slotChecksWith(and, taken))

@@ -78,10 +78,11 @@ func (f *First) last() []Node { return f.Sides[len(f.Sides)-1] }
 
 // Last is an && (plan §4): each slot yields its final side's where every side
 // yielded it, a side after the first running for the needed slots held so
-// far. A side is a region as a First's, a first in place of a last. One
-// before the final is only tested, with the last's slots or one gating all;
-// in the last a gate takes, an all folds one of several into one bit. A chain
-// of && is one Last, numbered as a First.
+// far. A side is a region as a First's, a first in place of a last, but the
+// final one has the last's slots, so no align ends it. One before the final
+// is only tested, with the last's slots or one gating all; in a last of one
+// slot and in the last a gate takes, an all folds one of several into one
+// bit. A chain of && is one Last, numbered as a First.
 type Last struct {
 	Result OutcomeID
 	Types  []Type
@@ -96,8 +97,8 @@ func (l *Last) MayFail() bool { return true }
 func (l *Last) final() []Node { return l.Sides[len(l.Sides)-1] }
 
 // Align repeats the one slot of Source, the node just before it in its side,
-// over Types: a side of one slot in a selection of several (plan §4). It
-// builds nothing, and fails where its source does.
+// over Types: a side of one slot in a first of several (plan §4). It builds
+// nothing, and fails where its source does.
 type Align struct {
 	Result OutcomeID
 	Types  []Type
@@ -106,8 +107,9 @@ type Align struct {
 
 // All yields one bit, where every slot of Source, the node just before it in
 // its side, yielded, and has no value: it ends a side of several slots before
-// a next in the last a gate takes, so the next side runs only where the whole
-// side held (plan §4). It fails where its source does.
+// a next in a last of one slot or in the last a gate takes, so the next side
+// runs only where the whole side held (plan §4). It fails where its source
+// does.
 type All struct {
 	Result OutcomeID
 	Source OutcomeID

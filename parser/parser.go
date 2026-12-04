@@ -1676,7 +1676,23 @@ func (p *StmtParser) parseInfixExpression(left ast.Expression) ast.Expression {
 	if expression.Right == nil {
 		return nil
 	}
+	if expression.IsLogicalAnd() {
+		return nestAndRight(expression)
+	}
 	return expression
+}
+
+// nestAndRight joins and to the && chain its left side ends, however it was
+// grouped, so that the chain nests to the right: each && holds one condition
+// and the rest of the chain, which ends with the chain's value.
+func nestAndRight(and *ast.InfixExpression) *ast.InfixExpression {
+	left, isAnd := ast.IsLogicalAnd(and.Left)
+	if !isAnd {
+		return and
+	}
+	and.Left = left.Right
+	left.Right = nestAndRight(and)
+	return left
 }
 
 // parseGroupedExpression parses parentheses as pure grouping: one

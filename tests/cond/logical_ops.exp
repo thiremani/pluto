@@ -67,6 +67,7 @@ CjMcStrHeapVal: s9?
 CjMcCombo: 7
 CjMcCounts: 7
 CjMcCountsOff: 0
+CjMcCountsPair: 7 8
 AndOrPerSlot: -1 70
 AndLazyBefore: 99
 AndLazySkipped: 99
@@ -92,17 +93,21 @@ AndBroadcastMiss: 0 0
 AndAllHold: 9
 AndAllHoldBefore: 55
 AndOneFails: 55
-called 9
-AndRepeatsValue: 5 9
-AndRepeatsNone: 4 4
+AndFoldsFirstFails: 5
+AndFoldsSecondFails: 4
 called 8
-AndRepeatsHeap: s8? s8?
-AndRepeatsArray: [9] [7 8]
-AndRepeatsMask: [9] [0 5]
-AndPrintRepeats: 9 9
-AndRepeatedValueFails: 4 4
-AndWidthsN11: 4 5 4 5
-AndWidths1N1: 4 5 4 5
+AndFoldsHeap: s8?
+AndFoldsArray: [7 8]
+AndFoldsMask: [0 5]
+AndPrintFolds: 9
+AndFoldedValueFails: 4
+AndFoldsMixedCounts: 7 4
+AndWholeAlternative: 4 7 -1 -1
+called 1
+called 2
+AndFoldsRanged: 2
+AndWidthsN1N: 4 5 4 5
+AndWidths1NN: 4 5 4 5
 AndWidths11N: 3 4 3 4
 AndCondBefore: 9
 AndCondAttachedPrefix: -1
@@ -136,6 +141,8 @@ NeedGateAndGrouping: 4 4
 GatePairsInOr: 7
 GateOrSkipsDivide: 3
 called 2
+called 2
+called 3
 called 3
 NeedRanged: 3 9
 NeedThroughArith: 2 9 -1 9
@@ -148,9 +155,9 @@ NeedRepeatedInComparison: 9 27
 NeedNestedComparison: 9 9
 NeedSkipsDivide: 8 2
 NeedReadBeforeCall: 9 9
-AlignedFirstOwnYield: 42 9
+AlignedSideOwnYield: 42 9
 called 8
-AlignedAndBeforeFallback: 42 8
+AndBeforeAlignedFallback: 42 8
 AlignedAndMixedWidths: 1 40
 AlignedAndSecondSlot: 7 42
 AlignedTransferAfter: s1! z
@@ -175,11 +182,15 @@ called 2
 called 3
 NeedRepeatedFallback: 1 9 2 9 3 3
 called 1
+called 1
 called 2
-NeedWidthsN11: 9 1 9 2
+called 2
+NeedWidthsN1N: 9 1 9 2
+called 3
 called 3
 called 4
-NeedWidths1N1: 9 3 9 4
+called 4
+NeedWidths1NN: 9 3 9 4
 called 7
 called 9
 NeedWholeCall: [7 8] [9]
