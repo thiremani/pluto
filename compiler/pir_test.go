@@ -2512,7 +2512,7 @@ fx, fy, g, h, m, lx, ly, k, c, j, hoA, hoB, sx, sy`)
     commit
         m = %t3 [on-skip=keep]
 `, plans[6].Render(false))
-	// One condition gates both slots, so the pair after it takes no align.
+	// One condition gates both slots of the pair after it.
 	require.Equal(t, `assign lx, ly
     source
         lx, ly = n > 2 && Pair(10, 20)

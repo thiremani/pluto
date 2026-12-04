@@ -208,12 +208,12 @@ func (c *Compiler) planFirstEligible(expr ast.Expression, supplies bool) bool {
 	return true
 }
 
-// planSideEligible admits a side that pairs with the n slots of its first or
-// last, taking its kind from the side itself as buildNode does: an && is a
-// last, an || is a first, a comparison is a check, and any other expression
-// is an eval. Where a mapping takes the value, as supplies says, a side of
-// one slot that several repeat supplies no owned value, a move no plan
-// decides yet.
+// planSideEligible admits a side of a first, which pairs with its n slots, or
+// a last's final side, which has them, taking its kind from the side itself as
+// buildNode does: an && is a last, an || is a first, a comparison is a check,
+// and any other expression is an eval. Where a mapping takes the value, as
+// supplies says, a side of one slot that several repeat supplies no owned
+// value, a move no plan decides yet.
 func (c *Compiler) planSideEligible(side ast.Expression, n int, supplies bool) bool {
 	if supplies && c.suppliesRepeatedOwned(side, n) {
 		return false
@@ -232,8 +232,8 @@ func (c *Compiler) planSideEligible(side ast.Expression, n int, supplies bool) b
 }
 
 // planLastEligible admits an && as one last: sides that are only tested, then
-// a final side, whose value the last yields and which pairs with its slots;
-// supplies says a mapping takes that value.
+// a final side, whose value and slots the last has; supplies says a mapping
+// takes that value.
 func (c *Compiler) planLastEligible(expr ast.Expression, supplies bool) bool {
 	sides := ast.AndSides(expr)
 	for _, side := range sides[:len(sides)-1] {

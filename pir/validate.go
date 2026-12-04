@@ -520,8 +520,8 @@ func sideName(i, id int, node Node) string {
 
 // validateSideSlots checks the slot types got of side name against types,
 // those of the selection sel of the kind word, as role says they meet: a side
-// that pairs has every slot, each fitting its type; one that gates has every
-// slot or one; one that folds has one.
+// that pairs or ends has every slot, each fitting its type; one that gates has
+// every slot or one; one that folds has one.
 func validateSideSlots(plan, name, sel, word string, got []Type, role sideRole, types []Type, compatible func(target, outcome Type) bool) error {
 	switch role {
 	case folds:

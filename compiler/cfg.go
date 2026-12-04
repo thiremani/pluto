@@ -618,7 +618,8 @@ const invalidSlots = -1
 
 // valueSlots counts the targets a value fills, read from the text the way the
 // solver counts a tuple: a call fills its template's outputs, an && its right
-// side's, and any other operator its larger side's. A call that names no
+// side's, which ends with its chain's value since the parser nests a chain to
+// the right, and any other operator its larger side's. A call that names no
 // template, an operator whose sides do not line up, and a value built on
 // either count invalidSlots.
 func (cfg *CFG) valueSlots(value ast.Expression) int {
