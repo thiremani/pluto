@@ -575,6 +575,24 @@ func storeBesideCopyPlan() *AssignPlan {
 	}
 }
 
+// storeBesideMovePlan is `x, y = "q" > "z" || PairStr(3, 1)` into bindings
+// declared non-owning, before elaboration: the check an align repeats stores
+// its literal, and the fallback moves the heap strings its call builds.
+func storeBesideMovePlan() *AssignPlan {
+	str := testType("Str")
+	return &AssignPlan{
+		Head: Head{Label: "assign x, y", Source: `x, y = "q" > "z" || PairStr(3, 1)`},
+		Execute: []Node{&First{Result: 0, Types: []Type{str, str}, Sides: [][]Node{
+			{&Check{Result: 1, Expr: greater(strLit("q"), strLit("z")), Slots: []Slot{unmanagedSlot(str)}}, &Align{Result: 2, Types: []Type{str, str}, Source: 1}},
+			{&Eval{Result: 3, Expr: tuple("PairStr", 3, 1), Slots: []Slot{ownedSlot(str), ownedSlot(str)}}},
+		}}},
+		Commit: []Mapping{
+			{Target: local("x", str), Outcome: OutcomeRef{Outcome: 0, Slot: 0}},
+			{Target: local("y", str), Outcome: OutcomeRef{Outcome: 0, Slot: 1}},
+		},
+	}
+}
+
 // ownedAlignPlan is `targets = Pair(5, 7) > Pair(9, 2) && MkStr(7)` over heap
 // strings, before elaboration: an align repeats one owned string, which first
 // and second, mapping its two slots, would each consume.
@@ -2438,6 +2456,8 @@ func TestValidateSlotsRejects(t *testing.T) {
 			p.Skipped = append(p.Skipped, OutcomeRef{Outcome: 1, Slot: 2})
 		}, "skip-path drop of %t1 slot 2"},
 		{"StoreBesideCopy", storeBesideCopyPlan, func(*AssignPlan) {},
+			"target x stores from one source and takes heap from another"},
+		{"StoreBesideMove", storeBesideMovePlan, func(*AssignPlan) {},
 			"target x stores from one source and takes heap from another"},
 	}
 	for _, tc := range cases {
