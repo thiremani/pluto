@@ -819,17 +819,14 @@ func (c *Compiler) extractFallbackOrSlots(or *ast.InfixExpression, info *ExprInf
 // extractGatingAndSlots resolves a value-position && into the shared
 // extraction form: the right side's values stashed in the condLHS frame under
 // the && node, per-slot yield flags returned as the slot conditions. The left
-// contributes only its yield flags — its values are never a result, so its
-// temporaries are released on the spot. The right evaluates at most once, as
-// a unit, when a left slot the context needs yielded; its per-slot stores then
-// fill only the slots whose left side yielded, so slot i yields exactly when
-// every side's slot i does. A right of one slot takes the left whole, its
-// slots folded into one bit as a gate folds its condition's.
+// runs as a tested condition and contributes only its yield flags. The right
+// evaluates at most once, as a unit, when a left slot the context needs
+// yielded; its per-slot stores then fill only the slots whose left side
+// yielded, so slot i yields exactly when every side's slot i does. A right of
+// one slot takes the left whole, its slots folded into one bit as a gate folds
+// its condition's.
 func (c *Compiler) extractGatingAndSlots(and *ast.InfixExpression, info *ExprInfo, needed []llvm.Value, temps []condTemp) ([]llvm.Value, []condTemp) {
-	before := c.frameMaskKeys()
-	lConds, leftTemps := c.prepareSpine(and.Left, needed, nil)
-	c.freeCondTemps(leftTemps)
-	c.freeUnmovedMasksSince(before)
+	lConds := c.runTestedSide(and.Left, needed)
 
 	// The solver rejects a left that cannot fail, so the fold is never nil.
 	held := c.foldSlotConds(lConds)
@@ -848,6 +845,29 @@ func (c *Compiler) extractGatingAndSlots(and *ast.InfixExpression, info *ExprInf
 	}, nil)
 
 	return c.finishLogicalSlots(slots, and, temps)
+}
+
+// runTestedSide runs side, a condition whose value nothing takes, for the
+// slots needed names: its checks, and where they held its work, which a spine
+// otherwise defers until a slot commits, so a divide in it still stops the
+// program. It releases what side built and returns side's slot conditions.
+func (c *Compiler) runTestedSide(side ast.Expression, needed []llvm.Value) []llvm.Value {
+	before := c.frameMaskKeys()
+	conds, temps := c.prepareSpine(side, needed, nil)
+
+	if _, framed := c.requireCondLHSFrame()[key(c.FuncNameMangled, side)]; !framed {
+		for i, outType := range c.ExprCache[key(c.FuncNameMangled, side)].OutTypes {
+			ran := c.andConds(slotCondAt(needed, i), slotCondAt(conds, i), fmt.Sprintf("tested_ran_%d", i))
+			c.withCondBranch(ran, fmt.Sprintf("tested_work_%d", i), func() {
+				val, _ := c.spineSlotValue(side, i, outType)
+				c.freeSymbolValue(val, "tested_value")
+			}, nil)
+		}
+	}
+
+	c.freeCondTemps(temps)
+	c.freeUnmovedMasksSince(before)
+	return conds
 }
 
 // finishLogicalSlots loads a ||/&& lowering's resolved slots, stashes them in

@@ -95,6 +95,8 @@ func TestZeroDivisorStopsTheProgram(t *testing.T) {
 		{"fallback_right_side", "d = [1 2]\nv = [0]\nn = v[0]\nx = (d[9] > 0) || (7 ÷ n)\nx"},
 		{"passing_check_in_fallback", "v = [3 0]\nm = v[0]\nn = v[1]\nx = ((m != 0) + 7 ÷ n) || 6\nx"},
 		{"passing_check_in_and", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = (m > 0) && ((m != 0) + 7 ÷ n)\nx"},
+		{"and_condition_divides", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = ((m != 0) ÷ n) && 7\nx"},
+		{"and_chain_condition_divides", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = m > 0 && ((m != 0) ÷ n) && 7\nx"},
 		{"call_beside_passing_check", "v = [7 0]\nx = 5\nx = Quo(v[0], v[1]) > (v[0] != 0)\nx"},
 		{"passing_check_before_a_call", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = (m != 0) + (Quo(7, n) > 0)\nx"},
 		{"later_check_other_slot_failed", "v = [7 0]\na = v[0]\nn = v[1]\np, q = 8, 9\np, q = (Pair(1, 1) > Pair(2, n)) + ((Pair(a, a) ÷ Pair(1, n)) > 0)\np, q"},
