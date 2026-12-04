@@ -314,7 +314,11 @@ At an assignment root the two spellings agree: `y = a > 2 && 10` and the
 statement gate `y = a > 2  10` both keep `y`'s old value when `a <= 2` — one
 keep-old rule, reached by propagation or by the gate. The removed bracket form
 `y = (a > 2 10)` was the odd one out (it always assigned, zero on failure);
-spell that `y = a > 2 && 10 || 0`.
+spell that `y = a > 2 && 10 || 0`. A gate's condition is everything left of
+its value, so when it is an `||`, the `&&` spelling needs parentheses:
+`y = a > 2 || b > 5  10` agrees with `y = (a > 2 || b > 5) && 10`, while
+`y = a > 2 || b > 5 && 10` reads as `a > 2 || (b > 5 && 10)` and gives `a`
+when `a > 2`.
 
 They also agree on ranges: a bare range in either value iterates (#146). They
 differ in how often the condition runs. A statement gate's condition runs once
@@ -443,7 +447,10 @@ Slots merge where an expression produces its outputs together: a **call's**
 outputs all share every argument's condition (ANDed), so `Sum2(Pair(5, 7) >
 Pair(1, 8))` is gated whole — a failing argument comparison skips the call and
 keeps old, the same hoisting rule a scalar call argument gets
-(`q = Sum2(k > 9, 3)` keeps `q` when `k <= 9`).
+(`q = Sum2(k > 9, 3)` keeps `q` when `k <= 9`). A call is also how a fallback
+covers a condition's slots as a whole:
+`Pair(Pair(5, 7) > Pair(1, 8)) || Pair(-1, -1)` gives `-1 -1`, where the bare
+`||` gives `5 -1`.
 
 The cell-wise **AND** (every cell must hold) applies only where a multi-cell
 comparison is a **gate/condition** (`Pair(1, 2) > Pair(0, 1)  value`, including
@@ -486,15 +493,20 @@ evaluated only when a slot its context still needs depends on it — a needed
 slot whose left side yielded, for an `&&`, or that its left side left empty,
 for an `||`. A statement needs every slot of its value
 and a gate every slot of its condition; an `&&` or `||` passes its need to its
-left side, arithmetic and negation pass each slot's need to their operands, less
-the slots a check before that operand has failed, and a call, an index or a
-comparison needs every slot of its operands whenever it runs. So `c > 0 && (a > 2 || 7)` composes (the inner `||` resolves inside the
+left side, arithmetic, negation and comparisons pass each slot's need to their
+operands, less the slots a check before that operand has failed, and a call or
+an index needs every slot of its operands whenever it runs. So `c > 0 && (a > 2 || 7)` composes (the inner `||` resolves inside the
 gated arm), and regrouping a chain keeps the calls it makes: with `p` standing
 for `Pair(1, 2) > Pair(0, 5)`, which fails its second slot, and `q` for
 `Pair(1, 2) > Pair(5, 0)`, which fails its first, neither `p && (q && F())` nor
-`(p && q) && F()` calls `F`. Need doesn't pass through a comparison yet, though
-#148's rule does: `p && ((p || F()) > 0)` calls `F` for the second slot, which
-the `&&` fails.
+`(p && q) && F()` calls `F`. Nor does `p && ((p || F()) > 0)`, whose `&&`
+needs only the comparison's first slot, which the `||` fills from `p`, or
+`(p && Pair(10, 20)) > (p || F())`, whose right operand is needed only where
+the left one yielded. A fallback runs only if at least one needed slot is still
+empty, so in `p && ((Pair(10, 10) ÷ (p || Pair(F(), F()))) > 0)` no `F` runs
+and nothing divides by the slot the `||` leaves empty. A call still runs whole
+whenever a slot it feeds is needed: `p && Pair(7, 7 ÷ n)` divides by `n`
+though only its first slot is needed.
 
 An **out-of-bounds read is a failed condition on the lanes it feeds**, and it
 propagates like any other failure. Comparisons and calls are not resolvers:

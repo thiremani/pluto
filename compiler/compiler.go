@@ -148,6 +148,7 @@ type stmtCtx struct {
 	condTempDest      map[string]string        // Synthetic conditional destination -> the source destination it stands in for
 	stagedSlots       map[llvm.Value]struct{}  // Slots standing in for destinations; a loop over the statement may write them
 	slotChecks        map[ExprKey][]llvm.Value // Checks each slot of a tuple's operators must have passed
+	plan              *pir.AssignPlan          // The plan the statement lowers, where a check finds the nodes it names
 }
 
 func NewCompiler(ctx llvm.Context, mangledPath string, cc *CodeCompiler) *Compiler {

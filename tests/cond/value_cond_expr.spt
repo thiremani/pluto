@@ -927,6 +927,11 @@ poF = 22
 poE, poF = Pair(5, 7) > Pair(9, 8) || Pair(5, 7) > Pair(8, 9)
 "TupleOrBothFail: -poE -poF"
 
+# A call takes a condition's slots together, so a fallback after the call
+# replaces the whole pair where the bare || above fills only slot 1.
+wfA, wfB = Pair(Pair(5, 7) > Pair(1, 8)) || Pair(-1, -1)
+"TupleCallWhole: -wfA -wfB"
+
 # A || inside a comparison operand resolves to its value before the compare.
 ioA, ioB = Pair(0 > 2 || 7, 9) > Pair(1, 1)
 "InnerOrOperand: -ioA -ioB"
@@ -955,6 +960,22 @@ hoD = "old" ⊕ "D"
 "HeapTupleOrBefore: -hoC -hoD"
 hoC, hoD = PairStr(1, 1) > PairStr(5, 5) || PairStr(7, 7)
 "HeapTupleOrBothFallback: -hoC -hoD"
+
+# The fallback runs only for the slot the check leaves empty, yet its call
+# builds the discarded slot's string too, which is released (leak-checked).
+_, hoE = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
+"HeapTupleOrDiscard: -hoE"
+
+# An operator over the fallback's call builds only the slot that needs it,
+# and both strings the call built are released (leak-checked).
+hoF, hoG = PairStr(3, 1) > PairStr(1, 5) || (PairStr(9, 9) ⊕ "?")
+"HeapTupleOrCombine: -hoF -hoG"
+
+# A gate's || repeats a string check of one slot over a pair, and releases the
+# string the check built once (leak-checked).
+grA = 4
+grA = MkStr(1) > "a" || PairStr(3, 1) > PairStr(2, 0)  7
+"GateRepeatsHeapCheck: -grA"
 
 # A single fallback repeats to every slot that needs it, and its call runs
 # once; only the second slot needs it here.

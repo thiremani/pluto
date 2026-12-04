@@ -132,6 +132,31 @@ itself is the terminal consumer, and it consumes the group's owned
 temporaries — formatted strings, materialized cells — on the suppressed path
 too, where elaboration derives their releases.
 
+**Planned: print as a call.** Print is a call to an intrinsic with no
+outputs, so a Step 6 PR is planned to replace `PrintPlan` with a plan that has
+no targets and whose `execute` region ends in the call to `print`: a node of
+its own, with no result slots and no commit mappings, that runs once where
+every argument yielded. An `eval` would not fit, since an eval is a value of
+at least one slot, which the commit maps. Assignments, prints and other call
+statements with no results can then share one concrete `pir.Plan`, no longer
+an interface: its `execute` region determines what runs, and its commit
+mappings identify the values to bind. A print has no commit mappings, nor
+would a call with no results, such as `WriteToConsole("Abc")`. `Head.Label`
+remains the display heading, which nothing reads to decide what runs. The
+call-merge rule above then comes from the call itself, as for any call whose
+argument can fail (matrix row 6c): a failed argument keeps the call from
+running. The arguments are not mapped to `_`: a discard is an independent
+sink per slot, while the invocation needs every argument at once. Two things
+stay as `PrintPlan` has them. A string literal is formatted in place, reading
+the bindings its markers name, so it has no eval and builds no string to
+release. And the solver's choice of which bare ranges a print shows and which
+drive its loop is kept: `i, j` shows two ranges once, while `i, Square(i)`
+prints each `i`, where an ordinary call's range argument always drives its
+loop. Formatting itself (one space between slots, multi-line structs) belongs
+to the intrinsic's lowering. It lands after row 6c's calls plan, since a
+print's failed arguments are that case, and before the gated print (§9),
+whose plan is then the statement gate on a statement with no targets.
+
 **Evaluation order: checks first.** A *failure scope* is the region one
 resolver closes — an RHS slot, a print invocation, a collector cell, a
 `fallback`'s left side — and its *checks* are the comparisons and checked
@@ -146,8 +171,17 @@ suppressed scope releases what its checks allocated. So
 `res = 1` first, `res = Fact(n - 1) * (n > 1)` stops recursing at `n = 1`: a
 comparison guards the work beside it wherever it is written, as a gate or an
 `&&` left side does. The builder makes the order explicit, emitting a scope's
-checks first and placing the rest of its work in a `require` region on them
-(§4).
+checks first. Each check that fails removes its slot from the scope's need,
+the rest of the scope's work runs only for the slots left, and each node
+passes that need on to the nodes it reads, so no region marks the work a
+check gates. Work therefore waits for every check of its scope, wherever the
+check sits: with `j` out of bounds, `x = (10 ÷ a[i]) + (20 ÷ b[j])` runs
+neither division. The left one reads only `a[i]`, so gating each node by
+what it reads alone would let it run and stop the program where `a[i]` is
+zero. The scope's resolver
+supplies the need it starts from, as a print's invocation does for its
+arguments, and the left side of an `||` is a scope of its own, so its failed
+checks leave its fallback to run.
 
 Today's lowering already follows this order for comparisons: extraction
 evaluates each one under a guard of those before it, and the other operands
@@ -180,20 +214,20 @@ machinery's last consumer is gone.
 | `collector` | Declare a logical collection result before its domains (`prepare`) |
 | `domain` | Execute a region once per point in one resolved range domain |
 | `check` | Evaluate one comparison: its outcome is the left operand, and it yields where the comparison holds |
-| `gate` | Admit one shared statement iteration to its whole region where the outcome it takes yielded, and reject it elsewhere |
-| `require` | Lazily evaluate a local value region only when the outcomes it requires yield: the work a failure scope's checks gate (§3) |
+| `gate` | Admit the statement iteration to the gated region if every slot of the condition yielded; otherwise reject the iteration |
 | `first` | Take the first of its sides that yields: the `||`, in value position or over a gate's conditions, a chain of them as one list however it is grouped |
 | `fallback` | Lazily evaluate the next side of a `first`, where the side before it failed |
 | `last` | Run its sides in order while each yields, and take the final one's value: the `&&`, in value position or over a gate's conditions, a chain of them as one list however it is grouped |
 | `next` | Lazily evaluate the next side of a `last`, where the side before it yielded |
 | `map` | Apply ordinary expression work to yielded child outcomes |
-| `align` | Apply explicit slot, zip-min, or broadcast alignment |
+| `align` | Apply explicit slot, zip-min, or broadcast alignment: repeat a side of one slot over its selection's several (§12) |
+| `all` | Produce one bit, set if every slot of the node it names yielded; it ends a side of several slots before a `next` in a gate's `&&` list, so the next side runs only if the whole side before it yielded (§12) |
 | `yield` | Produce a value from the current value or cell region |
 | `skip` | Produce no value; the failure propagates to the nearest resolving region |
 | `continue` | Reject the rest of one range iteration |
 | `collect` | Add a yielded cell according to the collector policy |
 | `advance` | Replace loop-carried state at the end of an iteration |
-| `drop` | Derived at region exit: free an owned outcome no consumer took (printed in expanded PIR, never authored) |
+| `drop` | Derived where an owned value dies on its path: free an outcome no consumer took, or a target's old value its commit replaced (printed in expanded PIR, never authored) |
 | `finish` | Close a carry or collector into a final outcome |
 | `commit` | Apply one simultaneous mapping from final outcomes to LHS targets |
 
@@ -202,7 +236,7 @@ docs; a new operation requires its rule to be written there first, so the
 vocabulary cannot grow ahead of the language.
 
 Generic loops and branches are intentionally absent. `domain`, `gate`,
-`require`, `fallback`, and checked accesses record why control exists and
+`next`, `fallback`, and checked accesses record why control exists and
 what a rejected outcome means; the lowerer emits ordinary LLVM branches and
 loops. `skip` stays distinct from `continue`: one RHS may fail while sibling
 RHS expressions still update in the same iteration. A `skip` names no scope of
@@ -227,7 +261,7 @@ layout.
 
 Zero is never a missing-value marker — a successful comparison may yield zero —
 so value and yield information stay separate. A `gate` consumes yield state as
-its region enable. `require`, `map`, and `align` propagate yield state with
+its region enable. `last`, `map`, and `align` propagate yield state with
 their data; the resolving operations consume it per §9's failure-scope table.
 
 `eval` leaves may reference typed AST nodes. The builder splits out everything
@@ -423,9 +457,9 @@ value another swap outcome, sibling, or carry still needs.
 
 Releases are **derived, not authored**, by a dedicated elaboration pass between
 the builder and the validator: build semantic PIR, elaborate ownership,
-validate, lower. Structured region exit implicitly discards any owned outcome
+validate, lower. Structured region exit implicitly releases any owned outcome
 no consumer took, on every path — a skip arm, the untaken side of a
-`require` or `fallback`, a rejected iteration, or region end. Elaboration
+`next` or `fallback`, a rejected iteration, or region end. Elaboration
 annotates each outcome, plans transfers, copies, and materializations across
 each simultaneous group, and derives one release obligation per unconsumed
 path; the validator rejects a plan where an outcome is consumed twice or
@@ -457,6 +491,28 @@ obligation; `unique` records that no other handle shares the buffer. An
 it still owns its release and is not a borrow — but it is not `unique`, and
 an in-place update must first detach into a private copy. Borrows stay
 strictly non-owning. Expanded PIR prints both annotations.
+
+**Planned: string element reads borrow.** A read of a named array's string
+element is planned to borrow from that array, printed `borrowed(sarr)`, as a
+read of a binding already borrows from it: a comparison, a print, an `⊕`
+operand or a call argument reads the element in place, and only a consumer
+that stores it copies it. Integer and float elements are unmanaged values
+already, and a matrix row, which a read builds out of the flat buffer, stays
+a copy. Today every string element read is copied (`arr_str_get`) into an
+owned outcome, released where nothing took it, so a failed `sarr[i] > "a"`
+allocates and frees a string it only compared. Borrowed, it allocates
+nothing, and where it holds, `s = (sarr[i] > "a") || h` copies the element
+once, at the commit, as today it copies it once, at the read. An element of
+a temporary array, a call's result or `(sarr ⊕ ["z"])[i]`, is copied as any
+borrow that would outlive its owner is. Promotion takes a whole owner's old
+value, so an element borrow is never promoted: where the statement also
+replaces `sarr`, promoting `sarr[0]` would move one string out of the old
+array and skip that array's release, leaking the rest. The skip rule would
+block it while every read can fail, since a mapping that may skip is never
+promoted, but a read proven in bounds (Step 10) cannot fail. In a domain
+(Step 7), an element borrow ends before its iteration's `advance`, which may
+reallocate a carried array. Step 8's array cells take the same rule: a named
+array used as a row is borrowed, and a fresh one moves in.
 
 Elaboration is new analysis, not a port: ownership does not exist before LLVM
 today. `ExprInfo` carries type, range, and conditional facts only, while
@@ -507,8 +563,8 @@ once arguments became strict, and was dropped when checks first (§3) made
 `arr[oob], val1, val2` evaluate nothing beside the failed read. It does not
 parse today: the parser builds a `PrintStatement` only from a plain
 expression list. It is a parser/AST/solver feature with its own PR,
-semantics-doc entry, tests, and capability rows; its plan is a `PrintPlan`
-under the statement `gate` Step 6 adds for assignments. A gate admits the
+semantics-doc entry, tests, and capability rows; its plan is a call to `print`
+(§3) under the statement `gate` Step 6 adds for assignments. A gate admits the
 conditions an assignment's gate admits. An index read is one (Step 6's sixth
 slice), and the gate tests the access's in-bounds bit rather than its value,
 so an in-bounds zero still admits the region.
@@ -526,7 +582,7 @@ Per-iteration order:
 
 1. Enter the range point.
 2. Evaluate shared gates; `continue` if any rejects.
-3. Evaluate each RHS outcome, including `require`, fallbacks, and local OOB
+3. Evaluate each RHS outcome, including `next` sides, fallbacks, and local OOB
    checks.
 4. Collect yielded cells and advance yielded carries simultaneously.
 
@@ -587,7 +643,7 @@ output slot.
 A collector is `(value, activated)` state that activates when **its owning
 region is entered** — for a top-level collector, when the statement runs
 ungated or its shared gate admits at least one point; for a collector inside a
-lazy `require` or `fallback` arm, only when that arm executes. An ungated
+lazy `next` or `fallback` arm, only when that arm executes. An ungated
 collector over an empty domain still activates and commits `[]`; a collector
 whose owning region is never entered stays inactive and `commit` keeps the
 previous target.
@@ -632,8 +688,8 @@ Format rules: four ASCII spaces per level, no tabs, no braces or `end` markers;
 a region ends when indentation returns to its level or an outer one; blank
 lines may separate phases without affecting structure; a line that binds a
 new named result reads `%result = operation Type operands`, where the type
-names the bound value — `%t0 = eval I64 b`, `%selected = require I64
-%condition`, `%t0 = eval I64, F64 pair` for a multi-output outcome —
+names the bound value — `%t0 = eval I64 b`, `%t1 = check I64 a > b`,
+`%t0 = eval I64, F64 pair` for a multi-output outcome —
 while operations that bind no new `%result` (`domain`, `yield`, `collect`,
 `advance`, `commit`, `gate`, `skip`, `continue`, `drop`, among others) print
 no result type, even where, as with `yield`, they produce their region's
@@ -731,6 +787,104 @@ schema) nor assignment compatibility (`StrG` into `StrH`, an empty-array
 reset). Validation applies the compiler's directional binding-compatibility
 relation, not this spelling: both string flavours display as `Str`, and
 `StrG` into `StrH` is admitted and shown as a copy.
+
+**Planned: releases where they run.** Expanded PIR is planned to print each
+derived `drop` where it runs rather than every one after the mappings
+(decided 2026-12-02), and the lowering to run each where its value dies on
+that path. A node that is only tested releases what it built right after it
+runs, so its `drop` follows it in its region: a gate reads only whether its
+condition yielded, which outlives the drop. A check that built a value and
+then failed releases it right after the check, on that path (`[on-skip]` or
+`[on-fallback]`); a node that built a slot its context did not need releases
+it right after the node (`[unneeded]`); and an owned value that later nodes
+read is released after its last reader on each path, on the exit of a later
+check that fails before that reader runs, and not at all where a mapping
+takes it. What the commit decides
+prints in a `release` block after `commit`: a discard's value, whose `_`
+mapping is in `commit`, and a replaced target's old value, which can be
+freed only once every mapping of the simultaneous group has landed, since a
+swap may move it into another target. That last one is spelled `drop old x`,
+naming the value it frees: after the commit, `x` names its new value, and a
+tag in brackets, like `[on-skip]`, says on which path a release runs, not
+what it frees.
+
+The failure paths take §3's checks-first order, which Step 6 brings to
+checked accesses: a failed read builds no value for its missing element, and
+its failure scope's other work does not run, so `s = sarr[i] || h` has
+nothing to release where it falls back. Today's lowering instead gives a
+failed read an owned zero, an empty string it allocates for a heap read, and
+the expression goes on computing with it, which is why today's evals carry
+`[on-skip]` and `[on-fallback]` drops. A read's check may still build the
+array or the index it tests, which its node frees where it fails; a `drop`
+on a failure path is left for an owned value a comparison tested, or one an
+earlier check of the same scope built. Checks first reads the element of
+`s = ((sarr[i] ⊕ "!") > "a") || h` in a node of its own, and the check
+spells its outcome, `%t1`, as it spells a selection's, so it runs only where
+`%t1` yielded. A bounds miss fails `%t1`, builds nothing and goes to `h`; in
+bounds, the concatenation builds a string, which moves into `s` where the
+comparison holds and is released before `h` where it fails, so the plan
+shows which path owns it:
+
+```text
+assign s
+    source
+        s = ((sarr[i] ⊕ "!") > "a") || h
+
+    execute
+        %t0 =
+            first Str
+                %t1 = eval borrowed(sarr) Str sarr[i] [on-oob=fallback]
+                %t2 = check owned Str (%t1 ⊕ "!") > "a"
+                drop %t2 [on-fallback]
+            fallback
+                %t3 = eval borrowed Str h
+
+    commit
+        s = %t0 [move %t2] [copy %t3]
+
+    release
+        drop old s
+```
+
+Two paths reach `h` and only one of them owns a string: `%t2` runs on both
+paths where the read is in bounds, and only its failure runs the drop, so
+the drop follows the check rather than heading the fallback. A `drop` binds
+nothing, so the side's value is still the check. The read is
+drawn borrowed, as §8 plans, and a comparison of the element itself,
+`s = (sarr[i] > "a") || h`, then releases only `s`'s old value. `drop` stays
+the instruction wherever it sits, as `eval` does, and `discard` stays the
+word for the `_` sink. The lowering is planned to run each release where it
+prints with Step 6's checks-first change, which removes the placeholder
+rather than moving its release. Step 7's domains are planned to follow the
+same rule, releasing what an iteration left at that iteration's end, inside
+the domain.
+
+A condition of several slots prints as an eval does (Step 6's seventh slice,
+decided 2026-11-29): a `check`, `first` or `last` lists each slot's type,
+`%t0 = check I64, I64 Pair(1, 2) > Pair(0, 5)` and `first I64, I64`, and a
+mapping or a release names one slot of any outcome of several with `#N`,
+`x = %t0#1` and `drop %t1#0 [on-fallback]`. A side is a region whose last
+node is its value. A side of one slot that pairs with several, as each side of
+a `first` and a `last`'s final side do, ends with `%t3 = align I64, I64 %t2`,
+which repeats the one slot of the node just before it; building nothing, it
+prints no ownership word, and transfers and releases name the node it repeats.
+In the `last` a gate takes, a side of several slots before a `next` ends with
+`%t2 = all %t1`, the first line that binds a result and prints no type, having
+no value: one bit, set where every slot of the node before it yielded. A
+`first` or a `last` that an `align` or an `all` names binds the outcome it
+names. A slot a node built with its others where no slot needed it is released
+by `drop %t2#0 [unneeded]`, after the `[on-skip]` and `[on-fallback]` releases
+and before the discarded and replaced ones.
+
+Each `||` and `&&` a check's operands hold below their operators, in source
+order, is one of its selections (Step 6's seventh slice): that `first` or
+`last` binds its outcome on lines of its own just before the check, in the
+check's region, and the check's operand spells the subtree as the outcome,
+`%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`. A region's value is its last
+node. A check comes just after its selections, and an `align` or an `all`
+just after the node it names, which may be an `eval`, a `first` or a `last`,
+or a check after its own selections; in the region before a gate, the gate
+takes the last.
 
 The renderer covers exactly the node kinds the router admits and rejects any
 other as an ICE, so each step that widens the router adds the renderer and
@@ -894,7 +1048,7 @@ The validator rejects a plan unless:
 3. Every range iterator is bound before an expression references it.
 4. Every `skip` has an unambiguous nearest resolving region; every `continue`
    names its range.
-5. Every lazy `require` and `fallback` keeps its RHS in a lazy region.
+5. Every lazy `next` and `fallback` keeps its RHS in a lazy region.
 6. Outcome arity, types, domain, and yield shape match their consumers.
 7. Sibling RHS expressions in a non-ranged statement read the same pre-commit
    binding snapshot.
@@ -940,6 +1094,11 @@ The validator rejects a plan unless:
     scope's other work runs only after its checks pass (§3). Enforced from
     Step 6, which revisits the checked-only plans Step 5 builds in today's
     order; later steps build their plans this way from the start.
+26. A mapping's sources all store, or none does: whether a binding holds heap
+    once the statement ends is fixed before it runs, whichever source yields,
+    so a store beside a copy or a move would leave it wrong on some path. The
+    compiler builds none, since a binding a heap value feeds is typed as
+    owning heap (Step 6's seventh slice).
 
 Validator failures are ICEs and include the source statement and the smallest
 relevant PIR excerpt.
@@ -1000,7 +1159,7 @@ node and reads its effects there.
 
 Composition: a checked access is `MayYield`; a `fallback` whose final
 alternative is `MustYield` resolves to `MustYield`, otherwise `MayYield`;
-`require` is `MayYield`; ordinary arithmetic propagates the join of its
+a `last` is `MayYield`; ordinary arithmetic propagates the join of its
 operands.
 
 Comparisons are **not** uniformly `MayYield` — the state follows the solved
@@ -1245,7 +1404,7 @@ Pluto has no users yet, so migration optimizes for the clean end state:
    calls the same conditional and collector helpers, and
    `compileInfixExpression` reads the condLHS frame directly. **Resolution:**
    expression-side orchestration migrates too, as nested PIR regions in
-   Steps 6-8 — a conditional array cell becomes a `require`/`fallback` region
+   Steps 6-8 — a conditional array cell becomes a `first` or `last` region
    inside its collector, a ranged call becomes a `domain` around an `eval`.
    Leaving it in the backend would break §13, since it is exactly AST
    classification and strategy selection. Primitives survive (arithmetic and
@@ -1524,7 +1683,7 @@ append.
 - Checked accesses migrate here in today's order, as the matrix's row 7
   retains it: an out-of-bounds read is still tested where it is read, so
   `y = Loud(1) + arr[oob]` still calls `Loud`. Testing it first needs Step 6's
-  `require` regions, so Step 6 revisits these plans (§3).
+  checks-first order, so Step 6 revisits these plans (§3).
 - Checked-access fallback becomes legal here (decided; see the semantics doc):
   `x = arr[oob] || -1` assigns `-1`, the fallback testing the yielded bit and
   never the value. The solver currently rejects the spelling —
@@ -1698,12 +1857,49 @@ and at run time by `array/oob_fallback`.
 
 ### Step 6: Non-ranged gates, value conditionals, prints (~2-3 weeks)
 
-- `gate` with keep-old/zero commit policies; `require`, `first` beyond a
-  checked read, `last` for the value-position `&&` (§12), `map`,
+- `gate` with keep-old/zero commit policies; `first` beyond a checked read,
+  `last` for the value-position `&&` (§12), `map`,
   `align`, per-slot skip, with the builder splitting every conditional node out
   of `eval` and emitting each failure scope's checks before the work they
-  gate (§3), including in the checked-only plans Step 5 migrated.
-- Ownership of `require`, `fallback` and repeated values comes from
+  gate (§3), including in the checked-only plans Step 5 migrated, and the
+  lowering narrowing each scope's need by the checks that failed before any
+  of its work runs, which `lowerCheckSelections` does today only through a
+  check's listed selections. That work first gives the lowering's slot bits
+  a type that carries its width: the
+  need a context hands a node, and a node's result as its values with the
+  slots that yielded, `ran` staying separate since a node can build what it
+  then fails to yield. A missing need means every slot is needed, and a
+  missing yield that every slot that ran yielded. The width changes are
+  explicit and checked: a repeated scalar runs once when any consumer slot
+  needs it, needed whole once entered, and its yield applies only to the
+  consumer slots that requested it. Several of the seventh slice's bugs came
+  from reading one width's bits at another, a56ec5a's among them, so the
+  acceptance test is that a one-slot operator handed a two-slot need it has
+  not converted fails an internal width check, even reading only slot 0.
+  With checks first, a failed read builds nothing for its missing element,
+  where today's lowering allocates a heap read's placeholder, an owned empty
+  string, and frees it. A later node reads the read's `eval` as a check reads
+  its selections, so the builder, the validator and the printer accept an
+  `eval` in that place, which today holds only a `first` or a `last`. Each
+  release then runs where §12's planned note prints it. The acceptance tests
+  read the IR of `s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)`: a bounds miss
+  reaches the fallback without fetching the element, allocating the empty
+  string or concatenating, though the fallback builds its own string, and a
+  failed comparison frees the concatenation before the fallback's call,
+  where today's release, during the commit, comes after it. A leak check of
+  its three paths, `i` out of bounds, a comparison that fails and one that
+  holds, stays, though it cannot pin the order. With `a = [7]`, `i = 0` and
+  `x = 99`, `x = Loud(a[i]) + (b > 0)` keeps 99 without calling `Loud` where
+  `b = 0`, and calls it once, giving 8, where `b = 1`, as today's lowering
+  does, whether or not `Loud` is a node of its own. And with `a = [0]`,
+  `i = 0`, `j` out of bounds and `x = 99`, `x = (10 ÷ a[i]) + (20 ÷ b[j])`
+  keeps 99 and runs neither division, whether or not each is a node of its
+  own, where today's lowering stops at the left one. With `j` in bounds, the
+  same statement still stops at the left division, as today: both checks
+  passed, so the zero divisor is a real stop, not work a failed check
+  suppressed.
+  Legacy lowering, which PIR is planned to replace, keeps its slices.
+- Ownership of `first` and `last` sides and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
   its binding or an owned temporary, and nothing is copied where the sides
   merge. A consumer that stores the value (a commit) copies a borrow and moves
@@ -1721,39 +1917,70 @@ and at run time by `array/oob_fallback`.
   concatenation's result; and `x = c > 0 && s || F()` copies `s` when the
   left side yields and moves `F()`'s result otherwise, choosing by the yield
   flags rather than a runtime ownership bit.
+- String element reads borrow (§8), in their own PR after the checks-first
+  split, since today's placeholder would leave a read borrowed in bounds and
+  owning an empty string out of bounds. The acceptance tests count copies
+  with `s = (sarr[i] > "a") || h`: its plan's only `drop` is `drop old s`,
+  its IR allocates nothing but the copy into `s` on any path, and a leak
+  check runs its three paths. That statement cannot catch a promoted element
+  borrow, since `sarr` is not replaced and its mapping has two sources,
+  either of which already rules out a move. A hand-built plan equivalent to
+  `sarr, s = newArr, sarr[0]`, its read known to be in bounds, pins it:
+  elaboration copies the element rather than promoting it, and the validator
+  rejects the plan with the move forced. At run time the same statement
+  copies the element before the old array is released, and `s` stays valid
+  after it.
 - Need through comparison operands, the rest of #148's rule 3: an `&&` or `||`
   passes the slots its context needs into a comparison's operands, which lower
-  slot by slot, so a slot nothing needs is never computed. Legacy lowering
-  stops need at a comparison, because it computes every operand slot at once.
-  Acceptance tests, with `A` standing for `Pair(1, 2) > Pair(0, 5)`, which
-  fails its second slot, and `G` printing its argument:
-  `x, y = A && ((A || G(7)) > 0)` calls no `G`, and
-  `x, y = A && ((Pair(10, 10) ÷ (A || Pair(G(7), G(8)))) > 0)` calls no `G`
-  and doesn't divide by the slot the `||` leaves empty. `logical_ops`'s
-  `NeedStopsAtComparison` pins the legacy calls, and its `.exp` changes here. So
-  does the stop test's `need_stops_at_a_comparison`: a zero divisor in that right
-  side stops the program today, even for a slot an earlier check failed.
+  slot by slot, so a slot nothing needs is never computed. Acceptance tests,
+  with `A` standing for `Pair(1, 2) > Pair(0, 5)`, which fails its second slot,
+  and `G` printing its argument: `x, y = A && ((A || G(7)) > 0)` calls no `G`,
+  and `x, y = A && ((Pair(10, 10) ÷ (A || Pair(G(7), G(8)))) > 0)` calls no `G`
+  and doesn't divide by the slot the `||` leaves empty. Legacy lowering follows
+  the rule since the seventh slice's first part: extraction narrows the need of
+  every operator's operands, a comparison's included, as the spine narrows
+  arithmetic's, and a slot need excluded still compiles there, under its
+  slot's failed mark, so its work never stops the program. `logical_ops`'s
+  `NeedThroughComparison` pins the acceptance tests on legacy lowering. The
+  slice's second part plans conditions of several slots, which follow the rule
+  in PIR, and its third part plans the acceptance tests too, whose `||` sits
+  inside a comparison's operand. `NeedComparisonOperands` pins a
+  right operand narrowed by its left one,
+  `NeedCallArgOperands` an operand narrowed inside a call argument, where
+  legacy lowering once ran the fallback, `NeedRepeatedInComparison` a one-slot
+  side repeated into a comparison's operand, which is needed whole,
+  `NeedNestedComparison` a comparison inside another one's operand, and
+  `NeedSkipsDivide`, once the stop test's `need_stops_at_a_comparison`, a zero
+  divisor in a fallback no needed slot reads.
 - Calls with an argument whose conditional or checked failure remains
   unresolved (matrix row 6c), which gain checks-first evaluation (§3) with
   regressions: neither `F(sideEffect(), failingArg)` nor
   `F(failingArg, sideEffect())` runs the side effect, and
-  `F(sideEffect(), passingArg)` runs it once. After #123 no non-ranged call
+  `F(sideEffect(), passingArg)` runs it once. Unlike a check's selections
+  (the seventh slice), whose slots are unmanaged, a call's failing arguments
+  may be owned, as in `F(MkStr(1) > "a" || MkStr(2), arr[oob])`: each is
+  released after the call runs and where a failure suppresses it, and a print's
+  arguments take the same rule. After #123 no non-ranged call
   defers here for its callee's write effects. `value_cond_expr`'s `Pos` blocks
   pin that no call beside a failed check runs, in values, calls, cells and
   prints, and its `PosNotYet` block pins the evaluation still to change, so that
   block's `called` lines go here.
-- The non-ranged prints still on legacy lowering join the ordinary ones
-  Step 4 planned as `PrintPlan`s (§3), so that every non-ranged print lowers
-  from a plan: a call that runs writes every output, so a call argument
-  fails only through its own arguments or invocation.
+- Prints as calls (§3), in their own PR after row 6c's calls plan: every
+  non-ranged print, the ordinary ones Step 4 planned as `PrintPlan`s and those
+  still on legacy lowering, lowers from a plan with no targets whose
+  `execute` region ends in the call to `print`, and `PrintPlan`,
+  `ValidatePrint`, their separate lowering and the `Plan` interface are
+  planned to be retired. A call that runs writes every output, so a call
+  argument fails only through its own arguments or invocation.
   The conditional suppression outcome is retained, and an OOB read becomes a
   check, so its materialized zero becomes invocation suppression (§3, §9). Update
   `tests/array/oob_print.exp` in the same PR, with regressions for a
   side-effecting or owned-heap sibling of a failed conditional or OOB read,
   which never runs or allocates, and for a failed sibling suppressing a
   complete multi-line `Struct` emission.
-- The gated print (§9) lands with this step, in its own PR: the parser, AST
-  and solver first, then its `PrintPlan` under the statement `gate`.
+- The gated print (§9) lands with this step, in its own PR after prints plan
+  as calls: the parser, AST and solver first, then the statement `gate` on a
+  print with no targets.
 
 **First slice landed — the statement gate over one comparison.**
 `x = n > 0 5` plans (matrix rows 5e, 14a, 15, 16, 17). The condition is
@@ -2225,6 +2452,220 @@ and `TestValidateLastRejects`, and at run time by `cond/logical_ops`
 `ReadEndsTestedOr`, `RangedReadGate`, `PrintReadAnd`) and `array/cond_accum`
 (`SelectionGuards`, `SelectionPastEnd`, `SelectionFromMissingRow`).
 
+**Seventh slice, second part landed — conditions of several slots.**
+`x, y = Pair(1, 2) > Pair(0, 5) || G(7)`, `g = Pair(1, 2) > Pair(0, 1) 7`,
+`h = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 5, 2) 7` and
+`hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)` compile and plan
+(matrix rows 15, 19, 20). A check, a first, a last and a gate's condition may
+hold several slots, each yielding on its own, and a slot's work runs only where
+its context needs it. The slice's first part made legacy lowering pass need
+through a comparison's operands (the need bullet above); this part makes the
+plans of several slots follow the same rule (decided 2026-11-29).
+
+```text
+assign x, y
+    source
+        x, y = Pair(1, 2) > Pair(0, 5) || G(7)
+
+    execute
+        %t0 =
+            first I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+            fallback
+                %t2 = eval I64 G(7)
+                %t3 = align I64, I64 %t2
+
+    commit
+        x = %t0#0
+        y = %t0#1
+```
+
+Each side of a `first`, and a `last`'s final side, has the selection's slots,
+and one of a single slot ends with an `align` that repeats it: above, `G(7)`
+runs once, for the slot the check left empty, and that slot takes its value.
+The node an `align` repeats runs as a node of one slot, deciding its own
+fallbacks by its own yield, and the `align` records which slots take its
+value, which a selection of several slots reads both where a fallback around
+it decides and where its mappings land. A `last`'s earlier side of one slot gates every slot with its one bit. A gate
+folds the outcome it takes, admitting where every slot yielded. In its `&&`
+list, a side of several slots before a `next` ends with `%t2 = all %t1`, so the
+next side runs only where the whole side held, and the list's `last` is the
+ordinary `&&` over one-bit sides; an `&&` inside a gate's `||` is the operator
+and pairs slots.
+
+The lowerer derives each node's need, a bit per slot, from where the node
+sits: a value or a gate's condition needs every slot, a later side of a `first`
+the needed slots still empty, and a later side of a `last` those that held so
+far. A node of one slot runs whole wherever some slot is needed, and so does a
+call, which builds its slots together. An operator over several slots runs in
+evaluation order, as the expression compiler does: its operands first, then
+each needed slot's work on that slot's own path. So
+`p, q = (Pair(1, 1) > Pair(m, n)) && (Pair(a, a) ÷ Pair(n, 1))` divides only
+the slots whose check held, and a zero divisor in the other never stops the
+program, while a needed slot's zero divisor stops before a later read can clear
+the bounds guard, and a read past the end still stops a call after it. A slot
+yields only where it was needed. A node whose every slot is
+needed compiles as before, through the expression compiler, and every plan of
+one slot keeps its text and its IR.
+
+A slot is released where it was built: wherever its node ran, for a call, and
+where the slot ran, for an operator. A call that built a slot no slot needed
+releases it with `drop %t2#0 [unneeded]`, where the call ran and the slot did
+not; elaboration derives one only for an eval whose top is a call, or a check
+whose left operand is one, under a need that can be partial, after a side whose
+slots yield apart or below a selection whose need is. A slot that is only
+tested, or mapped to `_`, is released wherever it was built, with a plain
+`drop`. The validator holds an owned slot to one consumer, so an `align` that
+repeated an owned value, which the router leaves to legacy, would be an
+internal error rather than a second release.
+
+Over the fixtures as they stood after the first part, 81 statements plan that
+did not (46 in `cond/logical_ops`, 32 in `cond/value_cond_expr` and 3 in
+`numeric/divide_checked`), and every other plan's text, and every other
+program's machine code and pre-optimization IR, are unchanged. With the router
+held to the shapes it admitted before, all 89 executables and 104 IR files are
+byte-identical.
+
+Staying legacy: a comparison with a mask slot (`r, n = Mix(2) > Mix(1)`), a
+chain, a condition in a call argument (`ioA, ioB = Pair(0 > 2 || 7, 9) >
+Pair(1, 1)`) or under an operator at a value's top, prints and literal cells,
+ranged statements, a repeated side of one slot that supplies an owned value
+(`x, y = A || MkStr(7)`), a comparison of several slots whose left operand is
+one owned slot (`hlA, hlB = MkStr(4) > Pair("a", "z")`), and an `||` or `&&`
+inside a comparison's operand, which the slice's third part plans (below).
+The sixth slice's `p, q = (Pair(1, 2) + arr[0]) && 7` now plans.
+
+Pinned by `TestPlanGoldenSlots`, `TestPlanSlotWorkRunsWhereNeeded`,
+`TestPlanReleasesUnneededSlotWhereItsNodeRanAlone` and
+`TestPlanRouterRejections` (`gp, gs`, `gm`, `ld, le`, `fm, fn`, `rm, rn`,
+`bo, bp` and `vo, vp` plan; `mk, ml`, `ro, rp`, `hl, hm`, `io, iz` and
+`op, oq` do not), on hand-built plans by `pir`'s `TestValidateAccepts`,
+`TestElaborate`, `TestValidateSlotsRejects` and `TestRenderSlots`, and at run
+time, with leak checks, by `cond/logical_ops` (`GatePairsInOr`,
+`NeedReadBeforeCall`, `AlignedFirstOwnYield`, `AlignedAndBeforeFallback`,
+`AlignedAndMixedWidths`, `AlignedAndSecondSlot` and the need blocks) and
+`cond/value_cond_expr` (`HeapTupleOr`, `HeapTupleOrDiscard`,
+`HeapTupleOrCombine` and `GateRepeatsHeapCheck`). The stop test's
+`read_after_a_needed_slot_divides` and its sum form pin a needed slot's divide
+running before a later read, which checks-first is planned to reorder.
+
+**Seventh slice, third part landed — a comparison's selections.** An `||` or
+an `&&` in a comparison's operand, below its operators, plans as a `first` or
+a `last` of its own, one of the check's selections, so the need bullet's
+acceptance tests plan, and so do `x = (a > 9 || 4) > 3` and
+`g = (n > 9 || 4) > 3 7`:
+
+```text
+assign u, v
+    source
+        u, v = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ (Pair(1, 2) > Pair(0, 5) || Pair(G(7), G(8)))) > 0)
+
+    execute
+        %t0 =
+            last I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+            next
+                %t2 =
+                    first I64, I64
+                        %t3 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+                    fallback
+                        %t4 = eval I64, I64 Pair(G(7), G(8))
+                %t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0
+
+    commit
+        u = %t0#0 [on-skip=keep]
+        v = %t0#1 [on-skip=keep]
+```
+
+A check's selections bind their outcomes just before it, in source order, in
+whatever region holds it: the values', a side, or the one before a gate, which
+takes its last node. No commit mapping takes the outcome of a check's
+selection. Each of a check's selections runs for the slots its context needs
+that the ones before it yielded, and the check's own work only where all of
+them yielded: its operands' leaves where some such slot is needed, and each
+such slot's comparison on its own path, as legacy lowering does since the
+slice's first part. Above, the `first` runs for
+the first slot only, which its check fills, so no `G` runs and nothing divides
+by the slot it leaves empty; with `a = 5`, `x = (Loud(10) ÷ (a > 9 && 1)) > 0`
+runs no `Loud`. Each slot of a selection takes the first of its sources that
+yielded it. An operator of one slot over a selection is one of the leaves: it
+runs whole, wherever some slot is needed, every slot it feeds reads its one
+value, and that value is released once, after the last of them, so with
+`z = 0`, `x, y = Pair(1, 2) > Pair(5, 0) && (((2 > 1 || 3) ÷ z) > Pair(0, 0))`
+stops for the second slot. A read in the check's own operands is the check's,
+and one inside a selection is that selection's, which its fallback resolves.
+
+A check's selections supply only unmanaged slots: the check only reads them.
+A check with one holds no heap value either, since what its work builds where
+its selections yielded would be released where that work ran, a scope no
+release records yet.
+What a selection only tests, as a `last`'s earlier side, is released where it
+was built, as anywhere: `x = (MkStr(1) > "a" && 5 || 7) > 0` drops the string
+`MkStr` built with `drop %t1`. The validator holds a check's selections to
+every `||` and `&&` its operands hold below their operators, in source order, a
+`first` for an `||` and a `last` for an `&&`, each with one slot or the check's
+own, found just before it, and the check to marking itself checked only for
+the reads outside them.
+
+Over the fixtures, 4 statements plan that did not, all in `cond/logical_ops`:
+the need bullet's acceptance tests, `NeedComparisonOperands` and
+`NeedRepeatedInComparison`; their machine code is unchanged. With the router
+held to the second part's shapes, all 89 executables, 104 IR files and every
+plan are byte-identical to it.
+
+Staying legacy: an `||` or `&&` that supplies a heap value
+(`"a" < (s > "z" || sh)`), a check that has one and holds a heap value
+(`MkStr(x) > (s > "z" || "b")`), one under a comparison or a call inside the
+operand (`((x > 9) + 1) > 0`, `Both(x > 2 || 7) > Both(1)`), and a value
+whose top is an operator over a condition, a comparison that would have one
+included (`p, q = A' + ((A' || 7 ÷ z) > -99)`, with `A'` a check).
+
+Pinned by `TestPlanGoldenSelections` and `TestPlanRouterRejections` (`nc, nd`
+plans; `nh`, `no` and `nn` do not), on hand-built plans by `pir`'s
+`TestValidateAccepts`, `TestValidateSelectionsRejects` and
+`TestRenderSelections`, and at run time, with leak checks, by `cond/logical_ops`
+(`NamedGate`, `NamedSkipsWork`, `NamedReleasesTested`, `NamedSlotSides`,
+`NamedOneSlotWhole`, `NamedScalarSharedBySlots`, `NamedScalarFeedsSlots` and
+the need blocks above), and by the stop test
+`named_scalar_divides_for_a_later_slot`; a lookup of a mapping's value walks
+the value region and allocates nothing, which `TestValueLookupAllocatesNothing`
+pins. `NamedBeforeRead` pins today's order, which checks-first is planned to
+change: a comparison's `||` selection runs before a read in its operand fails
+the comparison.
+
+**Seventh slice, lowering's cost.** As the second and third parts landed, a
+node taken whole cost more than legacy lowering: each source of the node an
+`align` repeats kept bits of its own, which the landing read slot by slot, and
+every mapping landed on one branch per source. Over 20 million calls of a
+function whose body holds the statement, `u, v = Pair(i % 5, i % 6) >
+Pair(1, 2) && ((i % 4) > 1 || 9)` took 45 ms against legacy lowering's 20,
+its loop no longer vectorized, and a check's `||` took 50 ms against 31. Now
+the node an `align` repeats is taken whole, as a check's selection is: one
+value, a select over its sources, and, where it can fail, one bit that says
+it yielded, as legacy lowering computes it. Where a source's yield decides the
+value, a mapping that stores an unmanaged value lands as one store of the
+value its sources' bits select, and, where it may skip, of the binding's own
+where none yielded; any other lands on a path per source, as before. An
+`align`'s sources take one transfer: none is owned or takes over its owner's
+value, and §14.26 holds a mapping's sources to storing or none storing.
+Medians of interleaved runs, in ms, against master measured beside each:
+
+| Shape | Before | Its master | Now | Its master |
+|---|---|---|---|---|
+| `first` of two slots | 25.6 | 25.2 | 24.5 | 24.7 |
+| a check's `\|\|` | 50.0 | 31.5 | 23.4 | 31.1 |
+| `align` | 45.4 | 20.2 | 19.5 | 19.5 |
+| gate of several slots | 20.9 | 21.2 | 20.0 | 20.0 |
+| the four together | 172.6 | 59.9 | 61.7 | 61.1 |
+
+Conditions of one slot run 53.0 ms against master's 52.9, and the `align`'s
+loop vectorizes again. Plan text and behavior are unchanged; a plan whose
+mappings store and may skip lowers to selects, so its IR differs.
+`TestPlanStoresLandBySelect` pins the select landing, `cond/logical_ops`'
+`AlignedTransferAfter` a side after an `align` over an `||` taking its own
+transfer, under the leak check, and `pir`'s `StoreBesideCopy` rejection
+§14.26.
+
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 
 - RHS-local ranges and carries first: `domain` nodes, iteration snapshots, and
@@ -2237,7 +2678,9 @@ and `TestValidateLastRejects`, and at run time by `cond/logical_ops`
   `ranged_check_before_a_divide` pins today's stop.
 - Step 6's need through comparison operands, for ranged conditionals. Over
   `i = 0:3`, `x, y = Pair(i, 1) > Pair(0, 5) && ((Pair(i, 1) > Pair(0, 5) ||
-  G(i)) > 0)` calls `G` on no iteration (legacy lowering calls it on 1 and 2).
+  G(i)) > 0)` calls `G` on no iteration, as legacy lowering already does since
+  Step 6's seventh slice (it called it on 1 and 2 before), and a domain must
+  keep that.
 - Extend ownership elaboration to carries. Loop emission (`withLoopNest`,
   `createLoopCore`) stays as generic mechanics driven by `domain` regions.
 - Callee-owned domains under #123. Zero iterations mean no assignment,
@@ -2559,7 +3002,28 @@ The statement plan can grow without becoming a machine IR:
   effect analysis prove the iterations independent — RHS reads, calls, I/O,
   collectors, and carries can still impose order; an overlapping read and
   write range stages through a temporary unless §11's affine analysis proves
-  the ranges disjoint or the copy direction safe
+  the ranges disjoint or the copy direction safe. A target is then a place, a
+  binding with projections (`.field`, `[%t1]`), so every target shares one
+  commit: `execute` computes an index as a plain integer outcome, and the
+  commit resolves the address, which `execute` cannot move, since it writes
+  no binding and a call writes only its outputs. A sibling mapping could
+  still replace a container during the commit, so a statement rejects two
+  targets when one is statically known to be the same place as the other or
+  a strict prefix of it, as it rejects `a, a`: in `a, a[i] = shorter, v`
+  and `r.items, r.items[i] = shorter, v`, `i` was checked against the
+  container the sibling replaces. Disjoint places, such as `r.left` and
+  `r.right`, are allowed, and whether `a[i], a[j]` with `i == j` at run time
+  is an error, a skip or the last write winning stays open. A replaced
+  element is released after every mapping, as a replaced binding is, where
+  today's string setters free the displaced string at once: a string-element
+  swap, `sarr[i], sarr[j] = sarr[j], sarr[i]`, needs both old strings until
+  every mapping has landed.
+  If an out-of-bounds index skips its mapping, as a failed read does, which
+  is the semantics doc's call, its bounds test is one of the scope's checks
+  (§3) and removes only its own slot from the need, so a missed target
+  suppresses work only when no surviving target needs it:
+  `sarr[bad], x = PairStr(1, 2)` still calls `PairStr` once for `x` and
+  releases the string `sarr[bad]` would have taken
 - member calls remain solved expressions inside `eval` or `map`
 - source `break` and `continue` extend structured range actions
 - function-result transfer reuses outcome planning with a different terminator
@@ -2568,16 +3032,16 @@ The statement plan can grow without becoming a machine IR:
   nested construction such as `[i && [matrix[i][j]]]`; it must stay local to
   that value and must not become a statement gate or implicit collector — only
   an explicit `[]` closes the bound domain into an array
-- positional outcome groups such as `(m, n)` could later generalize `require`
-  and `fallback` to tuples — `a, b = val > 5 && (m, n) || (1, 2)`. Parentheses
+- positional outcome groups such as `(m, n)` could later generalize `last`
+  and `first` to tuples — `a, b = val > 5 && (m, n) || (1, 2)`. Parentheses
   are pure grouping today, so this is a real language feature (flattened slots
   versus tuple value, per-slot versus group failure, arity, ownership,
   nesting), deferred until after Step 6 handles multiple outcomes. It must
   never become statement-gate-specific fallback sugar, because gate and
-  `require` are different PIR operations with different failure actions (§9):
+  `last` are different PIR operations with different failure actions (§9):
   a rejected gate is `continue` — the region is never entered, a ranged
   collector cell is filtered out (`arr = m > 5 [m + 1/2]`), and a non-ranged
-  commit keeps old — while a `require` failure is `skip`, a missing outcome
+  commit keeps old — while a `last` failure is `skip`, a missing outcome
   that `fallback`, a collector's zero-fill, or `=` resolves
   (`arr = [m > 5 && (m + 1/2) || -1]`). A gate never supplies a value, which is
   why `x = a > 2  3 || 7` stays an error.

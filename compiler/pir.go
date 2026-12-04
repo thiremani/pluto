@@ -6,7 +6,6 @@ import (
 
 	"github.com/thiremani/pluto/ast"
 	"github.com/thiremani/pluto/pir"
-	"tinygo.org/x/go-llvm"
 )
 
 // lowerRoutedBody lowers a body's statements in order, routing each eligible
@@ -65,7 +64,8 @@ func (c *Compiler) lowerPlanned(stmt ast.Statement, fn string, body int) bool {
 // planGateEligible admits a statement without a gate, or one whose gate's
 // conditions each plan as a node that is only tested (matrix row 15). One
 // condition is the node the gate takes; several are the conjuncts of an &&,
-// the sides of a last.
+// the sides of a last. A condition may have any number of slots, each of
+// which the gate tests.
 func (c *Compiler) planGateEligible(conds []ast.Expression) bool {
 	for _, cond := range conds {
 		if !c.planTestedEligible(cond) {
@@ -75,17 +75,12 @@ func (c *Compiler) planGateEligible(conds []ast.Expression) bool {
 	return true
 }
 
-// planTestedEligible admits a condition of one slot that is only tested, a
-// gate's or a side before the final one of a last: an || is a first, a
-// comparison is a check, and any other is an eval, which the solver has left
-// able to fail.
+// planTestedEligible admits a condition that is only tested, a gate's or a
+// side before the final one of a last: an || is a first, a comparison is a
+// check, and any other is an eval, which the solver has left able to fail.
 func (c *Compiler) planTestedEligible(cond ast.Expression) bool {
-	if len(c.ExprCache[key(c.FuncNameMangled, cond)].OutTypes) != 1 {
-		return false
-	}
-
 	if _, isOr := ast.IsLogicalOr(cond); isOr {
-		return c.planFirstEligible(cond)
+		return c.planFirstEligible(cond, false)
 	}
 	if c.scalarComparison(cond) {
 		return c.planCheckEligible(cond)
@@ -93,30 +88,76 @@ func (c *Compiler) planTestedEligible(cond ast.Expression) bool {
 	return c.planExprEligible(cond, true)
 }
 
-// planCheckEligible admits a condition as one check: a scalar comparison
-// whose operands are each an expression an eval takes, so no range and no
-// condition of their own. A chain's left operand is a condition, so a chain
-// waits for the node that plans it.
+// planCheckEligible admits a condition as one check: a comparison whose
+// every slot is a scalar condition and whose operands plan, as
+// planOperandEligible says. A chain's left operand is a condition, so a chain
+// waits for the node that plans it. A left operand of one owned slot that
+// several slots repeat would supply one value to each of them, a move no plan
+// decides yet. A check with selections runs its own work only where they
+// yielded, a scope no release of what the work builds records yet, so it
+// holds no heap value.
 func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 	if !c.scalarComparison(expr) {
 		return false
 	}
 
-	for _, operand := range expr.(*ast.InfixExpression).Operands() {
-		if !c.planExprEligible(operand, true) {
+	cmp := expr.(*ast.InfixExpression)
+	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
+	for _, operand := range cmp.Operands() {
+		if !c.planOperandEligible(operand) {
+			return false
+		}
+	}
+	if len(pir.Selections(cmp)) > 0 {
+		return c.unmanaged(cmp.Left, types)
+	}
+	return !c.repeatsOwned(cmp.Left, len(types))
+}
+
+// planOperandEligible admits an operand of a check: an expression an eval
+// takes, an || or an && that is one of the check's selections, or an operator
+// over such operands, which the check's own work applies to its selections'
+// values. A check's selection is a first or a last as a side admits one whose
+// value a mapping takes, supplying only unmanaged slots: the check reads its
+// value and releases nothing of it.
+func (c *Compiler) planOperandEligible(expr ast.Expression) bool {
+	if _, isOr := ast.IsLogicalOr(expr); isOr {
+		return c.planFirstEligible(expr, true) && c.suppliesUnmanaged(expr)
+	}
+	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
+		return c.planLastEligible(expr, true) && c.suppliesUnmanaged(expr)
+	}
+
+	op, isOperation := expr.(ast.Operation)
+	if !isOperation {
+		return c.planExprEligible(expr, true)
+	}
+	if !c.planNodeEligible(expr) {
+		return false
+	}
+	for _, operand := range op.Operands() {
+		if !c.planOperandEligible(operand) {
 			return false
 		}
 	}
 	return true
 }
 
-// scalarComparison reports a comparison of one scalar slot, a chain included;
-// planCheckEligible decides whether it plans as a check. A lazy && or || is
-// no comparison, and a comparison of several slots has several modes; each
-// waits for the node that plans it.
+// scalarComparison reports a comparison whose every slot is a scalar
+// condition, a chain included; planCheckEligible decides whether it plans as
+// a check. A lazy && or || is no comparison, and a comparison with a mask
+// slot waits for the node that plans array comparisons.
 func (c *Compiler) scalarComparison(expr ast.Expression) bool {
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
-	return len(info.CompareModes) == 1 && info.IsCondScalar(0)
+	if len(info.CompareModes) == 0 {
+		return false
+	}
+	for i := range info.CompareModes {
+		if !info.IsCondScalar(i) {
+			return false
+		}
+	}
+	return true
 }
 
 // planValuesEligible reports whether every value of a statement is an
@@ -144,7 +185,7 @@ func (c *Compiler) planValuesEligible(exprs []ast.Expression, reads bool) bool {
 // before every fallback.
 func (c *Compiler) planValueEligible(expr ast.Expression, reads bool) bool {
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		return reads && c.planLastEligible(expr)
+		return reads && c.planLastEligible(expr, true)
 	}
 	if c.scalarComparison(expr) {
 		return reads && c.planCheckEligible(expr)
@@ -152,32 +193,37 @@ func (c *Compiler) planValueEligible(expr ast.Expression, reads bool) bool {
 	if _, isOr := ast.IsLogicalOr(expr); !isOr {
 		return c.planExprEligible(expr, reads)
 	}
-	return reads && c.planFirstEligible(expr)
+	return reads && c.planFirstEligible(expr, true)
 }
 
-// planFirstEligible admits an || as one first, each of whose sides plans.
-func (c *Compiler) planFirstEligible(expr ast.Expression) bool {
+// planFirstEligible admits an || as one first, each of whose sides plans and
+// pairs with its slots; supplies says a mapping takes its value.
+func (c *Compiler) planFirstEligible(expr ast.Expression, supplies bool) bool {
+	n := len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes)
 	for _, side := range fallbackSides(expr) {
-		if !c.planSideEligible(side) {
+		if !c.planSideEligible(side, n, supplies) {
 			return false
 		}
 	}
 	return true
 }
 
-// planSideEligible admits one side of a first or a last that yields one slot,
-// taking its kind from the side itself as buildSide does: an && is a last, an
-// || is a first, a comparison is a check, and any other expression is an eval.
-func (c *Compiler) planSideEligible(side ast.Expression) bool {
-	if len(c.ExprCache[key(c.FuncNameMangled, side)].OutTypes) != 1 {
+// planSideEligible admits a side that pairs with the n slots of its first or
+// last, taking its kind from the side itself as buildNode does: an && is a
+// last, an || is a first, a comparison is a check, and any other expression
+// is an eval. Where a mapping takes the value, as supplies says, a side of
+// one slot that several repeat supplies no owned value, a move no plan
+// decides yet.
+func (c *Compiler) planSideEligible(side ast.Expression, n int, supplies bool) bool {
+	if supplies && c.suppliesRepeatedOwned(side, n) {
 		return false
 	}
 
 	if _, isAnd := ast.IsLogicalAnd(side); isAnd {
-		return c.planLastEligible(side)
+		return c.planLastEligible(side, supplies)
 	}
 	if _, isOr := ast.IsLogicalOr(side); isOr {
-		return c.planFirstEligible(side)
+		return c.planFirstEligible(side, supplies)
 	}
 	if c.scalarComparison(side) {
 		return c.planCheckEligible(side)
@@ -186,15 +232,77 @@ func (c *Compiler) planSideEligible(side ast.Expression) bool {
 }
 
 // planLastEligible admits an && as one last: sides that are only tested, then
-// a final side, whose value the last yields.
-func (c *Compiler) planLastEligible(expr ast.Expression) bool {
+// a final side, whose value the last yields and which pairs with its slots;
+// supplies says a mapping takes that value.
+func (c *Compiler) planLastEligible(expr ast.Expression, supplies bool) bool {
 	sides := lastSides(expr)
 	for _, side := range sides[:len(sides)-1] {
 		if !c.planTestedEligible(side) {
 			return false
 		}
 	}
-	return c.planSideEligible(sides[len(sides)-1])
+	n := len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes)
+	return c.planSideEligible(sides[len(sides)-1], n, supplies)
+}
+
+// suppliesRepeatedOwned reports a side of one slot that n slots repeat, an
+// owned value supplying it.
+func (c *Compiler) suppliesRepeatedOwned(side ast.Expression, n int) bool {
+	for _, value := range c.suppliedValues(side) {
+		if c.repeatsOwned(value, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// suppliesUnmanaged reports an expression whose every supplied value is
+// unmanaged.
+func (c *Compiler) suppliesUnmanaged(expr ast.Expression) bool {
+	for _, value := range c.suppliedValues(expr) {
+		if !c.unmanaged(value, c.ExprCache[key(c.FuncNameMangled, value)].OutTypes) {
+			return false
+		}
+	}
+	return true
+}
+
+// suppliedValues lists the expressions whose values expr supplies, in the
+// order they run: an || each side's, an && its final side's, a comparison its
+// left operand's, and any other expression its own. What an && only tests
+// supplies nothing.
+func (c *Compiler) suppliedValues(expr ast.Expression) []ast.Expression {
+	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
+		sides := lastSides(expr)
+		return c.suppliedValues(sides[len(sides)-1])
+	}
+	if _, isOr := ast.IsLogicalOr(expr); isOr {
+		var values []ast.Expression
+		for _, side := range fallbackSides(expr) {
+			values = append(values, c.suppliedValues(side)...)
+		}
+		return values
+	}
+	if c.scalarComparison(expr) {
+		return []ast.Expression{expr.(*ast.InfixExpression).Left}
+	}
+	return []ast.Expression{expr}
+}
+
+// repeatsOwned reports a value of one owned slot that n slots repeat.
+func (c *Compiler) repeatsOwned(expr ast.Expression, n int) bool {
+	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
+	return n > 1 && len(types) == 1 && c.planSlot(expr, types[0]).Ownership == pir.Owned
+}
+
+// unmanaged reports a value whose slots, of types, are each unmanaged.
+func (c *Compiler) unmanaged(expr ast.Expression, types []Type) bool {
+	for _, t := range types {
+		if c.planSlot(expr, t).Ownership != pir.Unmanaged {
+			return false
+		}
+	}
+	return true
 }
 
 // lastSides lists the sides of an && in the order they run. A chain is
@@ -271,14 +379,8 @@ func (c *Compiler) planExprEligible(expr ast.Expression, reads bool) bool {
 	default:
 		return false
 	}
-	info := c.ExprCache[key(c.FuncNameMangled, expr)]
-	if info.HasRangeDrivers() || len(info.CollectRanges) > 0 {
+	if !c.planNodeEligible(expr) {
 		return false
-	}
-	for _, m := range info.CompareModes {
-		if m != CondNone {
-			return false
-		}
 	}
 	for _, child := range ast.ExprChildren(expr) {
 		if !c.planExprEligible(child, reads) {
@@ -288,12 +390,37 @@ func (c *Compiler) planExprEligible(expr ast.Expression, reads bool) bool {
 	return true
 }
 
-// planChecked reports an expression that holds an index read, whose bounds
-// its node checks (plan §9).
-func planChecked(expr ast.Expression) bool {
-	var reads []*ast.ArrayRangeExpression
-	collectArrayIndexAccesses(expr, &reads)
-	return len(reads) > 0
+// planNodeEligible reports an expression that has, at its own node, no range
+// and no condition.
+func (c *Compiler) planNodeEligible(expr ast.Expression) bool {
+	info := c.ExprCache[key(c.FuncNameMangled, expr)]
+	if info.HasRangeDrivers() || len(info.CollectRanges) > 0 {
+		return false
+	}
+	for _, m := range info.CompareModes {
+		if m != CondNone {
+			return false
+		}
+	}
+	return true
+}
+
+// planChecked reports an expression that holds an index read outside
+// selections, the operand subtrees of a check's selections, which check their
+// own: the reads whose bounds its node checks (plan §9).
+func planChecked(expr ast.Expression, selections map[ast.Expression]bool) bool {
+	if selections[expr] {
+		return false
+	}
+	if _, isRead := expr.(*ast.ArrayRangeExpression); isRead {
+		return true
+	}
+	for _, child := range ast.ExprChildren(expr) {
+		if planChecked(child, selections) {
+			return true
+		}
+	}
+	return false
 }
 
 // planSkipPolicy is what a target holds where its mapping did not commit
@@ -380,9 +507,9 @@ func (c *Compiler) planTarget(ident *ast.Identifier) pir.Target {
 
 // buildLetPlan maps each expression's output slots onto the next targets in
 // order; the solver validated that the totals match. A comparison becomes a
-// check, an || a first and an && a last, each of one slot. A statement's
-// condition becomes the gate that takes it, whose region holds the values: a
-// gate may leave every mapping unapplied.
+// check, an || a first and an && a last, each with the expression's slots. A
+// statement's condition becomes the gate that takes it, whose region holds
+// the values: a gate may leave every mapping unapplied.
 func (c *Compiler) buildLetPlan(stmt *ast.LetStatement, fn string) *pir.AssignPlan {
 	nameParts := make([]string, len(stmt.Name))
 	for i, ident := range stmt.Name {
@@ -398,138 +525,177 @@ func (c *Compiler) buildLetPlan(stmt *ast.LetStatement, fn string) *pir.AssignPl
 
 	var values []pir.Node
 	for _, expr := range stmt.Value {
-		if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-			last := c.buildLast(lastSides(expr), c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes[0], next, next+1)
-			values = append(values, last)
-			c.mapNextTarget(plan, stmt, pir.OutcomeRef{Outcome: last.Result}, true)
-			next += pir.OutcomeID(pir.Outcomes(last))
-			continue
+		nodes := c.buildNode(expr, next, true)
+		value := nodes[len(nodes)-1]
+		id := next + sideOutcomes(nodes[:len(nodes)-1])
+		mayNotCommit := gated || value.(pir.Outcome).MayFail()
+		for slot := range pir.SlotCount(value) {
+			c.mapNextTarget(plan, stmt, pir.OutcomeRef{Outcome: id, Slot: slot}, mayNotCommit)
 		}
-
-		if c.scalarComparison(expr) {
-			check := c.buildCheck(expr.(*ast.InfixExpression), next)
-			values = append(values, check)
-			c.mapNextTarget(plan, stmt, pir.OutcomeRef{Outcome: check.Result}, true)
-			next++
-			continue
-		}
-
-		if _, isOr := ast.IsLogicalOr(expr); isOr {
-			first := c.buildFirst(expr, next, next+1)
-			values = append(values, first)
-			c.mapNextTarget(plan, stmt, pir.OutcomeRef{Outcome: first.Result}, gated || first.MayFail())
-			next += pir.OutcomeID(pir.Outcomes(first))
-			continue
-		}
-
-		ev := c.buildEval(expr, next)
-		values = append(values, ev)
-		for slot := range ev.Slots {
-			c.mapNextTarget(plan, stmt, pir.OutcomeRef{Outcome: ev.Result, Slot: slot}, gated || ev.MayFail())
-		}
-		next++
+		values = append(values, nodes...)
+		next += sideOutcomes(nodes)
 	}
 
 	plan.Execute = values
 	if gated {
-		plan.Execute = []pir.Node{cond, &pir.Gate{Cond: conditionID, Body: values}}
+		condID := sideOutcomes(cond[:len(cond)-1])
+		plan.Execute = append(cond, &pir.Gate{Cond: condID, Body: values})
 	}
 	return plan
 }
 
-// conditionID is the outcome a gate's condition binds: it runs first.
-const conditionID = pir.OutcomeID(0)
-
-// buildCondition plans a gate's conditions as the node the gate takes, and
-// returns the outcome ID after it: one condition is a check, a first or an
-// eval, and the conjuncts of an && are the sides of a last of the final one's
-// type. It returns no node for a statement without a gate.
-func (c *Compiler) buildCondition(conds []ast.Expression) (pir.Node, pir.OutcomeID) {
+// buildCondition plans a gate's conditions as the nodes of the region before
+// the gate, the last of them the one it takes, and returns the outcome ID
+// after them: one condition is a check, after its selections, a first or an
+// eval, and the conjuncts of an && are the sides of a last whose slots are
+// the final one's, each side before it folding into one bit. It returns no
+// nodes for a statement without a gate.
+func (c *Compiler) buildCondition(conds []ast.Expression) ([]pir.Node, pir.OutcomeID) {
 	if len(conds) == 0 {
-		return nil, conditionID
+		return nil, 0
 	}
 
-	var cond pir.Node
-	_, isOr := ast.IsLogicalOr(conds[0])
-	switch {
-	case len(conds) > 1:
-		t := c.ExprCache[key(c.FuncNameMangled, conds[len(conds)-1])].OutTypes[0]
-		cond = c.buildLast(conds, t, conditionID, conditionID+1)
-	case c.scalarComparison(conds[0]):
-		cond = c.buildCheck(conds[0].(*ast.InfixExpression), conditionID)
-	case isOr:
-		cond = c.buildFirst(conds[0], conditionID, conditionID+1)
-	default:
-		cond = c.buildEval(conds[0], conditionID)
+	if len(conds) > 1 {
+		last := c.buildLast(conds, c.planTypes(conds[len(conds)-1]), 0, 1, true)
+		return []pir.Node{last}, pir.OutcomeID(pir.Outcomes(last))
 	}
-	return cond, conditionID + pir.OutcomeID(pir.Outcomes(cond))
+	nodes := c.buildNode(conds[0], 0, true)
+	return nodes, sideOutcomes(nodes)
 }
 
-// buildLast plans sides as one last of type t whose outcome is result, its
-// own sides starting at sideStart; result is pir.NoOutcome for a last that is
-// a side of a first, which binds none.
-func (c *Compiler) buildLast(sides []ast.Expression, t Type, result, sideStart pir.OutcomeID) *pir.Last {
-	last := &pir.Last{Result: result, Type: t, Sides: make([]pir.Node, len(sides))}
+// buildNode plans expr as the nodes of a region that compute it, from id on,
+// taking their kind from expr itself: an && is a last, an || a first, a
+// comparison a check, after its selections, and any other expression an
+// eval. The last node is expr's own. binds says a first or a last binds id,
+// as a value, a gate's condition, or the node an align or an all names does;
+// one that binds none, the value of a side, starts its own sides at id.
+func (c *Compiler) buildNode(expr ast.Expression, id pir.OutcomeID, binds bool) []pir.Node {
+	result, sideStart := pir.NoOutcome, id
+	if binds {
+		result, sideStart = id, id+1
+	}
+
+	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
+		return []pir.Node{c.buildLast(lastSides(expr), c.planTypes(expr), result, sideStart, false)}
+	}
+	if _, isOr := ast.IsLogicalOr(expr); isOr {
+		return []pir.Node{c.buildFirst(expr, result, sideStart)}
+	}
+	if c.scalarComparison(expr) {
+		return c.buildCheck(expr.(*ast.InfixExpression), id)
+	}
+	return []pir.Node{c.buildEval(expr, id)}
+}
+
+// buildLast plans sides as one last of types whose outcome is result, its own
+// sides starting at sideStart; result is pir.NoOutcome for a last that is a
+// side of a first, which binds none. Its final side pairs with types; a side
+// before it gates them, or folds into one bit in the last a gate takes, as
+// gateList says this one is.
+func (c *Compiler) buildLast(sides []ast.Expression, types []pir.Type, result, sideStart pir.OutcomeID, gateList bool) *pir.Last {
+	last := &pir.Last{Result: result, Types: types, Sides: make([][]pir.Node, len(sides))}
 	next := sideStart
+	final := len(sides) - 1
 	for i, side := range sides {
-		last.Sides[i] = c.buildSide(side, next)
-		next += pir.OutcomeID(pir.Outcomes(last.Sides[i]))
+		var pairWith []pir.Type
+		if i == final {
+			pairWith = types
+		}
+		last.Sides[i] = c.buildSide(side, next, pairWith, gateList && i < final)
+		next += sideOutcomes(last.Sides[i])
 	}
 	return last
 }
 
-// buildCheck plans the comparison cmp as one check, whose outcome is its left
-// operand.
-func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) *pir.Check {
-	t := c.ExprCache[key(c.FuncNameMangled, cmp)].OutTypes[0]
-	return &pir.Check{Result: id, Expr: cmp, Slots: []pir.Slot{c.planSlot(cmp.Left, t)}, Checked: planChecked(cmp)}
+// buildFirst plans the || expr as one first whose outcome is result, its own
+// sides starting at sideStart, each pairing with its slots; result is
+// pir.NoOutcome for a first that is a side of a last, which binds none.
+func (c *Compiler) buildFirst(expr ast.Expression, result, sideStart pir.OutcomeID) *pir.First {
+	sides := fallbackSides(expr)
+	first := &pir.First{Result: result, Types: c.planTypes(expr), Sides: make([][]pir.Node, len(sides))}
+
+	next := sideStart
+	for i, side := range sides {
+		first.Sides[i] = c.buildSide(side, next, first.Types, false)
+		next += sideOutcomes(first.Sides[i])
+	}
+	return first
+}
+
+// buildSide plans one side of a first or a last as a region whose nodes
+// start at id: the side's own nodes, the last of which binds no outcome where
+// it is a first or a last, and nothing else, unless pairWith, the
+// selection's types where the side pairs with them, has several for a side of
+// one slot, which an align then repeats, or fold holds for a side of several
+// slots, which an all then folds into one bit. The node an align or an all
+// names binds an outcome.
+func (c *Compiler) buildSide(side ast.Expression, id pir.OutcomeID, pairWith []pir.Type, fold bool) []pir.Node {
+	count := len(c.ExprCache[key(c.FuncNameMangled, side)].OutTypes)
+	repeat := count == 1 && len(pairWith) > 1
+	if !repeat && !(fold && count > 1) {
+		return c.buildNode(side, id, false)
+	}
+
+	nodes := c.buildNode(side, id, true)
+	source := id + sideOutcomes(nodes[:len(nodes)-1])
+	next := id + sideOutcomes(nodes)
+	if repeat {
+		return append(nodes, &pir.Align{Result: next, Types: pairWith, Source: source})
+	}
+	return append(nodes, &pir.All{Result: next, Source: source})
+}
+
+// sideOutcomes counts the outcomes a side's nodes bind.
+func sideOutcomes(side []pir.Node) pir.OutcomeID {
+	total := 0
+	for _, node := range side {
+		total += pir.Outcomes(node)
+	}
+	return pir.OutcomeID(total)
+}
+
+// buildCheck plans the comparison cmp as the nodes of a region from id on: a
+// first or a last for each || and && its operands hold below their operators,
+// each binding an outcome, then one check, whose outcome is its left operand,
+// slot by slot, and whose selections they are.
+func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.Node {
+	var nodes []pir.Node
+	var refs []pir.SelectionRef
+	selections := make(map[ast.Expression]bool)
+	for _, sel := range pir.Selections(cmp) {
+		selNodes := c.buildNode(sel, id, true)
+		nodes = append(nodes, selNodes...)
+		refs = append(refs, pir.SelectionRef{Expr: sel, Outcome: id})
+		selections[sel] = true
+		id += sideOutcomes(selNodes)
+	}
+
+	types := c.ExprCache[key(c.FuncNameMangled, cmp)].OutTypes
+	check := &pir.Check{Result: id, Expr: cmp, Slots: make([]pir.Slot, len(types)), Selections: refs, Checked: planChecked(cmp, selections)}
+	for slot, t := range types {
+		check.Slots[slot] = c.planSlot(cmp.Left, t)
+	}
+	return append(nodes, check)
 }
 
 // buildEval plans expr as one eval.
 func (c *Compiler) buildEval(expr ast.Expression, id pir.OutcomeID) *pir.Eval {
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
-	ev := &pir.Eval{Result: id, Expr: expr, Slots: make([]pir.Slot, len(info.OutTypes)), Checked: planChecked(expr)}
+	ev := &pir.Eval{Result: id, Expr: expr, Slots: make([]pir.Slot, len(info.OutTypes)), Checked: planChecked(expr, nil)}
 	for slot, t := range info.OutTypes {
 		ev.Slots[slot] = c.planSlot(expr, t)
 	}
 	return ev
 }
 
-// buildFirst plans the || expr as one first whose outcome is result, its own
-// sides starting at sideStart; result is pir.NoOutcome for a first that is a
-// side of a last, which binds none.
-func (c *Compiler) buildFirst(expr ast.Expression, result, sideStart pir.OutcomeID) *pir.First {
-	sides := fallbackSides(expr)
-	first := &pir.First{
-		Result: result,
-		Type:   c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes[0],
-		Sides:  make([]pir.Node, len(sides)),
+// planTypes lists the solved type of each slot of expr, as a plan carries it.
+func (c *Compiler) planTypes(expr ast.Expression) []pir.Type {
+	solved := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
+	types := make([]pir.Type, len(solved))
+	for i, t := range solved {
+		types[i] = t
 	}
-
-	next := sideStart
-	for i, side := range sides {
-		first.Sides[i] = c.buildSide(side, next)
-		next += pir.OutcomeID(pir.Outcomes(first.Sides[i]))
-	}
-	return first
-}
-
-// buildSide plans one side of a first or a last, whose own nodes start at id,
-// taking its kind from the side itself: an && is a last and an || a first,
-// neither binding an outcome, a comparison is a check, and any other
-// expression is an eval.
-func (c *Compiler) buildSide(side ast.Expression, id pir.OutcomeID) pir.Node {
-	if _, isAnd := ast.IsLogicalAnd(side); isAnd {
-		t := c.ExprCache[key(c.FuncNameMangled, side)].OutTypes[0]
-		return c.buildLast(lastSides(side), t, pir.NoOutcome, id)
-	}
-	if _, isOr := ast.IsLogicalOr(side); isOr {
-		return c.buildFirst(side, pir.NoOutcome, id)
-	}
-	if c.scalarComparison(side) {
-		return c.buildCheck(side.(*ast.InfixExpression), id)
-	}
-	return c.buildEval(side, id)
+	return types
 }
 
 // mapNextTarget maps an outcome slot onto the statement's next target.
@@ -560,563 +726,4 @@ func (c *Compiler) buildPrintPlan(stmt *ast.PrintStatement, fn string) *pir.Prin
 // binding-slot compatibility, never display or mangle equality.
 func planBindingCompatible(target, outcome pir.Type) bool {
 	return bindingSlotCompatible(target.(Type), outcome.(Type))
-}
-
-// loweredSource is one eval or check that can supply a node's outcome, after
-// it ran: the outcome it binds, its slots, and two bits. ran says the
-// expression that produces the value ran, so a value is there to take or to
-// release; it is nil for a source that ran wherever every source before it
-// failed. yielded says that value is the outcome, and is nil for one that
-// always yields. Each bit covers every slot: an eval yields or fails as a
-// whole. A source inside a first or a last runs on a path of its own, so its
-// slots point to memory and are loaded where they are read.
-type loweredSource struct {
-	id      pir.OutcomeID
-	out     []*Symbol
-	ran     llvm.Value
-	yielded llvm.Value
-}
-
-// loweredNode is one node of a plan's execute region after it ran: the
-// sources that can supply its outcome, in the order they were tried.
-type loweredNode struct {
-	id      pir.OutcomeID
-	sources []loweredSource
-}
-
-// lowerAssignPlan implements an elaborated plan (plan §6, §9, §13) and
-// decides nothing itself: old values are captured before any eval runs, each
-// outcome's mappings land where it yielded, and the releases of replaced
-// values run after every mapping has landed, so a swap never reads a freed
-// payload. Under a gate the values run and commit only where its condition
-// yielded, so every binding has storage both paths reach before they part.
-// A target the statement introduces is no name until the values have run: a
-// string's marker that spells it stays text.
-func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
-	c.pushStmtCtx()
-	defer c.popStmtCtx()
-
-	// What each commit replaces, by target.
-	replaced := make(map[string]*Symbol)
-	for _, name := range plan.Replaced {
-		sym, _ := Get(c.Scopes, name)
-		replaced[name] = c.derefIfPointer(sym, name+"_old_load")
-	}
-
-	cond := plan.Condition()
-	if cond == nil {
-		nodes := c.lowerValues(plan)
-		c.nameFreshTargets(c.backBranchedTargets(plan), replaced)
-		c.commitValues(plan, nodes, replaced)
-		return
-	}
-
-	admitted := c.lowerTested(cond, plan.Tested)
-	fresh := c.backBranchedTargets(plan)
-	c.withCondBranch(admitted, "gate", func() {
-		nodes := c.lowerValues(plan)
-		c.nameFreshTargets(fresh, replaced)
-		c.commitValues(plan, nodes, replaced)
-	}, nil)
-}
-
-// lowerTested runs a node whose outcome is only tested, a gate's condition or
-// a side before the final one of a last, and returns the bit that says
-// whether it yielded. Validation holds every such node to being able to fail,
-// so the bit is never nil. Nothing takes what its evals and checks built, so
-// each releases that once it ran. A first or a last runs its sides on paths
-// of their own, so its bit sits in memory, cleared before they part.
-func (c *Compiler) lowerTested(node pir.Node, tested []pir.OutcomeRef) llvm.Value {
-	switch n := node.(type) {
-	case *pir.First:
-		yielded := c.clearedFlag("first_tested.mem")
-		c.lowerTestedFirst(n.Sides, tested, yielded)
-		return c.createLoad(yielded, Int{Width: 1}, "first_tested")
-	case *pir.Last:
-		yielded := c.clearedFlag("last_yielded.mem")
-		c.lowerTestedLast(n.Sides, tested, yielded)
-		return c.createLoad(yielded, Int{Width: 1}, "last_yielded")
-	}
-
-	src := c.lowerSource(node.(pir.Supplier))
-	c.dropSourceSlots(tested, src, "check_free")
-	return src.yielded
-}
-
-// lowerTestedFirst runs the first of sides into yielded and, where it failed,
-// the sides after it.
-func (c *Compiler) lowerTestedFirst(sides []pir.Node, tested []pir.OutcomeRef, yielded llvm.Value) {
-	held := c.lowerTested(sides[0], tested)
-	c.createStore(held, yielded, Int{Width: 1})
-	if len(sides) == 1 {
-		return
-	}
-
-	c.withCondBranch(c.builder.CreateNot(held, "first_failed"), "first_fallback", func() {
-		c.lowerTestedFirst(sides[1:], tested, yielded)
-	}, nil)
-}
-
-// lowerTestedLast runs the first of sides and, where it yielded, the sides
-// after it; the final side sets yielded.
-func (c *Compiler) lowerTestedLast(sides []pir.Node, tested []pir.OutcomeRef, yielded llvm.Value) {
-	held := c.lowerTested(sides[0], tested)
-	if len(sides) == 1 {
-		c.createStore(held, yielded, Int{Width: 1})
-		return
-	}
-
-	c.withCondBranch(held, "last_next", func() {
-		c.lowerTestedLast(sides[1:], tested, yielded)
-	}, nil)
-}
-
-// lowerValues runs the nodes whose outcomes the commit maps.
-func (c *Compiler) lowerValues(plan *pir.AssignPlan) []loweredNode {
-	var nodes []loweredNode
-	for _, node := range plan.Values() {
-		switch n := node.(type) {
-		case pir.Supplier:
-			src := c.lowerSource(n)
-			nodes = append(nodes, loweredNode{id: src.id, sources: []loweredSource{src}})
-		case *pir.First:
-			nodes = append(nodes, c.lowerSelection(n.Result, n, firstFlags, plan.Tested))
-		case *pir.Last:
-			nodes = append(nodes, c.lowerSelection(n.Result, n, lastFlags, plan.Tested))
-		}
-	}
-	return nodes
-}
-
-// lowerSource runs an eval or a check whose outcome a mapping takes: its
-// outcome, and the bit that says whether it yielded.
-func (c *Compiler) lowerSource(n pir.Supplier) loweredSource {
-	if check, isCheck := n.(*pir.Check); isCheck {
-		out, yielded := c.lowerCheck(check)
-		return loweredSource{id: check.Result, out: out, yielded: yielded}
-	}
-
-	ev := n.(*pir.Eval)
-	out, yielded := c.lowerEval(ev)
-	return loweredSource{id: ev.Result, out: out, yielded: yielded}
-}
-
-// commitValues lands every node's mappings, then runs the releases that
-// follow them.
-func (c *Compiler) commitValues(plan *pir.AssignPlan, nodes []loweredNode, replaced map[string]*Symbol) {
-	for _, n := range nodes {
-		c.landSources(plan, n, 0)
-	}
-
-	for _, n := range nodes {
-		c.dropDiscarded(plan, n, 0)
-	}
-	for _, n := range nodes {
-		c.withCondBranch(c.nodeYielded(n), "assign_free", func() {
-			c.dropReplaced(plan, n.id, replaced)
-		}, nil)
-	}
-}
-
-// lowerCheck compares a check's operands. It returns the left operand, which
-// is the check's outcome, and the bit that says whether it yielded. The right
-// operand is only compared, so it is released here. A read past the end gives
-// a zero the comparison still computes with, and clears the bit.
-func (c *Compiler) lowerCheck(ch *pir.Check) ([]*Symbol, llvm.Value) {
-	if !ch.Checked {
-		return c.compareOperands(ch.Expr)
-	}
-
-	guard := c.pushBoundsGuard("check_bounds_guard")
-	defer c.popBoundsGuard()
-
-	out, held := c.compareOperands(ch.Expr)
-	inBounds := c.createLoad(guard, Int{Width: 1}, "check_bounds_ok")
-	return out, c.builder.CreateAnd(held, inBounds, "check_yielded")
-}
-
-// compareOperands evaluates a comparison of one scalar slot: its left operand
-// and the bit that says whether the comparison holds.
-func (c *Compiler) compareOperands(cmp *ast.InfixExpression) ([]*Symbol, llvm.Value) {
-	left := c.compileExpression(cmp.Left, nil)
-	right := c.compileExpression(cmp.Right, nil)
-	out, held := c.compareScalars(cmp.Operator, left[0], right[0])
-	c.freeTemporary(cmp.Right, right)
-	return []*Symbol{out}, held
-}
-
-// lowerEval compiles one eval and returns its outcome with the bit that says
-// whether it yielded; the bit is nil for an eval that always does. A checked
-// eval runs under a bounds guard of its own, which each of its
-// index reads ANDs its in-bounds bit into (plan §9). A read past the end
-// gives a zero that later operators still compute with, and a call lowered
-// after it does not run, so the outcome holds a value where it failed too.
-func (c *Compiler) lowerEval(ev *pir.Eval) ([]*Symbol, llvm.Value) {
-	if !ev.Checked {
-		return c.compileExpression(ev.Expr, nil), llvm.Value{}
-	}
-
-	guard := c.pushBoundsGuard("assign_bounds_guard")
-	defer c.popBoundsGuard()
-
-	out := c.compileExpression(ev.Expr, nil)
-	return out, c.createLoad(guard, Int{Width: 1}, "assign_bounds_ok")
-}
-
-// sideFlags are a source's two bits in memory, cleared before the sides of
-// its first or last part so that reading them where the mappings land
-// dominates. ran says the expression that produces the source's value ran;
-// yielded says that value is the outcome. Only a source inside a last needs
-// ran, since a last's final side runs only where the sides before it held,
-// while a side of the outermost first runs wherever the one before it failed.
-// A source that cannot fail yielded wherever it ran, so its yielded is its ran.
-type sideFlags struct {
-	ran     llvm.Value
-	yielded llvm.Value
-}
-
-// flagNames names the flags of a selection's sources, which read as the kind
-// of the selection a mapping takes.
-type flagNames struct {
-	ran     string
-	yielded string
-}
-
-var (
-	firstFlags = flagNames{ran: "first_side_ran", yielded: "first_yielded"}
-	lastFlags  = flagNames{ran: "last_ran", yielded: "last_yielded"}
-)
-
-// lowerSelection runs a first or a last whose outcome id a mapping takes
-// (plan §4) and gives each source that can supply it. A source's flags start
-// false, so they read false wherever the source did not run.
-func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNames, tested []pir.OutcomeRef) loweredNode {
-	flags := c.appendSideFlags(nil, node, false, names)
-	sources := make([]loweredSource, len(flags))
-	c.lowerSupplying(node, tested, "", sources, flags)
-
-	i1 := Int{Width: 1}
-	for i := range sources {
-		if !flags[i].ran.IsNil() {
-			sources[i].ran = c.createLoad(flags[i].ran, i1, names.ran)
-		}
-		if !flags[i].yielded.IsNil() {
-			sources[i].yielded = c.createLoad(flags[i].yielded, i1, names.yielded)
-		}
-	}
-	return loweredNode{id: id, sources: sources}
-}
-
-// appendSideFlags adds the cleared flags of each source node supplies, in the
-// order they run; inLast says node sits inside a last.
-func (c *Compiler) appendSideFlags(flags []sideFlags, node pir.Node, inLast bool, names flagNames) []sideFlags {
-	switch n := node.(type) {
-	case *pir.First:
-		for _, side := range n.Sides {
-			flags = c.appendSideFlags(flags, side, inLast, names)
-		}
-		return flags
-	case *pir.Last:
-		return c.appendSideFlags(flags, n.Sides[len(n.Sides)-1], true, names)
-	}
-
-	var own sideFlags
-	if inLast {
-		own.ran = c.clearedFlag(names.ran + ".mem")
-	}
-	own.yielded = own.ran
-	if node.(pir.Outcome).MayFail() {
-		own.yielded = c.clearedFlag(names.yielded + ".mem")
-	}
-	return append(flags, own)
-}
-
-// lowerSupplying runs node, whose value a mapping takes, into sources and
-// flags, which hold the sources node supplies in the order they run. A source
-// runs on a path of its own, so its value is staged in memory, which the
-// commit reads where the source yielded; slot names that memory for a node
-// that is itself the source, and a first or a last names its own sides'.
-func (c *Compiler) lowerSupplying(node pir.Node, tested []pir.OutcomeRef, slot string, sources []loweredSource, flags []sideFlags) {
-	switch n := node.(type) {
-	case *pir.First:
-		c.lowerSides(n.Sides, tested, sources, flags)
-	case *pir.Last:
-		c.lowerLastSides(n.Sides, tested, sources, flags)
-	default:
-		sources[0] = c.lowerStaged(node.(pir.Supplier), slot, flags[0])
-	}
-}
-
-// lowerSides runs the first of a first's sides and, where it failed, the
-// sides after it.
-func (c *Compiler) lowerSides(sides []pir.Node, tested []pir.OutcomeRef, sources []loweredSource, flags []sideFlags) {
-	n := len(pir.Suppliers(sides[0]))
-	c.lowerSupplying(sides[0], tested, "first_side.mem", sources[:n], flags[:n])
-	if len(sides) == 1 {
-		return
-	}
-
-	failed := c.builder.CreateNot(c.sideYielded(sides[0], sources[:n], flags[:n]), "first_failed")
-	c.withCondBranch(failed, "first_fallback", func() {
-		c.lowerSides(sides[1:], tested, sources[n:], flags[n:])
-	}, nil)
-}
-
-// sideYielded is the bit that says the side of a first that just ran yielded:
-// an eval's or a check's own bit, and for a last, whose sources ran on paths
-// of their own, whether the flag of any of them is set.
-func (c *Compiler) sideYielded(side pir.Node, sources []loweredSource, flags []sideFlags) llvm.Value {
-	if _, isLast := side.(*pir.Last); !isLast {
-		return sources[0].yielded
-	}
-
-	i1 := Int{Width: 1}
-	yielded := c.createLoad(flags[0].yielded, i1, "last_yielded")
-	for _, own := range flags[1:] {
-		yielded = c.builder.CreateOr(yielded, c.createLoad(own.yielded, i1, "last_yielded"), "last_any_yielded")
-	}
-	return yielded
-}
-
-// lowerLastSides runs the first of a last's sides and, where it yielded, the
-// sides after it (plan §4). A side before the final one is only tested, and
-// the final one supplies the last's value.
-func (c *Compiler) lowerLastSides(sides []pir.Node, tested []pir.OutcomeRef, sources []loweredSource, flags []sideFlags) {
-	if len(sides) == 1 {
-		c.lowerSupplying(sides[0], tested, "last_side.mem", sources, flags)
-		return
-	}
-
-	c.withCondBranch(c.lowerTested(sides[0], tested), "last_next", func() {
-		c.lowerLastSides(sides[1:], tested, sources, flags)
-	}, nil)
-}
-
-// lowerStaged runs an eval or a check inside a first or a last, stages its
-// value in memory named slot, and sets the flags it has: that it ran, and,
-// where it can fail, whether it yielded.
-func (c *Compiler) lowerStaged(n pir.Supplier, slot string, flags sideFlags) loweredSource {
-	i1 := Int{Width: 1}
-	src := c.lowerSource(n)
-	mem := c.createEntryBlockAlloca(c.mapToLLVMType(src.out[0].Type), slot)
-	c.createStore(src.out[0].Val, mem, src.out[0].Type)
-	src.out = []*Symbol{{Val: mem, Type: Ptr{Elem: src.out[0].Type}}}
-
-	if !flags.ran.IsNil() {
-		c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 1, false), flags.ran, i1)
-	}
-	if !src.yielded.IsNil() {
-		c.createStore(src.yielded, flags.yielded, i1)
-	}
-	return src
-}
-
-// clearedFlag allocates a bit of memory that reads false until a path sets it.
-func (c *Compiler) clearedFlag(name string) llvm.Value {
-	i1 := Int{Width: 1}
-	flag := c.createEntryBlockAlloca(c.mapToLLVMType(i1), name)
-	c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 0, false), flag, i1)
-	return flag
-}
-
-// nodeYielded is the bit that says whether a node's outcome yielded: some
-// source did. It is nil when the last one always yields.
-func (c *Compiler) nodeYielded(n loweredNode) llvm.Value {
-	yielded := n.sources[len(n.sources)-1].yielded
-	if yielded.IsNil() {
-		return yielded
-	}
-	for _, src := range n.sources[:len(n.sources)-1] {
-		yielded = c.builder.CreateOr(src.yielded, yielded, "first_any_yielded")
-	}
-	return yielded
-}
-
-// freshSlot is the memory of a target the statement introduces, before the
-// statement names it, and the zero it holds where a mapping may leave it
-// unwritten.
-type freshSlot struct {
-	name string
-	t    Type
-	mem  llvm.Value
-	zero *Symbol
-}
-
-// backBranchedTargets gives every binding whose mapping lands on one path of
-// several storage that all of them reach. A binding a skip can leave alone
-// moves to memory when it exists, and a fresh one starts at its zero, the
-// value it holds where its mapping did not commit. A first's binding takes its
-// value on the path of the side that yielded, so it sits in memory too. The
-// fresh bindings' memory is returned unnamed, for nameFreshTargets.
-func (c *Compiler) backBranchedTargets(plan *pir.AssignPlan) []freshSlot {
-	var fresh []freshSlot
-	for _, m := range plan.Commit {
-		if m.Target.Kind == pir.DiscardTarget {
-			continue
-		}
-
-		branched := len(m.Transfers) > 1
-		switch {
-		case m.OnSkip == pir.ZeroOnSkip:
-			slot := c.newFreshSlot(m.Target)
-			slot.zero = c.makeZeroValue(slot.t)
-			c.createStore(slot.zero.Val, slot.mem, slot.t)
-			fresh = append(fresh, slot)
-		case branched && m.Target.Fresh:
-			fresh = append(fresh, c.newFreshSlot(m.Target))
-		case m.OnSkip == pir.KeepOnSkip || branched:
-			c.promoteExistingSym(m.Target.Name)
-		}
-	}
-	return fresh
-}
-
-// newFreshSlot allocates memory nothing has written yet for a fresh target.
-func (c *Compiler) newFreshSlot(target pir.Target) freshSlot {
-	t := target.Type.(Type)
-	return freshSlot{name: target.Name, t: t, mem: c.createEntryBlockAlloca(c.mapToLLVMType(t), target.Name+".mem")}
-}
-
-// nameFreshTargets binds each fresh target's name to its memory, once the
-// statement's values have run. A commit replaces the zero a slot holds, so
-// the zero joins replaced.
-func (c *Compiler) nameFreshTargets(fresh []freshSlot, replaced map[string]*Symbol) {
-	for _, slot := range fresh {
-		Put(c.Scopes, slot.name, &Symbol{Val: slot.mem, Type: Ptr{Elem: slot.t}})
-		if slot.zero != nil {
-			replaced[slot.name] = slot.zero
-		}
-	}
-}
-
-// landSources commits a node's outcome from the first of its sources, from
-// index i on, that yielded, and releases what each one before it built.
-func (c *Compiler) landSources(plan *pir.AssignPlan, n loweredNode, i int) {
-	c.withCondBranch(n.sources[i].yielded, "assign_write", func() {
-		c.commitSource(plan, n, i)
-	}, func() {
-		c.dropRanSlots(plan.Skipped, n.sources[i], "temp_free")
-		if i+1 < len(n.sources) {
-			c.landSources(plan, n, i+1)
-		}
-	})
-}
-
-// commitSource lands the mappings of n's outcome with the value source i
-// supplies, loaded where it sits in memory.
-func (c *Compiler) commitSource(plan *pir.AssignPlan, n loweredNode, i int) {
-	for _, m := range plan.Commit {
-		if m.Outcome.Outcome != n.id || m.Target.Kind == pir.DiscardTarget {
-			continue
-		}
-		value := c.derefIfPointer(n.sources[i].out[m.Outcome.Slot], "commit_value")
-		c.storeValue(m.Target.Name, value, m.Transfers[i] == pir.Copy)
-	}
-}
-
-// dropDiscarded releases what n's sources built for `_`, from index i on,
-// each where it ran: a source after the first only where the one before it
-// failed.
-func (c *Compiler) dropDiscarded(plan *pir.AssignPlan, n loweredNode, i int) {
-	c.dropRanSlots(plan.Discarded, n.sources[i], "discard")
-	if !discardsAny(plan, n.sources[i+1:]) {
-		return
-	}
-	c.withCondBranch(c.builder.CreateNot(n.sources[i].yielded, "discard_failed"), "discard_fallback", func() {
-		c.dropDiscarded(plan, n, i+1)
-	}, nil)
-}
-
-// discardsAny reports whether the plan discards an owned slot of one of the
-// sources.
-func discardsAny(plan *pir.AssignPlan, sources []loweredSource) bool {
-	for _, ref := range plan.Discarded {
-		for _, src := range sources {
-			if ref.Outcome == src.id {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// dropRanSlots releases the slots of src that refs names, where src ran.
-func (c *Compiler) dropRanSlots(refs []pir.OutcomeRef, src loweredSource, loadName string) {
-	if !namesSource(refs, src) {
-		return
-	}
-	c.withCondBranch(src.ran, "ran", func() {
-		c.dropSourceSlots(refs, src, loadName)
-	}, nil)
-}
-
-// namesSource reports whether refs names a slot of src.
-func namesSource(refs []pir.OutcomeRef, src loweredSource) bool {
-	for _, ref := range refs {
-		if ref.Outcome == src.id {
-			return true
-		}
-	}
-	return false
-}
-
-// dropSourceSlots releases the slots of src that refs names.
-func (c *Compiler) dropSourceSlots(refs []pir.OutcomeRef, src loweredSource, loadName string) {
-	for _, ref := range refs {
-		if ref.Outcome == src.id {
-			c.freeSymbolValue(src.out[ref.Slot], loadName)
-		}
-	}
-}
-
-// dropReplaced releases what the mappings of outcome id replaced.
-func (c *Compiler) dropReplaced(plan *pir.AssignPlan, id pir.OutcomeID, replaced map[string]*Symbol) {
-	for _, m := range plan.Commit {
-		if m.Outcome.Outcome != id {
-			continue
-		}
-		if old, held := replaced[m.Target.Name]; held {
-			c.freeSymbolValue(old, "old_assign")
-		}
-	}
-}
-
-// lowerPrintPlan implements a print plan (plan §3) and decides nothing
-// itself. How the line is assembled is the backend's choice: each argument is
-// formatted where it is evaluated, and one write prints the line.
-func (c *Compiler) lowerPrintPlan(plan *pir.PrintPlan) {
-	c.pushStmtCtx()
-	defer c.popStmtCtx()
-
-	var formatStr string
-	var args []llvm.Value
-	var toFree []llvm.Value
-	for _, arg := range plan.Args {
-		if arg.Literal != nil {
-			c.appendPrintLiteral(arg.Literal, &formatStr, &args, &toFree)
-			continue
-		}
-		c.appendPrintOutcome(plan.Evals[arg.Outcome], &formatStr, &args, &toFree)
-	}
-
-	c.writePrintLine(formatStr, args, toFree)
-}
-
-// appendPrintOutcome evaluates one argument and adds its slots to the line.
-// The invocation releases each owned slot it took: a string after the write,
-// which reads it, and any other value once it is formatted.
-func (c *Compiler) appendPrintOutcome(ev *pir.Eval, formatStr *string, args *[]llvm.Value, toFree *[]llvm.Value) {
-	syms := c.compileExpression(ev.Expr, nil)
-	loaded := make([]*Symbol, len(syms))
-	for i, sym := range syms {
-		loaded[i] = c.derefIfPointer(sym, "print_deref")
-		owned := ev.Slots[i].Ownership == pir.Owned
-		c.appendPrintSymbol(loaded[i], ev.Expr.Tok(), owned && loaded[i].Type.Kind() == StrKind, formatStr, args, toFree)
-	}
-
-	for i, sym := range syms {
-		if ev.Slots[i].Ownership == pir.Owned && loaded[i].Type.Kind() != StrKind {
-			c.freeSymbolValue(sym, "temp_free")
-		}
-	}
 }

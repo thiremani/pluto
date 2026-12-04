@@ -542,6 +542,19 @@ gjA = (Pair(1, 2) > Pair(0, 0) && Pair(1, 2) > Pair(5, 0)) && Pair(Loud(1), Loud
 gjB = Pair(1, 2) > Pair(0, 0) && (Pair(1, 2) > Pair(5, 0) && Pair(Loud(3), Loud(4)) > Pair(0, 0))  7
 "NeedGateAndGrouping: -gjA -gjB"
 
+# An && inside a gate's || is the operator, which pairs slots, not the gate's
+# list: it fills the first slot, the fallback the second, and the gate admits.
+gpA = 4
+gpA = (Pair(1, 2) > Pair(0, 5) && Pair(1, 2) > Pair(0, 5)) || Pair(1, 2) > Pair(5, 0)  7
+"GatePairsInOr: -gpA"
+
+# A gate's || runs its fallback only for the slot the left side left empty,
+# so the zero divisor in the slot the left side filled never stops the program.
+gdZero = 0
+gdM = 0
+gdM = Pair(5, 7) > Pair(1, 8) || (Pair(50, 70) ÷ Pair(gdZero, 1)) > Pair(8, 1)  3
+"GateOrSkipsDivide: -gdM"
+
 # Across iterations the inner && runs Loud only where a slot the outer &&
 # takes also passes the inner condition, in order.
 nrI = 0:4
@@ -561,12 +574,133 @@ nlA, nlB = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || Loud(1) > 0) 
 nlC, nlD = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || Loud(2) > 0) || 5)
 "NeedLeftSide: -nlA -nlB -nlC -nlD"
 
-# Need stops at a comparison for now: its operands are evaluated whole, so
-# the || inside it runs Loud though no slot the && takes needs it.
+# A comparison passes its need to its operands: the && needs only the first
+# slot, which the || fills from its left side, so no Loud runs, and nothing
+# divides by the slot the || leaves empty.
 ncA, ncB, ncC, ncD = 9, 9, 9, 9
 ncA, ncB = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) > Pair(0, 5) || Loud(1)) > 0)
 ncC, ncD = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ (Pair(1, 2) > Pair(0, 5) || Pair(Loud(2), Loud(4)))) > 0)
-"NeedStopsAtComparison: -ncA -ncB -ncC -ncD"
+"NeedThroughComparison: -ncA -ncB -ncC -ncD"
+
+# A comparison's right operand needs only the slots its left operand passed.
+ncoA, ncoB = 9, 9
+ncoA, ncoB = (Pair(1, 2) > Pair(0, 5) && Pair(10, 20)) > (Pair(1, 2) > Pair(0, 5) || Loud(12))
+"NeedComparisonOperands: -ncoA -ncoB"
+
+# A later operand needs only the slots the operands before it passed, in a
+# call argument too, though the call then reads its argument whole.
+ncaA, ncaB = 9, 9
+ncaA, ncaB = Swap((Pair(1, 2) > Pair(0, 5)) + (Pair(1, 2) > Pair(0, 5) || Loud(11)))
+"NeedCallArgOperands: -ncaA -ncaB"
+
+# A one-slot side repeated into a comparison's operand is needed whole: only
+# the second slot is needed, and the || still runs Loud for it.
+nrsA, nrsB = 9, 9
+nrsA, nrsB = Pair(1, 2) > Pair(5, 0) && (((1 > 2 || Loud(7)) + Pair(10, 20)) > 0)
+"NeedRepeatedInComparison: -nrsA -nrsB"
+
+# A comparison inside another comparison's operand passes the need on: the
+# inner && runs no Loud, since its left side fails the one slot needed.
+nncA, nncB = 9, 9
+nncA, nncB = Pair(1, 2) > Pair(0, 5) && ((((Pair(1, 2) > Pair(5, 0) && Pair(Loud(1), Loud(2))) > 0) + Pair(1, 1)) > 0)
+"NeedNestedComparison: -nncA -nncB"
+
+# A fallback no needed slot reads never runs, so its zero divisor never
+# stops the program.
+nszZero = 0
+nszA, nszB = 8, 9
+nszA, nszB = (Pair(1, 1) > Pair(2, nszZero)) + (((Pair(1, 1) > Pair(2, nszZero)) || (7 ÷ nszZero)) > -99)
+"NeedSkipsDivide: -nszA -nszB"
+
+# Where only some slots need a node, it still runs its leaves in source order,
+# so a read past the end stops the call after it: Loud never runs.
+nrdArr = [1 2]
+nrdA, nrdB = 9, 9
+nrdA, nrdB = Pair(1, 2) > Pair(0, 5) && (nrdArr[9] + Pair(Loud(1), Loud(2)))
+"NeedReadBeforeCall: -nrdA -nrdB"
+
+# A first an align repeats decides its fallback by its own yield, not by the
+# slots that take it: its first side yields, so 7 ÷ aoyZero never runs.
+aoyZero = 0
+aoyA, aoyB = 9, 9
+aoyA, aoyB = Pair(1, 2) > Pair(0, 5) && ((1 > 0 && 42) || (7 ÷ aoyZero))
+"AlignedFirstOwnYield: -aoyA -aoyB"
+
+# An && whose final side an align repeats tells the || around it which slots
+# it filled: the first, so Loud runs once, for the second.
+aoaA, aoaB = 9, 9
+aoaA, aoaB = (Pair(1, 2) > Pair(0, 5) && 42) || Loud(8) > 0
+"AlignedAndBeforeFallback: -aoaA -aoaB"
+
+# So does one whose final side mixes a side an align repeats with one of two
+# slots, slot by slot.
+aomA, aomB = 9, 9
+aomA, aomB = (Pair(1, 2) > Pair(0, 5) && (1 > 0 || Pair(10, 20))) || Pair(30, 40) > Pair(0, 0)
+"AlignedAndMixedWidths: -aomA -aomB"
+
+# An align's yield reaches the || in the slots its side needed, here the
+# second, so the fallback fills the first.
+aosA, aosB = 9, 9
+aosA, aosB = (Pair(1, 2) > Pair(5, 0) && (Pair(4, 5) > Pair(0, 10) || 42)) || Pair(7, 8) > Pair(0, 0)
+"AlignedAndSecondSlot: -aosA -aosB"
+
+# A side after an align over an || takes its own transfer: the align's two
+# sides would copy, and the call after it hands over the string it built for
+# the first slot, which is released once, under the leak check.
+atn = 0
+atu = "u" ⊕ "v"
+atA, atB = Pair("a", "z") > Pair("m", "m") || (atn > 0 && ("q" > "z" || atu)) || PairStr(1, 2)
+"AlignedTransferAfter: -atA -atB"
+
+# A gate takes the comparison after the || it names: the || yields 2, the
+# comparison fails, and the gate rejects.
+cnN = 5
+cngA = 4
+cngA = (cnN > 9 || 2) > 3  7
+"NamedGate: -cngA"
+
+# A comparison's own work runs only where the && it names yielded: the &&
+# fails, so Loud never runs and nothing divides.
+cnwA = 6
+cnwA = (Loud(10) ÷ (cnN > 9 && 1)) > 0
+"NamedSkipsWork: -cnwA"
+
+# What an || a comparison names only tests is released: the string MkStr
+# builds.
+cnhA = 6
+cnhA = (MkStr(1) > "a" && 5 || 7) > 0
+"NamedReleasesTested: -cnhA"
+
+# Each slot of an || a comparison names takes its own side's value: the first
+# slot the side that held, the second the fallback's.
+cnsA, cnsB = (Pair(1, 2) > Pair(0, 5) || Pair(30, 40)) > 0
+"NamedSlotSides: -cnsA -cnsB"
+
+# An || of one slot that a comparison names is needed whole: only the second
+# slot is needed, and its first side holds, so Loud never runs.
+cnrA, cnrB = 9, 9
+cnrA, cnrB = Pair(1, 2) > Pair(5, 0) && (((2 > 1 || Loud(7)) + Pair(10, 20)) > 0)
+"NamedOneSlotWhole: -cnrA -cnrB"
+
+# A value of one slot a comparison computes from the || it names is computed
+# once and read whole by both slots, and the outer concatenation releases the
+# inner one: each string is released once.
+cnuA, cnuB = Pair("a", "b") < ((("z" > "a" || "x") ⊕ "a") ⊕ "b")
+"NamedScalarSharedBySlots: -cnuA -cnuB"
+
+# The same value feeding an operator of several slots, which reads it for each
+# slot and releases it once.
+cnvA, cnvB = "x", "y"
+cnvA, cnvB = Pair("z", "z") > ((("a" > "z" || "b") ⊕ "!") ⊕ Pair("c", "d"))
+"NamedScalarFeedsSlots: -cnvA -cnvB"
+
+# Not checked first yet, pinned so that PIR Step 6, planned to run every check
+# before the work beside it, shows here as a diff: the || a comparison names
+# runs, and calls Loud, before the read in its operand fails the comparison.
+cnoArr = [1 2]
+cnoA = 5
+cnoA = cnoArr[9] > (0 > 1 || Loud(7))
+"NamedBeforeRead: -cnoA"
 
 # A call needs every slot of its arguments.
 nfA, nfB = 9, 9

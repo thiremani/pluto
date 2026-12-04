@@ -171,6 +171,17 @@ func TestPlanRouterRejections(t *testing.T) {
 lo, hi = Both(a)
     lo = a
     hi = a + 1
+
+s = MkStr(a)
+    s = "s-a"
+
+p, q = PairS(a)
+    p = MkStr(a)
+    q = MkStr(a + 1)
+
+m, k = Mix(a)
+    m = [a a + 1]
+    k = a
 `, `x = 5
 g = x > 2 13
 ga = x > 2 && x < 9 13
@@ -224,9 +235,26 @@ fm, fn = arr[9] || Both(x)
 rg = arr[0] 13
 ra = arr[9] && 10
 rm, rn = (arr[0] + Both(x)) && 10
-g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn`)
+mk, ml = Mix(x) > Mix(1)
+ro, rp = PairS(x) > PairS(1) || MkStr(x)
+bo, bp = PairS(x) > PairS(1) || sh
+vo, vp = PairS(x) > PairS(1) || (MkStr(x) > "a" && sh)
+hl, hm = MkStr(x) > PairS(1)
+io, iz = Both(x > 2 || 7) > Both(1)
+op, oq = (Both(1) > Both(x)) + (x > -99)
+nc, nd = Both(x) > (x > 9 || Both(1))
+nh = "a" < (s > "z" || sh)
+no = MkStr(x) > (s > "z" || "b")
+nn = ((x > 9) + 1) > 0
+g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn, mk, ml, ro, rp, bo, bp, vo, vp, hl, hm, io, iz, op, oq, nc, nd, nh, no, nn`)
 
-	require.Equal(t, []string{"assign x", "assign g", "assign ga", "assign la", "assign ln", "assign lb", "assign y", "assign y", "assign s", "assign sg", "assign sh", "assign shc", "assign arr", "assign z", "assign q", "assign _", "assign d", "assign m", "assign tbl", "assign f", "assign fx", "assign fa", "assign fg", "assign fl", "assign rg", "assign ra"}, planLabels(plans))
+	// A mask, a repeated side or left operand of one owned slot, a condition
+	// in a call argument, and one under an operator at a value's top stay
+	// legacy; a repeated side whose value is borrowed plans, whatever it only
+	// tests. An || in a comparison's operand plans as one of the check's
+	// selections, unless it supplies a heap value, the check holds one, or a
+	// comparison sits between them.
+	require.Equal(t, []string{"assign x", "assign g", "assign ga", "assign gp, gs", "assign gm", "assign la", "assign ln", "assign lb", "assign ld, le", "assign y", "assign y", "assign s", "assign sg", "assign sh", "assign shc", "assign arr", "assign z", "assign q", "assign _", "assign d", "assign m", "assign tbl", "assign f", "assign fx", "assign fa", "assign fg", "assign fl", "assign fm, fn", "assign rg", "assign ra", "assign rm, rn", "assign bo, bp", "assign vo, vp", "assign nc, nd"}, planLabels(plans))
 }
 
 func TestPlanValueTypeSupported(t *testing.T) {
@@ -2372,6 +2400,433 @@ s, c, v`)
 `, plans[5].Render(true))
 }
 
+// Plan §4, §12: conditions of several slots plan as checks, firsts and lasts
+// of several slots. A side of one slot that pairs with several ends with an
+// align, which names a first that binds its outcome for it; a side of several
+// before a next in the last a gate takes ends with an all, while an && inside
+// a gate's || pairs; and a fallback's call releases the slots it built that no
+// slot needed. Each is the design's worked plan of its shape.
+func TestPlanGoldenSlots(t *testing.T) {
+	ctx := llvm.NewContext()
+	defer ctx.Dispose()
+
+	plans := compileScriptPlans(t, ctx, "planSlots", `a, b = Pair(x, y)
+    a = x
+    b = y
+
+a, b, c = Triple(x, y, z)
+    a = x
+    b = y
+    c = z
+
+p, q = PairStr(x, y)
+    p = MkStr(x) ⊕ "!"
+    q = MkStr(y) ⊕ "!"
+
+s = MkStr(x)
+    s = "s-x"
+
+y = Loud(x)
+    "called -x"
+    y = x
+`, `fx, fy = Pair(1, 2) > Pair(0, 5) || Loud(7)
+g = 4
+g = Pair(1, 2) > Pair(0, 1) 7
+h = 4
+h = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 5, 2) 7
+m = 0
+m = Pair(5, 7) > Pair(1, 8) || Pair(5, 7) > Pair(8, 1)  3
+n = 5
+lx, ly = n > 2 && Pair(10, 20)
+kx, ky = Pair(5, 7) > Pair(9, 2) && 9
+c = PairStr(3, 1) > PairStr(2, 0) "match"
+j = 4
+j = (Pair(1, 2) > Pair(0, 5) && Pair(1, 2) > Pair(0, 5)) || Pair(1, 2) > Pair(5, 0)  7
+hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
+sx, sy = Pair(1, 2) > Pair(5, 0) && (1 > 2 || Loud(7))
+fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
+
+	require.Equal(t, []string{"assign fx, fy", "assign g", "assign g", "assign h", "assign h", "assign m",
+		"assign m", "assign n", "assign lx, ly", "assign kx, ky", "assign c", "assign j", "assign j",
+		"assign hoA, hoB", "assign sx, sy"}, planLabels(plans))
+
+	require.Equal(t, `assign fx, fy
+    source
+        fx, fy = Pair(1, 2) > Pair(0, 5) || Loud(7)
+
+    execute
+        %t0 =
+            first I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+            fallback
+                %t2 = eval I64 Loud(7)
+                %t3 = align I64, I64 %t2
+
+    commit
+        fx = %t0#0
+        fy = %t0#1
+`, plans[0].Render(false))
+	require.Equal(t, `assign g
+    source
+        g = Pair(1, 2) > Pair(0, 1) 7
+
+    execute
+        %t0 = check I64, I64 Pair(1, 2) > Pair(0, 1)
+        gate %t0
+            %t1 = eval I64 7
+
+    commit
+        g = %t1 [on-skip=keep]
+`, plans[2].Render(false))
+	require.Equal(t, `assign h
+    source
+        h = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 5, 2) 7
+
+    execute
+        %t0 =
+            last I64, I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 1)
+                %t2 = all %t1
+            next
+                %t3 = check I64, I64, I64 Triple(1, 2, 3) > Triple(0, 5, 2)
+        gate %t0
+            %t4 = eval I64 7
+
+    commit
+        h = %t4 [on-skip=keep]
+`, plans[4].Render(false))
+	require.Equal(t, `assign m
+    source
+        m = Pair(5, 7) > Pair(1, 8) || Pair(5, 7) > Pair(8, 1)  3
+
+    execute
+        %t0 =
+            first I64, I64
+                %t1 = check I64, I64 Pair(5, 7) > Pair(1, 8)
+            fallback
+                %t2 = check I64, I64 Pair(5, 7) > Pair(8, 1)
+        gate %t0
+            %t3 = eval I64 3
+
+    commit
+        m = %t3 [on-skip=keep]
+`, plans[6].Render(false))
+	// One condition gates both slots, so the pair after it takes no align.
+	require.Equal(t, `assign lx, ly
+    source
+        lx, ly = n > 2 && Pair(10, 20)
+
+    execute
+        %t0 =
+            last I64, I64
+                %t1 = check I64 n > 2
+            next
+                %t2 = eval I64, I64 Pair(10, 20)
+
+    commit
+        lx = %t0#0 [on-skip=zero]
+        ly = %t0#1 [on-skip=zero]
+`, plans[8].Render(false))
+	require.Equal(t, `assign kx, ky
+    source
+        kx, ky = Pair(5, 7) > Pair(9, 2) && 9
+
+    execute
+        %t0 =
+            last I64, I64
+                %t1 = check I64, I64 Pair(5, 7) > Pair(9, 2)
+            next
+                %t2 = eval I64 9
+                %t3 = align I64, I64 %t2
+
+    commit
+        kx = %t0#0 [on-skip=zero]
+        ky = %t0#1 [on-skip=zero]
+`, plans[9].Render(false))
+	require.Equal(t, `assign c
+    source
+        c = PairStr(3, 1) > PairStr(2, 0) "match"
+
+    execute
+        %t0 = check owned Str, owned Str PairStr(3, 1) > PairStr(2, 0)
+        gate %t0
+            %t1 = eval Str "match"
+
+    commit
+        c = %t1 [on-skip=zero]
+        drop %t0#0
+        drop %t0#1
+`, plans[10].Render(true))
+	require.Equal(t, `assign j
+    source
+        j = (Pair(1, 2) > Pair(0, 5) && Pair(1, 2) > Pair(0, 5)) || Pair(1, 2) > Pair(5, 0)  7
+
+    execute
+        %t0 =
+            first I64, I64
+                last I64, I64
+                    %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+                next
+                    %t2 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+            fallback
+                %t3 = check I64, I64 Pair(1, 2) > Pair(5, 0)
+        gate %t0
+            %t4 = eval I64 7
+
+    commit
+        j = %t4 [on-skip=keep]
+`, plans[12].Render(false))
+	require.Equal(t, `assign hoA, hoB
+    source
+        hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
+
+    execute
+        %t0 =
+            first Str, Str
+                %t1 = check owned Str, owned Str PairStr(3, 1) > PairStr(1, 5)
+            fallback
+                %t2 = eval owned Str, owned Str PairStr(9, 9)
+
+    commit
+        hoA = %t0#0 [move]
+        hoB = %t0#1 [move]
+        drop %t1#0 [on-fallback]
+        drop %t1#1 [on-fallback]
+        drop %t2#0 [unneeded]
+        drop %t2#1 [unneeded]
+`, plans[13].Render(true))
+	require.Equal(t, `assign sx, sy
+    source
+        sx, sy = Pair(1, 2) > Pair(5, 0) && (1 > 2 || Loud(7))
+
+    execute
+        %t0 =
+            last I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(5, 0)
+            next
+                %t2 =
+                    first I64
+                        %t3 = check I64 1 > 2
+                    fallback
+                        %t4 = eval I64 Loud(7)
+                %t5 = align I64, I64 %t2
+
+    commit
+        sx = %t0#0 [on-skip=zero]
+        sy = %t0#1 [on-skip=zero]
+`, plans[14].Render(false))
+}
+
+// Plan §4, §12: an || or an && in a comparison's operand, below its
+// operators, is one of the check's selections, a first or a last of its own:
+// it binds an outcome just before the check in its region, in a value region,
+// a side or a gate's condition, and the check spells its subtree as that
+// outcome. A comparison inside a selection has the selections of its own
+// operands. What a check's selection only tests is released, and nothing it
+// supplies; a read inside it is its own, which its fallback resolves, and none
+// of the check's.
+func TestPlanGoldenSelections(t *testing.T) {
+	ctx := llvm.NewContext()
+	defer ctx.Dispose()
+
+	plans := compileScriptPlans(t, ctx, "planSelections", `a, b = Pair(x, y)
+    a = x
+    b = y
+
+s = MkStr(x)
+    s = "s-x"
+
+y = Loud(x)
+    "called -x"
+    y = x
+`, `u, v = 9, 9
+u, v = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ (Pair(1, 2) > Pair(0, 5) || Pair(Loud(7), Loud(8)))) > 0)
+n = 5
+g = 4
+g = (n > 9 || 4) > 3 7
+x = 6
+x = (MkStr(1) > "a" && 5 || 7) > 0
+k = 6
+k = (n > 9 || 4) > 3 && 7
+w = 6
+w = ((n > 9 || 5) > 0 || 7) > 1
+arr = [1 2]
+r = 6
+r = (arr[9] > 0 || 4) > 3
+u, v, g, x, k, w, r`)
+
+	require.Equal(t, []string{"assign u, v", "assign u, v", "assign n", "assign g", "assign g", "assign x", "assign x",
+		"assign k", "assign k", "assign w", "assign w", "assign arr", "assign r", "assign r"}, planLabels(plans))
+
+	require.Equal(t, `assign u, v
+    source
+        u, v = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ (Pair(1, 2) > Pair(0, 5) || Pair(Loud(7), Loud(8)))) > 0)
+
+    execute
+        %t0 =
+            last I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+            next
+                %t2 =
+                    first I64, I64
+                        %t3 = check I64, I64 Pair(1, 2) > Pair(0, 5)
+                    fallback
+                        %t4 = eval I64, I64 Pair(Loud(7), Loud(8))
+                %t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0
+
+    commit
+        u = %t0#0 [on-skip=keep]
+        v = %t0#1 [on-skip=keep]
+`, plans[1].Render(false))
+	require.Equal(t, `assign g
+    source
+        g = (n > 9 || 4) > 3 7
+
+    execute
+        %t0 =
+            first I64
+                %t1 = check I64 n > 9
+            fallback
+                %t2 = eval I64 4
+        %t3 = check I64 %t0 > 3
+        gate %t3
+            %t4 = eval I64 7
+
+    commit
+        g = %t4 [on-skip=keep]
+`, plans[4].Render(false))
+	require.Equal(t, `assign x
+    source
+        x = (MkStr(1) > "a" && 5 || 7) > 0
+
+    execute
+        %t0 =
+            first I64
+                last I64
+                    %t1 = check owned Str MkStr(1) > "a"
+                next
+                    %t2 = eval I64 5
+            fallback
+                %t3 = eval I64 7
+        %t4 = check I64 %t0 > 0
+
+    commit
+        x = %t4 [on-skip=keep]
+        drop %t1
+`, plans[6].Render(true))
+	require.Equal(t, `assign k
+    source
+        k = (n > 9 || 4) > 3 && 7
+
+    execute
+        %t0 =
+            last I64
+                %t1 =
+                    first I64
+                        %t2 = check I64 n > 9
+                    fallback
+                        %t3 = eval I64 4
+                %t4 = check I64 %t1 > 3
+            next
+                %t5 = eval I64 7
+
+    commit
+        k = %t0 [on-skip=keep]
+`, plans[8].Render(false))
+	require.Equal(t, `assign w
+    source
+        w = ((n > 9 || 5) > 0 || 7) > 1
+
+    execute
+        %t0 =
+            first I64
+                %t1 =
+                    first I64
+                        %t2 = check I64 n > 9
+                    fallback
+                        %t3 = eval I64 5
+                %t4 = check I64 %t1 > 0
+            fallback
+                %t5 = eval I64 7
+        %t6 = check I64 %t0 > 1
+
+    commit
+        w = %t6 [on-skip=keep]
+`, plans[10].Render(false))
+	require.Equal(t, `assign r
+    source
+        r = (arr[9] > 0 || 4) > 3
+
+    execute
+        %t0 =
+            first I64
+                %t1 = check I64 arr[9] > 0 [on-oob=fallback]
+            fallback
+                %t2 = eval I64 4
+        %t3 = check I64 %t0 > 3
+
+    commit
+        r = %t3 [on-skip=keep]
+`, plans[13].Render(false))
+}
+
+// A side after one whose slots yield apart runs where some slot it needs held
+// (plan §4), and each slot's operators only where that slot is needed: the
+// side's calls build both slots in the block the side's bit admits, and each
+// slot's division sits behind that slot's own bit, so a zero divisor in a slot
+// that failed its check never stops the program. The test follows the
+// branches, since unoptimized IR can hold a division in a block that never
+// runs.
+func TestPlanSlotWorkRunsWhereNeeded(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planSlotWork", `a, b = Pair(x, y)
+    a = x
+    b = y
+`, `m = 5
+n = 0
+a = 8
+p, q = 1, 9
+p, q = (Pair(1, 1) > Pair(m, n)) && (Pair(a, a) ÷ Pair(n, 1))
+p, q`)
+
+	held := regexp.MustCompile(`(%need_any\w*) = or i1 (%\w+), (%\w+)`).FindStringSubmatch(ir)
+	require.NotNil(t, held, "the side must run where either slot of its check held")
+	require.NotEqual(t, held[2], held[3], "each slot must have a bit of its own")
+	require.Contains(t, ir, "br i1 "+held[1]+", label %last_next_if,")
+	side := irBlock(ir, "last_next_if")
+	require.Equal(t, 2, strings.Count(side, "call void @"), "the side's calls must build both slots, once")
+	require.NotContains(t, side, "div_is_zero", "no slot may divide before its own bit admits it")
+
+	for _, bit := range held[2:] {
+		admitted := irBlock(ir, irCapture(t, ir, `br i1 `+regexp.QuoteMeta(bit)+`, label %(slot_need_if\w*),`))
+		require.Contains(t, admitted, "div_is_zero", "a slot's division must run only where its own bit admits it")
+	}
+}
+
+// A fallback's call builds both slots, so a slot no one needed is released
+// where the call ran and that slot's work did not (plan §8): each release's
+// bit ANDs the call's own with the negation of its slot's.
+func TestPlanReleasesUnneededSlotWhereItsNodeRanAlone(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planUnneeded", `p, q = PairStr(x, y)
+    p = MkStr(x) ⊕ "!"
+    q = MkStr(y) ⊕ "!"
+
+s = MkStr(x)
+    s = "s-x"
+`, `hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
+hoA, hoB`)
+
+	releases := regexp.MustCompile(`(%unneeded\d*) = and i1 (%first_side_ran\d*), (%slot_idle\d*)`).FindAllStringSubmatch(ir, -1)
+	require.Len(t, releases, 2, "each slot of the fallback must have a release of its own")
+	require.Equal(t, releases[0][2], releases[1][2], "both releases must read the bit that says the call ran")
+	var slotBits []string
+	for _, release := range releases {
+		slotBits = append(slotBits, irCapture(t, ir, regexp.QuoteMeta(release[3])+` = xor i1 (%first_side_ran_slot\d*), true`))
+		admitted := irBlock(ir, irCapture(t, ir, `br i1 `+regexp.QuoteMeta(release[1])+`, label %(unneeded_if\d*),`))
+		require.Contains(t, admitted, "call void @free(ptr %unneeded_free")
+	}
+	require.NotEqual(t, slotBits[0], slotBits[1], "each release must read its own slot's bit")
+}
+
 // A gate reads whether its check yielded and takes nothing, so what the check
 // built is released before the gate's region runs (plan §8).
 func TestPlanGateReleasesCheckFirst(t *testing.T) {
@@ -2492,6 +2947,27 @@ a, b, s`)
 	admitted := irBlock(ir, "ran_if")
 	require.Contains(t, admitted, "= load ptr, ptr %last_side.mem")
 	require.Contains(t, admitted, "call void @free(ptr %temp_free")
+}
+
+// A mapping that stores an unmanaged value lands as one store of the value
+// its sources' bits select, the binding's own where none yielded, so no
+// source lands on a path of its own. One that cannot skip never reads its
+// binding: some source yields each of its slots.
+func TestPlanStoresLandBySelect(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planSelectLanding", `a, b = Pair(x, y)
+    a = x
+    b = y
+`, `m = 5
+p, q = 1, 9
+p, q = Pair(m, 2) > Pair(3, m) || (m > 7 && 4)
+r, s = Pair(m, 2) > Pair(3, m) || Pair(5, 6)
+w = m > 7 && 4
+p, q, r, s, w`)
+
+	held := regexp.MustCompile(`%commit_held\d* = load`).FindAllString(ir, -1)
+	require.Len(t, held, 3, "only p, q and w, which may skip, keep their bindings' values")
+	require.Contains(t, ir, "commit_select")
+	require.NotContains(t, ir, "assign_write", "no mapping may land on a path of its own")
 }
 
 // irCapture returns what the one group of pattern captures at its first match

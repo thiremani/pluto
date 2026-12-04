@@ -133,15 +133,36 @@ NeedOrInAnd: 1 9
 NeedAndInOr: 1 9
 NeedGateGrouping: 3 3
 NeedGateAndGrouping: 4 4
+GatePairsInOr: 7
+GateOrSkipsDivide: 3
 called 2
 called 3
 NeedRanged: 3 9
 NeedThroughArith: 2 9 -1 9
 NeedLeftSide: 5 9 1 9
-called 1
-called 2
-called 4
-NeedStopsAtComparison: 1 9 10 9
+NeedThroughComparison: 1 9 10 9
+NeedComparisonOperands: 10 9
+NeedCallArgOperands: 9 9
+called 7
+NeedRepeatedInComparison: 9 27
+NeedNestedComparison: 9 9
+NeedSkipsDivide: 8 2
+NeedReadBeforeCall: 9 9
+AlignedFirstOwnYield: 42 9
+called 8
+AlignedAndBeforeFallback: 42 8
+AlignedAndMixedWidths: 1 40
+AlignedAndSecondSlot: 7 42
+AlignedTransferAfter: s1! z
+NamedGate: 4
+NamedSkipsWork: 6
+NamedReleasesTested: 5
+NamedSlotSides: 1 40
+NamedOneSlotWhole: 9 22
+NamedScalarSharedBySlots: a b
+NamedScalarFeedsSlots: z z
+called 7
+NamedBeforeRead: 5
 called 1
 called 2
 NeedCallArgs: 2 9

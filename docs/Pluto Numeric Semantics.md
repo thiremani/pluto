@@ -90,7 +90,7 @@ that failed stays failed through the checks after it, so
 sets `q`.
 
 These spellings stop despite a check, because today the divide or call runs before
-the check does, or for a slot that has already failed:
+the check does:
 
 - A read runs after the comparisons beside it: `x = (7 ÷ n + v[9]) > 0` and
   `x = (v[9] + 1) + ((7 ÷ n) > 0)`.
@@ -98,9 +98,6 @@ the check does, or for a slot that has already failed:
   `x = ((a > 9) || Div(7, n)) + (n != 0)`.
 - A comparison with no range runs before the loop of a ranged check beside it:
   `x = (i > 5) + ((7 ÷ n) > 0)`.
-- An `||` inside a comparison runs its right side for every slot its left side
-  missed, even one an earlier check failed:
-  `p, q = (Pair(1, 1) > Pair(2, n)) + (((Pair(1, 1) > Pair(2, n)) || (7 ÷ n)) > -99)`.
 
 PIR's checks-first work (Steps 6-8) is planned to fix these.
 

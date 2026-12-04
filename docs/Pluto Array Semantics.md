@@ -25,6 +25,10 @@ dimension lengths beside that buffer; rows are not separately allocated.
 - A block literal contributes row and column axes even when it contains only
   one row. A newline immediately after `[` explicitly selects that layout.
 - Equal-shaped array-valued cells stack recursively into higher ranks.
+- Each cell produces one result, which may itself be an array. A multi-value
+  expression such as `Pair(1, 2)` is rejected
+  (`bracket literal cell produced 2 types; expected 1`); unpack it first,
+  `a, b = Pair(1, 2)`, then `[a b]`.
 
 ### Empty arrays
 

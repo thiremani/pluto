@@ -88,7 +88,8 @@ const (
 )
 
 // writeNodes writes a region's nodes at indent; by is what resolves a failure
-// in the region.
+// in the region. An align and an all build nothing, so they print no
+// ownership word, and an all prints no type, having no value.
 func writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool) {
 	for _, node := range nodes {
 		switch n := node.(type) {
@@ -97,12 +98,25 @@ func writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, ex
 		case *First, *Last:
 			writeSelection(b, indent, selectionOf(n), by, expanded)
 		case *Check:
-			fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(n.Result, "check", n.Slots, n.Expr, n.Checked, by, expanded))
+			fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(n.Result, "check", n.Slots, checkOperand(n), n.Checked, by, expanded))
+		case *Align:
+			fmt.Fprintf(b, "%s%%t%d = align %s %%t%d\n", indent, n.Result, typesString(n.Types), n.Source)
+		case *All:
+			fmt.Fprintf(b, "%s%%t%d = all %%t%d\n", indent, n.Result, n.Source)
 		case *Gate:
 			fmt.Fprintf(b, "%sgate %%t%d\n", indent, n.Cond)
 			writeNodes(b, indent+level, n.Body, by, expanded)
 		}
 	}
+}
+
+// typesString lists types as a node's head spells them.
+func typesString(types []Type) string {
+	parts := make([]string, len(types))
+	for i, t := range types {
+		parts[i] = t.String()
+	}
+	return strings.Join(parts, ", ")
 }
 
 // writeHead writes what every plan opens with: its header, its source, and
@@ -140,26 +154,45 @@ func outcomeLine(id OutcomeID, word string, slots []Slot, expr ast.Expression, c
 	return line
 }
 
+// checkOperand is the comparison a check's line spells: its own, each of its
+// selections spelled as the outcome of the node that computes it.
+func checkOperand(ch *Check) ast.Expression {
+	outcomes := make(map[ast.Expression]OutcomeID, len(ch.Selections))
+	for _, sel := range ch.Selections {
+		outcomes[sel.Expr] = sel.Outcome
+	}
+	return spelledSelections(ch.Expr, outcomes)
+}
+
+// spelledSelections is expr with each subtree outcomes maps spelled as the
+// outcome, an identifier no source can spell.
+func spelledSelections(expr ast.Expression, outcomes map[ast.Expression]OutcomeID) ast.Expression {
+	if id, isSelection := outcomes[expr]; isSelection {
+		return &ast.Identifier{Value: fmt.Sprintf("%%t%d", id)}
+	}
+	return ast.RewriteExpr(expr, func(child ast.Expression) ast.Expression { return spelledSelections(child, outcomes) })
+}
+
 // selection is what a first and a last print alike: the outcome each binds,
 // the word that names it, the word that labels each side after the first,
-// whether that side resolves a failure of the one before it, the type of the
-// whole selection, and its sides.
+// whether that side resolves a failure of the one before it, the type of each
+// slot of the whole selection, and its sides.
 type selection struct {
 	id      OutcomeID
 	word    string
 	clause  string
 	catches bool
-	t       Type
-	sides   []Node
+	types   []Type
+	sides   [][]Node
 }
 
 // selectionOf is how node, a first or a last, prints and resolves.
 func selectionOf(node Node) selection {
 	if l, isLast := node.(*Last); isLast {
-		return selection{id: l.Result, word: "last", clause: "next", t: l.Type, sides: l.Sides}
+		return selection{id: l.Result, word: "last", clause: "next", types: l.Types, sides: l.Sides}
 	}
 	f := node.(*First)
-	return selection{id: f.Result, word: "first", clause: "fallback", catches: true, t: f.Type, sides: f.Sides}
+	return selection{id: f.Result, word: "first", clause: "fallback", catches: true, types: f.Types, sides: f.Sides}
 }
 
 // sideResolver is what resolves a failure in side i: the side after it where
@@ -173,9 +206,9 @@ func (sel selection) sideResolver(i int, by resolver) resolver {
 }
 
 // writeSelection writes a first or a last: the line that binds its outcome
-// where it binds one, then the head line naming the selection and its type,
-// each side one level further in, and the clause word before every side after
-// the first. A selection that binds no outcome prints its head where the
+// where it binds one, then the head line naming the selection and its slots'
+// types, each side's nodes one level further in, and the clause word before
+// every side after the first. A selection that binds no outcome prints its head where the
 // outcome line would have gone, so its sides stay one level in from it. by is
 // what resolves a failure of the selection.
 func writeSelection(b *strings.Builder, indent string, sel selection, by resolver, expanded bool) {
@@ -185,12 +218,12 @@ func writeSelection(b *strings.Builder, indent string, sel selection, by resolve
 		head = indent + level
 	}
 
-	fmt.Fprintf(b, "%s%s %s\n", head, sel.word, sel.t.String())
+	fmt.Fprintf(b, "%s%s %s\n", head, sel.word, typesString(sel.types))
 	for i, side := range sel.sides {
 		if i > 0 {
 			fmt.Fprintf(b, "%s%s\n", head, sel.clause)
 		}
-		writeNodes(b, head+level, []Node{side}, sel.sideResolver(i, by), expanded)
+		writeNodes(b, head+level, side, sel.sideResolver(i, by), expanded)
 	}
 }
 
@@ -350,12 +383,11 @@ func outcomeString(ev *Eval, i int) string {
 	return fmt.Sprintf("%%t%d", ev.Result)
 }
 
-// refString names what ref refers to: a slot of an eval outside a first or
-// a last, or one of those, a node inside one or a check, each of which has
-// one slot.
+// refString names what ref refers to: a slot of any node of the plan, with a
+// slot selector where the node's outcome has several.
 func (p *AssignPlan) refString(ref OutcomeRef) string {
-	if ev := p.eval(ref.Outcome); ev != nil {
-		return outcomeString(ev, ref.Slot)
+	if SlotCount(find(p.Execute, ref.Outcome)) > 1 {
+		return fmt.Sprintf("%%t%d#%d", ref.Outcome, ref.Slot)
 	}
 	return fmt.Sprintf("%%t%d", ref.Outcome)
 }
@@ -399,13 +431,17 @@ func (policy SkipPolicy) String() string {
 
 // writeReleases names each release by the value it frees: what a node that is
 // only tested built, what a failed eval or check built, tagged with what its
-// failure does, an outcome mapped to `_`, or a target's old value.
+// failure does, a slot built where it was not needed, an outcome mapped to
+// `_`, or a target's old value.
 func (p *AssignPlan) writeReleases(b *strings.Builder) {
 	for _, ref := range p.Tested {
 		fmt.Fprintf(b, "        drop %s\n", p.refString(ref))
 	}
 	for _, ref := range p.Skipped {
 		fmt.Fprintf(b, "        drop %s [on-%s]\n", p.refString(ref), p.failure(ref.Outcome))
+	}
+	for _, ref := range p.Unneeded {
+		fmt.Fprintf(b, "        drop %s [unneeded]\n", p.refString(ref))
 	}
 	for _, ref := range p.Discarded {
 		fmt.Fprintf(b, "        drop %s\n", p.refString(ref))
@@ -429,33 +465,23 @@ func (p *AssignPlan) failure(id OutcomeID) resolver {
 }
 
 // resolverOf finds the node that binds id, node itself or one inside its
-// sides, and returns what resolves its failure; by resolves a failure of node.
+// sides, and returns what resolves its failure; by resolves a failure of node,
+// and of every node of a side.
 func resolverOf(node Node, id OutcomeID, by resolver) (resolver, bool) {
 	if bound, binds := result(node); binds && bound == id {
 		return by, true
 	}
-	if _, isSupplier := node.(Supplier); isSupplier {
+	if sidesOf(node) == nil {
 		return by, false
 	}
 
 	sel := selectionOf(node)
 	for i, side := range sel.sides {
-		if sideBy, found := resolverOf(side, id, sel.sideResolver(i, by)); found {
-			return sideBy, true
+		for _, sideNode := range side {
+			if sideBy, found := resolverOf(sideNode, id, sel.sideResolver(i, by)); found {
+				return sideBy, true
+			}
 		}
 	}
 	return by, false
-}
-
-// eval finds the eval whose outcome is id among the values, the only place a
-// multi-slot outcome is bound: it is nil for an outcome bound inside a first
-// or a last, each of whose nodes yields one slot, and for a first, a last or
-// a check, which yield one too.
-func (p *AssignPlan) eval(id OutcomeID) *Eval {
-	for _, node := range p.Values() {
-		if ev, isEval := node.(*Eval); isEval && ev.Result == id {
-			return ev
-		}
-	}
-	return nil
 }
