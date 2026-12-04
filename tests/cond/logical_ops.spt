@@ -612,6 +612,16 @@ nszA, nszB = 8, 9
 nszA, nszB = (Pair(1, 1) > Pair(2, nszZero)) + (((Pair(1, 1) > Pair(2, nszZero)) || (7 ÷ nszZero)) > -99)
 "NeedSkipsDivide: -nszA -nszB"
 
+# A tested condition's work runs only in the slots its checks and the
+# conditions before it held for, so neither zero divisor stops the program.
+# The parentheses keep the second divide a condition, not an inner value.
+ntwN = 0
+ntwZ = 0
+ntwA, ntwB, ntwC = 4, 4, 4
+ntwA = ((ntwN > 0) ÷ ntwZ) && 7
+ntwB, ntwC = Pair(ntwN, 1) > 0 && (((Pair(1, 1) > 0) ÷ Pair(ntwZ, 1)) && Pair(7, 7))
+"NeedTestedWork: -ntwA -ntwB -ntwC"
+
 # Where only some slots need a node, it still runs its leaves in source order,
 # so a read past the end stops the call after it: Loud never runs.
 nrdArr = [1 2]

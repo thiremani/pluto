@@ -163,6 +163,10 @@ x, y`},
 x, y = "p", "q"
 x, y = (Pair("a", "b") > "y") ⊕ (((s > "a") ⊕ "!") || Pair("m", "n"))
 x, y`},
+		{"ConditionBeforeTwoSlots", `s = "z"
+x, y = 4, 4
+x, y = (Pair(0, 0) > 0) + (((s > "a") ⊕ "!") && Pair(7, 8))
+x, y`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
