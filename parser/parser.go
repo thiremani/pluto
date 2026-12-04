@@ -853,7 +853,7 @@ func (p *StmtParser) parseLetStatement(identList []*ast.Identifier) *ast.LetStat
 	// The condition's top-level && is the statement-level conjunction/domain
 	// list: bare range drivers nest (i && j walks the cartesian product) and
 	// comparisons gate, short-circuiting left to right.
-	stmt.Condition = ast.AndSides(expList[0])
+	stmt.Condition = ast.LogicalSides(expList[0], token.SYM_COND_AND)
 
 	p.nextToken()
 	stmt.Value = p.parseExpList(prefixSplitNone, 0) // a condition's value starts on its line

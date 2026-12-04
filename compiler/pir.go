@@ -6,6 +6,7 @@ import (
 
 	"github.com/thiremani/pluto/ast"
 	"github.com/thiremani/pluto/pir"
+	"github.com/thiremani/pluto/token"
 )
 
 // lowerRoutedBody lowers a body's statements in order, routing each eligible
@@ -200,7 +201,7 @@ func (c *Compiler) planValueEligible(expr ast.Expression, reads bool) bool {
 // pairs with its slots; supplies says a mapping takes its value.
 func (c *Compiler) planFirstEligible(expr ast.Expression, supplies bool) bool {
 	n := len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes)
-	for _, side := range fallbackSides(expr) {
+	for _, side := range ast.LogicalSides(expr, token.SYM_COND_OR) {
 		if !c.planSideEligible(side, n, supplies) {
 			return false
 		}
@@ -235,7 +236,7 @@ func (c *Compiler) planSideEligible(side ast.Expression, n int, supplies bool) b
 // a final side, whose value and slots the last has; supplies says a mapping
 // takes that value.
 func (c *Compiler) planLastEligible(expr ast.Expression, supplies bool) bool {
-	sides := ast.AndSides(expr)
+	sides := ast.LogicalSides(expr, token.SYM_COND_AND)
 	for _, side := range sides[:len(sides)-1] {
 		if !c.planTestedEligible(side) {
 			return false
@@ -273,12 +274,12 @@ func (c *Compiler) suppliesUnmanaged(expr ast.Expression) bool {
 // supplies nothing.
 func (c *Compiler) suppliedValues(expr ast.Expression) []ast.Expression {
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		sides := ast.AndSides(expr)
+		sides := ast.LogicalSides(expr, token.SYM_COND_AND)
 		return c.suppliedValues(sides[len(sides)-1])
 	}
 	if _, isOr := ast.IsLogicalOr(expr); isOr {
 		var values []ast.Expression
-		for _, side := range fallbackSides(expr) {
+		for _, side := range ast.LogicalSides(expr, token.SYM_COND_OR) {
 			values = append(values, c.suppliedValues(side)...)
 		}
 		return values
@@ -303,17 +304,6 @@ func (c *Compiler) unmanaged(expr ast.Expression, types []Type) bool {
 		}
 	}
 	return true
-}
-
-// fallbackSides lists the sides of an || in the order they are tried. A chain
-// takes the first side that yields however it is grouped, so it is one list;
-// any other expression is its own one side.
-func fallbackSides(expr ast.Expression) []ast.Expression {
-	or, isOr := ast.IsLogicalOr(expr)
-	if !isOr {
-		return []ast.Expression{expr}
-	}
-	return append(fallbackSides(or.Left), fallbackSides(or.Right)...)
 }
 
 func planValueTypesSupported(types []Type) bool {
@@ -565,7 +555,7 @@ func (c *Compiler) buildNode(expr ast.Expression, id pir.OutcomeID, binds bool) 
 	}
 
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		return []pir.Node{c.buildLast(ast.AndSides(expr), c.planTypes(expr), result, sideStart, false)}
+		return []pir.Node{c.buildLast(ast.LogicalSides(expr, token.SYM_COND_AND), c.planTypes(expr), result, sideStart, false)}
 	}
 	if _, isOr := ast.IsLogicalOr(expr); isOr {
 		return []pir.Node{c.buildFirst(expr, result, sideStart)}
@@ -596,7 +586,7 @@ func (c *Compiler) buildLast(sides []ast.Expression, types []pir.Type, result, s
 // sides starting at sideStart, each pairing with its slots; result is
 // pir.NoOutcome for a first that is a side of a last, which binds none.
 func (c *Compiler) buildFirst(expr ast.Expression, result, sideStart pir.OutcomeID) *pir.First {
-	sides := fallbackSides(expr)
+	sides := ast.LogicalSides(expr, token.SYM_COND_OR)
 	first := &pir.First{Result: result, Types: c.planTypes(expr), Sides: make([][]pir.Node, len(sides))}
 
 	next := sideStart
