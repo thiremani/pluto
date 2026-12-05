@@ -851,10 +851,10 @@ func (c *Compiler) runTestedSide(side ast.Expression, needed []llvm.Value) []llv
 
 	if _, framed := c.requireCondLHSFrame()[key(c.FuncNameMangled, side)]; !framed {
 		info := c.ExprCache[key(c.FuncNameMangled, side)]
-		need := c.ownNeed(info, needed)
+		runs := c.narrowNeeded(c.ownNeed(info, needed), conds, len(info.OutTypes))
+		temps = c.prepareRepeatedOperands(side, runs, temps)
 		for i, outType := range info.OutTypes {
-			ran := c.andConds(slotCondAt(need, i), slotCondAt(conds, i), fmt.Sprintf("tested_ran_%d", i))
-			c.withCondBranch(ran, fmt.Sprintf("tested_work_%d", i), func() {
+			c.withCondBranch(slotCondAt(runs, i), fmt.Sprintf("tested_work_%d", i), func() {
 				val, _ := c.spineSlotValue(side, i, outType)
 				c.freeSymbolValue(val, "tested_value")
 			}, nil)
@@ -969,10 +969,11 @@ func (c *Compiler) resolveLogicalSide(slots []logicalSlot, side ast.Expression, 
 
 	before := c.frameMaskKeys()
 	conds, sideTemps := c.prepareSpine(side, needed, nil)
+	takes := c.narrowNeeded(needed, conds, len(slots))
+	sideTemps = c.prepareRepeatedOperands(side, takes, sideTemps)
 
 	for i, sl := range slots {
-		cond := c.andConds(slotCondAt(needed, i), slotCondAt(conds, i), fmt.Sprintf("logical_take_%d", i))
-		c.withSlotCondBranch(side, i, cond, fmt.Sprintf("logical_store_%d", i), func() {
+		c.withSlotCondBranch(side, i, slotCondAt(takes, i), fmt.Sprintf("logical_store_%d", i), func() {
 			c.storeLogicalValue(side, i, sl)
 		})
 	}
@@ -1468,14 +1469,16 @@ func (c *Compiler) isSlotAlignedSpine(expr ast.Expression) bool {
 // each slot then commits under its own condition — array slots store their
 // mask, scalar slots store their value when the slot condition holds and keep
 // the seeded prior value otherwise. Spine arithmetic for a slot compiles
-// inside that slot's branch, so a combine (e.g. a division) runs only when its
-// slot commits. The whole lowering sits behind any statement condition.
+// inside that slot's branch, and an operand repeated into several slots once
+// before them, so a combine (e.g. a division) runs only when a slot reading it
+// commits. The whole lowering sits behind any statement condition.
 func (c *Compiler) compilePerSlotAssign(expr ast.Expression, info *ExprInfo, slots []OutputSlot, stmtCond llvm.Value) {
 	c.withCondBranch(stmtCond, "stmt_cond", func() {
 		c.pushCondLHSFrame()
 		defer c.popCondLHSFrame()
 
 		conds, temps := c.prepareSpine(expr, nil, nil)
+		temps = c.prepareRepeatedOperands(expr, conds, temps)
 		for i, outType := range info.OutTypes {
 			c.commitSpineSlot(expr, i, slotCondAt(conds, i), slots[i].temp, outType)
 		}
@@ -1639,6 +1642,49 @@ func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Va
 	frame[key(c.FuncNameMangled, expr)] = loaded
 	temps = append(temps, condTemp{expr: expr, syms: loaded})
 	return broadcastConds(boundsOK, len(info.OutTypes)), temps
+}
+
+// prepareRepeatedOperands evaluates each operator of one slot that a node of
+// expr's spine repeats into several slots once, where some slot runs (runs
+// holds the slots' run conditions), and stashes it in the frame for every slot
+// to read, as a call feeding several slots runs once.
+func (c *Compiler) prepareRepeatedOperands(expr ast.Expression, runs []llvm.Value, temps []condTemp) []condTemp {
+	frame := c.requireCondLHSFrame()
+	op, ok := expr.(ast.Operation)
+	if _, framed := frame[key(c.FuncNameMangled, expr)]; framed || !ok {
+		return temps
+	}
+
+	n := len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes)
+	for _, operand := range op.Operands() {
+		if len(c.ExprCache[key(c.FuncNameMangled, operand)].OutTypes) == n {
+			temps = c.prepareRepeatedOperands(operand, runs, temps)
+			continue
+		}
+		if _, framed := frame[key(c.FuncNameMangled, operand)]; !framed {
+			temps = c.prepareRepeatedOperand(operand, c.orSlotConds(runs, "repeated_runs"), temps)
+		}
+	}
+	return temps
+}
+
+// prepareRepeatedOperand evaluates operand, an operator of one slot, under gate
+// (always when nil) and stashes its value in the frame and temps. Where gate
+// fails it holds a freeable zero, so its release stays unconditional.
+func (c *Compiler) prepareRepeatedOperand(operand ast.Expression, gate llvm.Value, temps []condTemp) []condTemp {
+	outType := c.ExprCache[key(c.FuncNameMangled, operand)].OutTypes[0]
+	mem := c.createEntryBlockAlloca(c.mapToLLVMType(outType), "repeated.mem")
+	c.withCondBranch(gate, "repeated", func() {
+		val, _ := c.spineSlotValue(operand, 0, outType)
+		coerced := c.coerceSymbolForType(val, outType, "repeated_val")
+		c.createStore(coerced.Val, mem, coerced.Type)
+	}, func() {
+		c.createStore(c.makeZeroValue(outType).Val, mem, outType)
+	})
+
+	syms := []*Symbol{{Val: c.createLoad(mem, outType, "repeated"), Type: outType}}
+	c.requireCondLHSFrame()[key(c.FuncNameMangled, operand)] = syms
+	return append(temps, condTemp{expr: operand, syms: syms})
 }
 
 // commitSpineSlot commits output slot i of a per-slot spine into its temp

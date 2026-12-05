@@ -622,6 +622,14 @@ ntwA = ((ntwN > 0) ÷ ntwZ) && 7
 ntwB, ntwC = Pair(ntwN, 1) > 0 && (((Pair(1, 1) > 0) ÷ Pair(ntwZ, 1)) && Pair(7, 7))
 "NeedTestedWork: -ntwA -ntwB -ntwC"
 
+# An operator of one slot repeated into two is built once for whichever slots
+# run, and each reads it: here only the second slot runs, then only the first.
+nroS = "z"
+nroA, nroB, nroC, nroD = "p", "q", "p", "q"
+nroA, nroB = (Pair("a", "z") > "y") ⊕ (((nroS > "a") ⊕ "!") ⊕ Pair("l", "r"))
+nroC, nroD = (Pair("z", "a") > "y") ⊕ (((nroS > "a") ⊕ "!") ⊕ Pair("l", "r"))
+"NeedRepeatedOperand: -nroA -nroB -nroC -nroD"
+
 # Where only some slots need a node, it still runs its leaves in source order,
 # so a read past the end stops the call after it: Loud never runs.
 nrdArr = [1 2]

@@ -175,6 +175,44 @@ x, y`},
 	}
 }
 
+func TestRepeatedOperandBuildsOnce(t *testing.T) {
+	code := `a, b = Pair(x, y)
+    a = x
+    b = y`
+	// "z" ⊕ "!" feeds both slots: it is built once where either slot runs and
+	// never where neither does, and each slot then builds its own concatenation.
+	cases := []struct {
+		name, script string
+		concats      int
+	}{
+		{"Statement", `s = "z"
+x, y = "p", "q"
+x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) ⊕ "."
+x, y`, 5},
+		{"OrSide", `s = "z"
+x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) || Pair("m", "n")
+x, y`, 3},
+		{"TestedSide", `s = "z"
+x, y = 4, 4
+x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) && Pair(7, 8)
+x, y`, 3},
+		{"OrSideNoSlotNeeds", `s = "z"
+x, y = "p", "q"
+x, y = (Pair("a", "b") > "y") ⊕ ((((s > "a") ⊕ "!") ⊕ Pair("l", "r")) || Pair("m", "n"))
+x, y`, 0},
+		{"TestedSideNoSlotNeeds", `s = "z"
+x, y = 4, 4
+x, y = (Pair(0, 0) > 0) + ((((s > "a") ⊕ "!") ⊕ Pair("l", "r")) && Pair(7, 8))
+x, y`, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ir := optimizedMainIR(t, "repeated_operand", code, tc.script)
+			require.Equal(t, tc.concats, strings.Count(ir, "@str_concat("))
+		})
+	}
+}
+
 func TestI64DivisionRunsBehindItsGuard(t *testing.T) {
 	cases := []struct {
 		name, script, divide string
