@@ -150,6 +150,7 @@ NeedSkipsDivide: 8 2
 NeedTestedWork: 4 4 7
 NeedRepeatedOperand: p zz!r zz!l q p q
 NeedRepeatedOperandLoop: aw!l bw!r
+NeedTwoRepeatedOperands: a!Lb? a!Rb?
 NeedReadBeforeCall: 9 9
 AlignedFirstOwnYield: 42 9
 called 8

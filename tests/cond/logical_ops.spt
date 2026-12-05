@@ -640,6 +640,11 @@ nrlA, nrlB = "p", "q"
 nrlA, nrlB = (Pair(nrlI, nrlI) >= 0 && Pair("a", "b")) ⊕ (((nrlWords[nrlI] > "a") ⊕ "!") ⊕ Pair("l", "r"))
 "NeedRepeatedOperandLoop: -nrlA -nrlB"
 
+# Two operators of one slot that the same slots repeat each get a cache of their
+# own, so each slot reads both.
+ntrA, ntrB = ((("a" > "0") ⊕ "!") ⊕ Pair("L", "R")) ⊕ (("b" > "0") ⊕ "?")
+"NeedTwoRepeatedOperands: -ntrA -ntrB"
+
 # Where only some slots need a node, it still runs its leaves in source order,
 # so a read past the end stops the call after it: Loud never runs.
 nrdArr = [1 2]

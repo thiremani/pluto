@@ -196,6 +196,10 @@ x, y`, 3},
 x, y = 4, 4
 x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) && Pair(7, 8)
 x, y`, 3},
+		{"TwoRepeatedOperands", `s = "z"
+x, y = "p", "q"
+x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) ⊕ ((s > "b") ⊕ "?")
+x, y`, 6},
 		{"StatementNoSlotNeeds", `s = "z"
 x, y = "p", "q"
 x, y = (Pair("a", "b") > "y") ⊕ (((s > "a") ⊕ "!") ⊕ Pair("l", "r"))
