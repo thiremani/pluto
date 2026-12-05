@@ -95,6 +95,9 @@ func TestZeroDivisorStopsTheProgram(t *testing.T) {
 		{"fallback_right_side", "d = [1 2]\nv = [0]\nn = v[0]\nx = (d[9] > 0) || (7 ÷ n)\nx"},
 		{"passing_check_in_fallback", "v = [3 0]\nm = v[0]\nn = v[1]\nx = ((m != 0) + 7 ÷ n) || 6\nx"},
 		{"passing_check_in_and", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = (m > 0) && ((m != 0) + 7 ÷ n)\nx"},
+		{"and_condition_divides", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = ((m != 0) ÷ n) && 7\nx"},
+		{"and_scalar_condition_divides_for_a_later_slot", "v = [0]\nz = v[0]\nx, y = 4, 4\nx, y = (Pair(1, 2) > Pair(5, 0)) + (((1 > 0) ÷ z) && Pair(7, 8))\nx, y"},
+		{"and_condition_divides_for_a_later_slot", "v = [0]\nz = v[0]\nx, y = 4, 4\nx, y = (Pair(1, 2) > Pair(5, 0)) + (((Pair(1, 1) > 0) ÷ Pair(1, z)) && Pair(7, 8))\nx, y"},
 		{"call_beside_passing_check", "v = [7 0]\nx = 5\nx = Quo(v[0], v[1]) > (v[0] != 0)\nx"},
 		{"passing_check_before_a_call", "v = [3 0]\nm = v[0]\nn = v[1]\nx = 5\nx = (m != 0) + (Quo(7, n) > 0)\nx"},
 		{"later_check_other_slot_failed", "v = [7 0]\na = v[0]\nn = v[1]\np, q = 8, 9\np, q = (Pair(1, 1) > Pair(2, n)) + ((Pair(a, a) ÷ Pair(1, n)) > 0)\np, q"},
@@ -128,6 +131,10 @@ func TestShapeMismatchStopsTheProgram(t *testing.T) {
 		{"empty_row_is_a_row", "d = [1 2]\nw = [8 8] ÷ d[9]\na = [1 2]\nx = [w a]\nx"},
 		{"failed_row_keeps_its_shape", "a = [1 2]\nb = [1 2 3]\nd = [1 2]\nx = [a ÷ d[9] b]\nx"},
 		{"failed_empty_row_keeps_its_shape", "a = [1]\nd = [1 2]\nx = [d[9] > 0 && []a  [[1]]]\nx"},
+		// The first slot's concatenation stops before the divide after it, which
+		// both slots repeat.
+		{"concat_before_a_repeated_divide", "a = [[1 2]]\nb = [[3 4 5]]\nv = [0]\nz = v[0]\nx, y = ((1 > 0 && Pair(a, a)) ⊕ Pair(b, b)) + ((1 > 0) ÷ z)\nx, y"},
+		{"concat_before_a_repeated_divide_in_an_or_side", "a = [[1 2]]\nb = [[3 4 5]]\nv = [0]\nz = v[0]\nx, y = (((1 > 0 && Pair(a, a)) ⊕ Pair(b, b)) + ((1 > 0) ÷ z)) || Pair(a, a)\nx, y"},
 	}
 	dir := buildStopPrograms(t, cases)
 

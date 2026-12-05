@@ -491,6 +491,27 @@ func IsLogicalAnd(exp Expression) (*InfixExpression, bool) {
 	return infix, true
 }
 
+// LogicalSides lists the sides of a chain of the logical operator op in the
+// order they run, however it is grouped: an && chain's conditions and then its
+// value, or an || chain's sides in the order they are tried. Any other
+// expression, a chain of the other operator included, is its own one side.
+func LogicalSides(expr Expression, op string) []Expression {
+	var sides []Expression
+	pending := []Expression{expr}
+	for len(pending) > 0 {
+		i := len(pending) - 1
+		node := pending[i]
+		pending = pending[:i]
+
+		if infix, ok := node.(*InfixExpression); ok && infix.Operator == op {
+			pending = append(pending, infix.Right, infix.Left)
+			continue
+		}
+		sides = append(sides, node)
+	}
+	return sides
+}
+
 func (ie *InfixExpression) expressionNode()        {}
 func (ie *InfixExpression) Tok() token.Token       { return ie.Token }
 func (ie *InfixExpression) Op() string             { return ie.Operator }
