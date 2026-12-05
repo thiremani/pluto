@@ -1651,9 +1651,10 @@ func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Va
 	return broadcastConds(boundsOK, len(info.OutTypes)), temps
 }
 
-// repeatedOperand is an operator of one slot that a node of several slots
-// repeats: mem holds its value once built is set, by the first slot that
-// reads it.
+// repeatedOperand caches the value of an operator of one slot that a node of
+// several slots repeats. Which of those slots reads it first is known only at
+// run time: that slot stores the value in mem and sets built, later slots
+// reuse it, and the release frees it only where built is set.
 type repeatedOperand struct {
 	op      ast.Operation
 	outType Type
@@ -1686,7 +1687,8 @@ func (c *Compiler) prepareRepeatedOperands(expr ast.Expression, reps []repeatedO
 	return reps
 }
 
-// newRepeatedOperand gives op an empty cache, marked unbuilt.
+// newRepeatedOperand gives op an empty cache: built is cleared where the slots
+// begin, each time they run.
 func (c *Compiler) newRepeatedOperand(op ast.Operation) repeatedOperand {
 	i1 := Int{Width: 1}
 	outType := c.ExprCache[key(c.FuncNameMangled, op)].OutTypes[0]
