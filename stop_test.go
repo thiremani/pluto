@@ -131,6 +131,10 @@ func TestShapeMismatchStopsTheProgram(t *testing.T) {
 		{"empty_row_is_a_row", "d = [1 2]\nw = [8 8] ÷ d[9]\na = [1 2]\nx = [w a]\nx"},
 		{"failed_row_keeps_its_shape", "a = [1 2]\nb = [1 2 3]\nd = [1 2]\nx = [a ÷ d[9] b]\nx"},
 		{"failed_empty_row_keeps_its_shape", "a = [1]\nd = [1 2]\nx = [d[9] > 0 && []a  [[1]]]\nx"},
+		// The first slot's concatenation stops before the divide after it, which
+		// both slots repeat.
+		{"concat_before_a_repeated_divide", "a = [[1 2]]\nb = [[3 4 5]]\nv = [0]\nz = v[0]\nx, y = ((1 > 0 && Pair(a, a)) ⊕ Pair(b, b)) + ((1 > 0) ÷ z)\nx, y"},
+		{"concat_before_a_repeated_divide_in_an_or_side", "a = [[1 2]]\nb = [[3 4 5]]\nv = [0]\nz = v[0]\nx, y = (((1 > 0 && Pair(a, a)) ⊕ Pair(b, b)) + ((1 > 0) ÷ z)) || Pair(a, a)\nx, y"},
 	}
 	dir := buildStopPrograms(t, cases)
 

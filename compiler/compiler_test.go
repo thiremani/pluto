@@ -196,6 +196,10 @@ x, y`, 3},
 x, y = 4, 4
 x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) && Pair(7, 8)
 x, y`, 3},
+		{"StatementNoSlotNeeds", `s = "z"
+x, y = "p", "q"
+x, y = (Pair("a", "b") > "y") ⊕ (((s > "a") ⊕ "!") ⊕ Pair("l", "r"))
+x, y`, 0},
 		{"OrSideNoSlotNeeds", `s = "z"
 x, y = "p", "q"
 x, y = (Pair("a", "b") > "y") ⊕ ((((s > "a") ⊕ "!") ⊕ Pair("l", "r")) || Pair("m", "n"))
@@ -211,6 +215,21 @@ x, y`, 0},
 			require.Equal(t, tc.concats, strings.Count(ir, "@str_concat("))
 		})
 	}
+}
+
+func TestUnbuiltRepeatedOperandAllocatesNothing(t *testing.T) {
+	code := `a, b = Pair(x, y)
+    a = x
+    b = y`
+	// t is known only at run time, where neither slot runs: "z" ⊕ "!" is never
+	// built, and no empty string stands in for it.
+	script := `ws = ["zz"]
+t = ws[0] || "y"
+s = "z"
+x, y = "p", "q"
+x, y = (Pair("a", "b") > t) ⊕ (((s > "a") ⊕ "!") ⊕ Pair("l", "r"))
+x, y`
+	require.NotContains(t, optimizedMainIR(t, "unbuilt_repeated_operand", code, script), "@zero_str")
 }
 
 func TestI64DivisionRunsBehindItsGuard(t *testing.T) {
