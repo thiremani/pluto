@@ -852,7 +852,7 @@ func (c *Compiler) runTestedSide(side ast.Expression, needed []llvm.Value) []llv
 	if _, framed := c.requireCondLHSFrame()[key(c.FuncNameMangled, side)]; !framed {
 		info := c.ExprCache[key(c.FuncNameMangled, side)]
 		runs := c.narrowNeeded(c.ownNeed(info, needed), conds, len(info.OutTypes))
-		reps := c.prepareRepeatedOperands(side, nil)
+		reps := c.prepareRepeatedOperands(side, len(info.OutTypes), nil)
 		repeated := repeatedByOperator(reps)
 		for i, outType := range info.OutTypes {
 			c.withCondBranch(slotCondAt(runs, i), fmt.Sprintf("tested_work_%d", i), func() {
@@ -965,14 +965,15 @@ func (c *Compiler) newLogicalSlots(outTypes []Type) []logicalSlot {
 // from it: a ||'s right side needs the slots its left side left empty, a &&'s
 // right side the slots whose left side yielded.
 func (c *Compiler) resolveLogicalSide(slots []logicalSlot, side ast.Expression, needed []llvm.Value) []llvm.Value {
-	if len(c.ExprCache[key(c.FuncNameMangled, side)].OutTypes) < len(slots) {
+	n := len(c.ExprCache[key(c.FuncNameMangled, side)].OutTypes)
+	if n < len(slots) {
 		return c.resolveRepeatedSide(slots, side, needed)
 	}
 
 	before := c.frameMaskKeys()
 	conds, sideTemps := c.prepareSpine(side, needed, nil)
 	takes := c.narrowNeeded(needed, conds, len(slots))
-	reps := c.prepareRepeatedOperands(side, nil)
+	reps := c.prepareRepeatedOperands(side, n, nil)
 	repeated := repeatedByOperator(reps)
 
 	for i, sl := range slots {
@@ -1483,7 +1484,7 @@ func (c *Compiler) compilePerSlotAssign(expr ast.Expression, info *ExprInfo, slo
 		defer c.popCondLHSFrame()
 
 		conds, temps := c.prepareSpine(expr, nil, nil)
-		reps := c.prepareRepeatedOperands(expr, nil)
+		reps := c.prepareRepeatedOperands(expr, len(info.OutTypes), nil)
 		repeated := repeatedByOperator(reps)
 		for i, outType := range info.OutTypes {
 			c.commitSpineSlot(expr, i, slotCondAt(conds, i), slots[i].temp, outType, repeated)
@@ -1663,26 +1664,21 @@ type repeatedOperand struct {
 }
 
 // prepareRepeatedOperands gives each operator of one slot that a node of
-// expr's spine repeats into several slots an empty cache, which the first slot
-// to read it fills, so the operator runs once, in source order, and only for a
-// slot that runs.
-func (c *Compiler) prepareRepeatedOperands(expr ast.Expression, reps []repeatedOperand) []repeatedOperand {
-	frame := c.requireCondLHSFrame()
+// expr's spine of n slots repeats an empty cache, which the first slot to read
+// it fills, so the operator runs once, in source order, and only for a slot
+// that runs. A node the frame holds, a check or a leaf, is computed once
+// already.
+func (c *Compiler) prepareRepeatedOperands(expr ast.Expression, n int, reps []repeatedOperand) []repeatedOperand {
 	op, ok := expr.(ast.Operation)
-	if _, framed := frame[key(c.FuncNameMangled, expr)]; framed || !ok {
+	if _, framed := c.requireCondLHSFrame()[key(c.FuncNameMangled, expr)]; framed || !ok {
 		return reps
 	}
+	if len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes) != n {
+		return append(reps, c.newRepeatedOperand(op))
+	}
 
-	n := len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes)
 	for _, operand := range op.Operands() {
-		if len(c.ExprCache[key(c.FuncNameMangled, operand)].OutTypes) == n {
-			reps = c.prepareRepeatedOperands(operand, reps)
-			continue
-		}
-		repeated, isOp := operand.(ast.Operation)
-		if _, framed := frame[key(c.FuncNameMangled, operand)]; isOp && !framed {
-			reps = append(reps, c.newRepeatedOperand(repeated))
-		}
+		reps = c.prepareRepeatedOperands(operand, n, reps)
 	}
 	return reps
 }
