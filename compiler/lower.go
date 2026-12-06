@@ -45,9 +45,6 @@ func (m slotMask) at(i int) llvm.Value {
 	if m.bits != nil {
 		return m.bits[i]
 	}
-	if i < 0 || i >= m.width {
-		panic(fmt.Sprintf("internal: slot index %d out of range for width %d", i, m.width))
-	}
 	return llvm.Value{}
 }
 
