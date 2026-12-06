@@ -3033,6 +3033,12 @@ b, c`)
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
 		c.spreadScalarYield(twoSlotNeed, twoSlotNeed, "align_yielded")
 	})
+	require.PanicsWithValue(t, "internal: slot index 1 out of range for width 1", func() {
+		allSlots(1).at(1)
+	})
+	require.PanicsWithValue(t, "internal: slot index -1 out of range for width 1", func() {
+		allSlots(1).at(-1)
+	})
 
 	// Valid width transition when only slot 1 requests the scalar:
 	// anyOf narrows width 2 -> 1, and spreadScalarYield spreads width 1 -> 2

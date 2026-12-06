@@ -9,10 +9,11 @@ import (
 	"tinygo.org/x/go-llvm"
 )
 
-// slotMask is a per-slot boolean mask of a fixed width: a context's need, a
+// slotMask is a per-slot boolean mask of a fixed positive width (guaranteed by
+// PIR validation rejecting zero-output value nodes): a context's need, a
 // node's yielded slots, or the slots a node built. A nil bits slice means
 // every slot is set (every slot needed, every slot that ran yielded, or every
-// slot built). Every width mismatch panics immediately; transitions between a
+// slot built). Width mismatches panic in checkWidth; transitions between a
 // repeated scalar (width 1) and a multi-slot consumer go through explicit
 // helpers (anyOf, spreadScalarYield, operandNeed).
 type slotMask struct {
@@ -67,6 +68,9 @@ func (m slotMask) checkWidth(width int) {
 
 // at returns slot i's bit (nil when unconditionally set).
 func (m slotMask) at(i int) llvm.Value {
+	if i < 0 || i >= m.width {
+		panic(fmt.Sprintf("internal: slot index %d out of range for width %d", i, m.width))
+	}
 	if m.bits == nil {
 		return llvm.Value{}
 	}
