@@ -11,25 +11,14 @@ import (
 
 // slotMask is a per-slot boolean mask of a fixed positive width (guaranteed by
 // PIR validation rejecting zero-output value nodes): a context's need, a
-// node's yielded slots, or the slots a node built. A nil bits slice means
-// every slot is set (every slot needed, every slot that ran yielded, or every
-// slot built). Width mismatches panic in checkWidth; transitions between a
-// repeated scalar (width 1) and a multi-slot consumer go through explicit
-// helpers (anyOf, spreadScalarYield, operandNeed).
+// node's yielded slots, or the slots a node built. bits is either nil (every
+// slot unconditionally set) or a slice of width non-nil i1 values. Width
+// mismatches panic in checkWidth; transitions between a repeated scalar (width
+// 1) and a multi-slot consumer go through explicit helpers (anyOf,
+// spreadScalarYield, operandNeed).
 type slotMask struct {
 	width int
 	bits  []llvm.Value
-}
-
-// newSlotMask wraps per-slot bits as a slotMask, canonicalizing an all-nil
-// slice to nil bits so bits == nil means every slot is unconditionally set.
-func newSlotMask(bits []llvm.Value) slotMask {
-	for _, bit := range bits {
-		if !bit.IsNil() {
-			return slotMask{width: len(bits), bits: bits}
-		}
-	}
-	return slotMask{width: len(bits)}
 }
 
 // repeatBit returns a width-slot mask where every slot carries bit.
@@ -289,9 +278,9 @@ func (c *Compiler) narrowMask(need, held slotMask) slotMask {
 	}
 	out := make([]llvm.Value, need.width)
 	for i := range out {
-		out[i] = c.andConds(need.at(i), held.at(i), fmt.Sprintf("need_%d", i))
+		out[i] = c.builder.CreateAnd(need.bits[i], held.bits[i], fmt.Sprintf("need_%d", i))
 	}
-	return newSlotMask(out)
+	return slotMask{width: need.width, bits: out}
 }
 
 // notMask negates each slot of m, preserving its width.
@@ -303,18 +292,13 @@ func (c *Compiler) notMask(m slotMask, name string) slotMask {
 		return repeatBit(c.builder.CreateNot(bit, name), m.width)
 	}
 	negated := make([]llvm.Value, m.width)
-	for i := range negated {
-		bit := m.at(i)
-		if bit.IsNil() {
-			negated[i] = llvm.ConstInt(c.mapToLLVMType(Int{Width: 1}), 0, false)
-			continue
-		}
+	for i, bit := range m.bits {
 		negated[i] = c.builder.CreateNot(bit, name)
 	}
-	return newSlotMask(negated)
+	return slotMask{width: m.width, bits: negated}
 }
 
-// orMasks ORs two masks of identical width slot by slot (nil means true).
+// orMasks ORs two masks of identical width slot by slot.
 func (c *Compiler) orMasks(a, b slotMask, name string) slotMask {
 	b.checkWidth(a.width)
 	if a.bits == nil || b.bits == nil {
@@ -322,13 +306,9 @@ func (c *Compiler) orMasks(a, b slotMask, name string) slotMask {
 	}
 	out := make([]llvm.Value, a.width)
 	for i := range out {
-		av, bv := a.at(i), b.at(i)
-		if av.IsNil() || bv.IsNil() {
-			continue
-		}
-		out[i] = c.builder.CreateOr(av, bv, name)
+		out[i] = c.builder.CreateOr(a.bits[i], b.bits[i], name)
 	}
-	return newSlotMask(out)
+	return slotMask{width: a.width, bits: out}
 }
 
 // foldMask ANDs every slot of m into one bit (nil when every slot is set).
@@ -348,10 +328,10 @@ func (c *Compiler) andMaskWithBit(m slotMask, bit llvm.Value, name string) slotM
 		return repeatBit(c.andConds(b, bit, name), m.width)
 	}
 	out := make([]llvm.Value, m.width)
-	for i := range out {
-		out[i] = c.andConds(m.at(i), bit, name)
+	for i, mb := range m.bits {
+		out[i] = c.builder.CreateAnd(mb, bit, name)
 	}
-	return newSlotMask(out)
+	return slotMask{width: m.width, bits: out}
 }
 
 // operandNeed converts a parent operator's or comparison's need to operand's
@@ -557,7 +537,7 @@ func (c *Compiler) wholeYields(sources []loweredSource, n int) slotMask {
 	for i := range yielded {
 		yielded[i] = c.groupYielded(loweredNode{sources: sources}, []int{i})
 	}
-	return newSlotMask(yielded)
+	return slotMask{width: n, bits: yielded}
 }
 
 // compareSlots compares a check's operands slot by slot: whole where every
@@ -617,7 +597,7 @@ func (c *Compiler) compareOperands(cmp *ast.InfixExpression, n int) loweredValue
 		out[i], held[i] = c.compareScalars(cmp.Operator, slotAt(left, i), slotAt(right, i))
 	}
 	c.freeTemporary(cmp.Right, right)
-	return loweredValue{out: out, yielded: newSlotMask(held)}
+	return loweredValue{out: out, yielded: slotMask{width: n, bits: held}}
 }
 
 // lowerEval compiles one eval under need (width matching ev's slots) and
@@ -1142,7 +1122,7 @@ func (c *Compiler) loadMask(flags []llvm.Value, width int, name string) slotMask
 	for i, flag := range flags {
 		bits[i] = c.createLoad(flag, Int{Width: 1}, name)
 	}
-	return newSlotMask(bits)
+	return slotMask{width: width, bits: bits}
 }
 
 // groupYielded is the bit that says whether the slots of group yielded: some

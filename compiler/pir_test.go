@@ -2994,7 +2994,7 @@ b, c`)
 	i1 := c.mapToLLVMType(Int{Width: 1})
 	falseBit := llvm.ConstInt(i1, 0, false)
 	trueBit := llvm.ConstInt(i1, 1, false)
-	twoSlotNeed := newSlotMask([]llvm.Value{falseBit, trueBit})
+	twoSlotNeed := slotMask{width: 2, bits: []llvm.Value{falseBit, trueBit}}
 
 	// Position builder in a scratch block so mask helpers can emit instructions.
 	fnType := llvm.FunctionType(c.Context.VoidType(), []llvm.Type{i1}, false)
