@@ -42,13 +42,13 @@ func (m slotMask) checkWidth(width int) {
 
 // at returns slot i's bit (nil when unconditionally set).
 func (m slotMask) at(i int) llvm.Value {
+	if m.bits != nil {
+		return m.bits[i]
+	}
 	if i < 0 || i >= m.width {
 		panic(fmt.Sprintf("internal: slot index %d out of range for width %d", i, m.width))
 	}
-	if m.bits == nil {
-		return llvm.Value{}
-	}
-	return m.bits[i]
+	return llvm.Value{}
 }
 
 // uniformBit reports whether every slot of m carries the exact same bit value
