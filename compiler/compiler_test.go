@@ -243,8 +243,9 @@ func TestSkippedLeafAllocatesNothing(t *testing.T) {
 a, b = Pair(x, y)
     a = x
     b = y`
-	// Tag runs only where s > "zz"; where it does not, its slots hold nulls for
-	// cleanup, not empty heap strings.
+	// Tag runs only where s > "zz". Where it does not, its slots hold nulls for
+	// cleanup, so that arm calls nothing, whatever the runtime names its string
+	// copy.
 	script := `ws = ["z"]
 s = ws[0] || "y"
 x, y = "p", "q"
@@ -255,7 +256,7 @@ x, y`
 	require.NotEqual(t, -1, start)
 	skipped := ir[start:]
 	skipped = skipped[:strings.Index(skipped, "\n\n")]
-	require.NotContains(t, skipped, "@strdup(")
+	require.NotContains(t, skipped, " call ")
 }
 
 func TestI64DivisionRunsBehindItsGuard(t *testing.T) {
