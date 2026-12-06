@@ -3085,7 +3085,7 @@ a, b`)
 // The per-slot built mask replaces the together flag while keeping cleanup
 // distinct between a multi-output call (which builds both slots whenever the
 // call ran, freeing both behind one ran branch) and a slotwise operator (which
-// builds only needed slots, freeing each behind its own slotRan branch).
+// builds only needed slots, freeing each behind its own needed branch).
 func TestPlanBuiltMaskDistinguishesCallFromOperator(t *testing.T) {
 	code := `p, q = PairStr(x, y)
     p = MkStr(x) ⊕ "!"
@@ -3111,7 +3111,7 @@ s = MkStr(x)
 
 	opIR, _ := compileScriptAndCodeIR(t, "planBuiltOp", code, `_, _ = PairStr(3, 1) > PairStr(1, 5) || (PairStr(9, 9) ⊕ "?")`)
 	// Trace each slot of the fallback operator from its slot_need guard through
-	// its staged string alloca and slotRan flag to its matching free block.
+	// its staged string alloca and needed flag to its matching free block.
 	slot0Branch := regexp.MustCompile(`br i1 (%first_failed\d*), label %(slot_need_if\d*), label %(slot_need_cont\d*)`).FindStringSubmatch(irBlock(opIR, "first_fallback_if"))
 	require.NotNil(t, slot0Branch, "expected slot 0 guard in fallback")
 	slot1Branch := regexp.MustCompile(`br i1 (%first_failed\d*), label %(slot_need_if\d*), label %(slot_need_cont\d*)`).FindStringSubmatch(irBlock(opIR, slot0Branch[3]))

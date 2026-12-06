@@ -65,7 +65,7 @@ func (m slotMask) uniformBit() (llvm.Value, bool) {
 
 // loweredValue is a node's result: its slot values paired with the width-typed
 // mask of slots that yielded. A missing yield mask (yielded.bits == nil) means
-// every slot that ran yielded; ran stays separate on loweredSource.
+// every needed slot yielded; needed and built live on loweredSource.
 type loweredValue struct {
 	out     []*Symbol
 	yielded slotMask
@@ -73,32 +73,23 @@ type loweredValue struct {
 
 // loweredSource is one eval or check that can supply a node's outcome, or the
 // node an align repeats, taken whole, after it ran: its slots, in memory where
-// it ran on a path of its own, and masks. ran: the node ran, nil where it ran
-// unconditionally on its path. slotRan: each slot's work ran (bits == nil where
-// every slot ran with the node). built: each slot was constructed by the node
-// (all slots share ran for a multi-output call; per-slot slotRan for a
-// slotwise operator). yielded: each slot yielded the outcome, width matching
-// the selection it feeds. transfer: which of a mapping's transfers its value
-// takes, those of the plan's suppliers before it counted. An align's suppliers
-// take one: none is owned or takes over its owner's value, and the validator
-// holds a mapping's sources to storing or none storing.
+// it ran on a path of its own, and masks. needed: each slot of the source its
+// context requested (width len(out), bits == nil where unconditional on its
+// path). built: each slot the node constructed (width len(out): all slots share
+// the node's ran flag for a multi-output call; equals needed otherwise).
+// yielded: each slot that yielded the outcome, width matching the selection it
+// feeds (unchecked evals report bits == nil until lowerStaged intersects with
+// need). transfer: which of a mapping's transfers its value takes, those of the
+// plan's suppliers before it counted. An align's suppliers take one: none is
+// owned or takes over its owner's value, and the validator holds a mapping's
+// sources to storing or none storing.
 type loweredSource struct {
 	id       pir.OutcomeID
 	out      []*Symbol
-	ran      llvm.Value
-	slotRan  slotMask
+	needed   slotMask
 	built    slotMask
 	yielded  slotMask
 	transfer int
-}
-
-// ranAt is the bit that says slot i of the selection src supplies ran: its
-// own bit where its node's need was per slot, and otherwise the node's.
-func (src loweredSource) ranAt(i int) llvm.Value {
-	if src.slotRan.bits != nil {
-		return src.slotRan.at(i)
-	}
-	return src.ran
 }
 
 // loweredNode is one node of a plan's execute region after it ran: the
@@ -390,8 +381,8 @@ func (c *Compiler) lowerValues(plan *pir.AssignPlan) []loweredNode {
 }
 
 // lowerSource runs an eval or a check under need (width matching sup's slots)
-// and returns its outcome with the masks saying which slots ran, were built,
-// and yielded.
+// and returns its outcome with the masks saying which slots were needed, were
+// built, and yielded.
 func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	n := pir.SlotCount(sup)
 	need.checkWidth(n)
@@ -399,7 +390,7 @@ func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	if pir.BuildsTogether(sup) {
 		built = slotMask{width: n}
 	}
-	src := loweredSource{slotRan: need, built: built}
+	src := loweredSource{needed: need, built: built}
 	if check, isCheck := sup.(*pir.Check); isCheck {
 		res := c.lowerCheck(check, need)
 		src.id, src.out, src.yielded = check.Result, res.out, res.yielded
@@ -790,7 +781,7 @@ func (c *Compiler) derefSlots(syms []*Symbol) []*Symbol {
 // for an align and one otherwise.
 type sideFlags struct {
 	ran      llvm.Value
-	slotRan  []llvm.Value
+	needed   []llvm.Value
 	yielded  []llvm.Value
 	align    []llvm.Value
 	supplies int
@@ -821,20 +812,21 @@ func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNam
 }
 
 // loadSources reads into sources the flags a selection of n slots set for
-// them, once it ran: where each ran, which slots it built (derived from ran
-// for multi-output calls and from slotRan for slotwise operators), and which
-// slots it yielded, through the align it sits behind.
+// them, once it ran: which slots were needed, which slots it built (derived
+// from ran for multi-output calls and from needed otherwise), and which slots
+// it yielded, through the align it sits behind.
 func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int, names flagNames) {
 	i1 := Int{Width: 1}
 	transfer := 0
 	for i := range sources {
 		sources[i].transfer = transfer
 		transfer += flags[i].supplies
+		var ran llvm.Value
 		if !flags[i].ran.IsNil() {
-			sources[i].ran = c.createLoad(flags[i].ran, i1, names.ran)
+			ran = c.createLoad(flags[i].ran, i1, names.ran)
 		}
 		if flags[i].align != nil {
-			sources[i].slotRan = slotMask{width: 1}
+			sources[i].needed = slotMask{width: 1}
 			// An aligned side allocates no ran flag, so built cannot distinguish
 			// a skipped side after branches rejoin. Safe today because the router
 			// rejects repeated owned suppliers (planSideEligible); lifting that
@@ -843,11 +835,16 @@ func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int
 			sources[i].yielded = c.loadSourceYield(flags[i], n, names.yielded)
 			continue
 		}
-		sources[i].slotRan = c.loadMask(flags[i].slotRan, n, names.ran+"_slot")
-		if !sources[i].ran.IsNil() {
-			sources[i].built = repeatBit(sources[i].ran, n)
+		if flags[i].needed != nil {
+			sources[i].needed = c.loadMask(flags[i].needed, n, names.ran+"_slot")
+			if !ran.IsNil() {
+				sources[i].built = repeatBit(ran, n)
+			} else {
+				sources[i].built = sources[i].needed
+			}
 		} else {
-			sources[i].built = sources[i].slotRan
+			sources[i].needed = repeatBit(ran, n)
+			sources[i].built = sources[i].needed
 		}
 		sources[i].yielded = c.loadSourceYield(flags[i], n, names.yielded)
 	}
@@ -886,7 +883,7 @@ func (c *Compiler) appendSideFlags(flags []sideFlags, node pir.Node, inLast bool
 		}
 		return append(flags, sideFlags{
 			ran:      ran,
-			slotRan:  c.clearedFlags(names.ran+"_slot.mem", n),
+			needed:   c.clearedFlags(names.ran+"_slot.mem", n),
 			yielded:  c.clearedFlags(names.yielded+".mem", n),
 			supplies: 1,
 		})
@@ -981,7 +978,7 @@ func (c *Compiler) lowerSide(side []pir.Node, need slotMask, tested []pir.Outcom
 	sources[0] = loweredSource{
 		id:      align.Source,
 		out:     c.stageSlots(res.out, slot),
-		slotRan: slotMask{width: 1},
+		needed:  slotMask{width: 1},
 		built:   slotMask{width: 1},
 		yielded: c.spreadScalarYield(need, res.yielded, "align_yielded"),
 	}
@@ -1059,14 +1056,14 @@ func (c *Compiler) lowerStaged(sup pir.Supplier, need slotMask, slot string, fla
 	if !flags.ran.IsNil() {
 		c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 1, false), flags.ran, i1)
 	}
-	if flags.slotRan == nil {
+	if flags.needed == nil {
 		if src.yielded.bits != nil {
 			c.createStore(src.yielded.at(0), flags.yielded[0], i1)
 		}
 		return src
 	}
 
-	c.storeMask(flags.slotRan, need)
+	c.storeMask(flags.needed, need)
 	c.storeMask(flags.yielded, c.narrowMask(need, src.yielded))
 	return src
 }
@@ -1267,7 +1264,7 @@ func (c *Compiler) landSources(plan *pir.AssignPlan, n loweredNode, group []int,
 	c.withCondBranch(src.yielded.at(group[0]), "assign_write", func() {
 		c.commitSource(plan, n, group, i)
 	}, func() {
-		c.dropRanSlots(plan.Skipped, src, group, "temp_free")
+		c.dropNeededSlots(plan.Skipped, src, group, "temp_free")
 		if i+1 < len(n.sources) {
 			c.landSources(plan, n, group, i+1)
 		}
@@ -1287,14 +1284,14 @@ func (c *Compiler) commitSource(plan *pir.AssignPlan, n loweredNode, group []int
 }
 
 // dropUnneeded releases each slot of n's sources that a node built even though
-// its context did not need it: where the slot was built and did not run.
+// its context did not need it: where the slot was built and not needed.
 func (c *Compiler) dropUnneeded(plan *pir.AssignPlan, n loweredNode) {
 	for _, src := range n.sources {
 		for _, ref := range plan.Unneeded {
 			if ref.Outcome != src.id {
 				continue
 			}
-			idle := c.builder.CreateNot(src.ranAt(ref.Slot), "slot_idle")
+			idle := c.builder.CreateNot(src.needed.at(ref.Slot), "slot_idle")
 			c.withCondBranch(c.andConds(src.built.at(ref.Slot), idle, "unneeded"), "unneeded", func() {
 				c.freeSymbolValue(src.out[ref.Slot], "unneeded_free")
 			}, nil)
@@ -1333,14 +1330,14 @@ func discardsAny(plan *pir.AssignPlan, sources []loweredSource) bool {
 	return false
 }
 
-// dropRanSlots releases the slots of src that refs names among those behind
-// the slots of group, where they ran.
-func (c *Compiler) dropRanSlots(refs []pir.OutcomeRef, src loweredSource, group []int, loadName string) {
+// dropNeededSlots releases the slots of src that refs names among those behind
+// the slots of group, where they were needed.
+func (c *Compiler) dropNeededSlots(refs []pir.OutcomeRef, src loweredSource, group []int, loadName string) {
 	own := sourceSlots(src, group)
 	if !namesSlots(refs, src.id, own) {
 		return
 	}
-	c.withCondBranch(src.ranAt(group[0]), "ran", func() {
+	c.withCondBranch(src.needed.at(own[0]), "ran", func() {
 		c.dropSourceSlots(refs, src, own, loadName)
 	}, nil)
 }
