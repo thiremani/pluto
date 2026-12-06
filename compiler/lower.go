@@ -72,17 +72,19 @@ type loweredValue struct {
 }
 
 // loweredSource is one eval or check that can supply a node's outcome, or the
-// node an align repeats, taken whole, after it ran: its slots, in memory where
-// it ran on a path of its own, and masks. needed: each slot of the source its
-// context requested (width len(out), bits == nil where unconditional on its
-// path). built: each slot the node constructed (width len(out): all slots share
-// the node's ran flag for a multi-output call; equals needed otherwise).
-// yielded: each slot that yielded the outcome, width matching the selection it
-// feeds (unchecked evals report bits == nil until lowerStaged intersects with
-// need). transfer: which of a mapping's transfers its value takes, those of the
-// plan's suppliers before it counted. An align's suppliers take one: none is
-// owned or takes over its owner's value, and the validator holds a mapping's
-// sources to storing or none storing.
+// node an align repeats, taken whole, after it ran: its slots (out may hold a
+// single value shared across slots, e.g. an aligned scalar or a comparison with
+// a scalar left operand), in memory where it ran on a path of its own, and
+// masks. needed: each logical result slot of the source its context requested
+// (bits == nil where unconditional on its path). built: each logical result
+// slot the node constructed (all slots share the node's ran flag when
+// pir.BuildsTogether holds; equals needed otherwise). yielded: each slot that
+// yielded the outcome, width matching the selection it feeds (unchecked evals
+// report bits == nil until lowerStaged intersects with need). transfer: which
+// of a mapping's transfers its value takes, those of the plan's suppliers
+// before it counted. An align's suppliers take one: none is owned or takes over
+// its owner's value, and the validator holds a mapping's sources to storing or
+// none storing.
 type loweredSource struct {
 	id       pir.OutcomeID
 	out      []*Symbol
@@ -812,9 +814,8 @@ func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNam
 }
 
 // loadSources reads into sources the flags a selection of n slots set for
-// them, once it ran: which slots were needed, which slots it built (derived
-// from ran for multi-output calls and from needed otherwise), and which slots
-// it yielded, through the align it sits behind.
+// them, once it ran: which slots were needed, which slots it built, and which
+// slots it yielded, through the align it sits behind.
 func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int, names flagNames) {
 	i1 := Int{Width: 1}
 	transfer := 0
