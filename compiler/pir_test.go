@@ -3001,8 +3001,13 @@ b, c`)
 	fn := llvm.AddFunction(c.Module, "slot_mask_width_probe", fnType)
 	c.builder.SetInsertPointAtEnd(c.Context.AddBasicBlock(fn, "entry"))
 
-	oneSlotEval := &pir.Eval{Result: 0, Expr: oneSlotOp, Slots: []pir.Slot{{Type: Int{Width: 64}}}}
-	oneSlotCheck := &pir.Check{Result: 0, Expr: oneSlotCmp, Slots: []pir.Slot{{Type: Int{Width: 64}}}}
+	i64 := Int{Width: 64}
+	oneSlotEval := &pir.Eval{Result: 0, Expr: oneSlotOp, Slots: []pir.Slot{{Type: i64}}}
+	oneSlotCheck := &pir.Check{Result: 0, Expr: oneSlotCmp, Slots: []pir.Slot{{Type: i64}}}
+	threeSlotAlignSide := []pir.Node{
+		oneSlotCheck,
+		&pir.Align{Result: 1, Types: []pir.Type{i64, i64, i64}, Source: 0},
+	}
 
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
 		c.slotwiseValue(oneSlotOp, twoSlotNeed, nil)
@@ -3015,6 +3020,9 @@ b, c`)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
 		c.lowerTested(oneSlotCheck, twoSlotNeed, nil)
+	})
+	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 3", func() {
+		c.lowerTestedSide(threeSlotAlignSide, twoSlotNeed, nil)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 1 does not match 2", func() {
 		c.narrowMask(twoSlotNeed, singleSlotMask(trueBit))
@@ -3087,18 +3095,48 @@ s = MkStr(x)
     s = "s-x"
 `
 	callIR, _ := compileScriptAndCodeIR(t, "planBuiltCall", code, `_, _ = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)`)
-	callBranch := irCapture(t, callIR, `br i1 %first_side_ran\d*, label %(ran_if\d*),`)
-	callRanBlock := irBlock(callIR, callBranch)
+	callFallback := irBlock(callIR, "first_fallback_if")
+	callStaged := regexp.MustCompile(`store ptr %\S+, ptr (%first_side\.mem\d*),`).FindAllStringSubmatch(callFallback, -1)
+	require.Len(t, callStaged, 2, "the fallback call must stage both output strings")
+	callRanFlag := irCapture(t, callFallback, `store i1 true, ptr (%first_side_ran\.mem\d*),`)
+	callRanBit := irCapture(t, callIR, `(%first_side_ran\d*) = load i1, ptr `+regexp.QuoteMeta(callRanFlag)+`,`)
+	callRanBlock := irBlock(callIR, irCapture(t, callIR, `br i1 `+regexp.QuoteMeta(callRanBit)+`, label %(ran_if\d*),`))
 	require.Equal(t, 2, strings.Count(callRanBlock, "call void @free(ptr %discard"),
-		"a discarded two-output call must free both strings behind one ran branch")
+		"the fallback call must free both strings behind its single ran branch")
+	for _, m := range callStaged {
+		loaded := irCapture(t, callRanBlock, `(%discard\d*) = load ptr, ptr `+regexp.QuoteMeta(m[1])+`,`)
+		require.Contains(t, callRanBlock, "call void @free(ptr "+loaded+")",
+			"the fallback ran branch must free staged string %s", m[1])
+	}
 
 	opIR, _ := compileScriptAndCodeIR(t, "planBuiltOp", code, `_, _ = PairStr(3, 1) > PairStr(1, 5) || (PairStr(9, 9) ⊕ "?")`)
-	opSlotBranches := regexp.MustCompile(`br i1 (%first_side_ran_slot\d*), label %(ran_if\d*),`).FindAllStringSubmatch(opIR, -1)
-	require.Len(t, opSlotBranches, 2, "a discarded slotwise operator must guard each slot's free by its own slotRan bit")
-	require.NotEqual(t, opSlotBranches[0][1], opSlotBranches[1][1], "each slot must branch on its own slotRan bit")
-	for _, m := range opSlotBranches {
-		require.Equal(t, 1, strings.Count(irBlock(opIR, m[2]), "call void @free(ptr %discard"),
-			"each per-slot branch must free only that slot's string")
+	// Trace each slot of the fallback operator from its slot_need guard through
+	// its staged string alloca and slotRan flag to its matching free block.
+	slot0Branch := regexp.MustCompile(`br i1 (%first_failed\d*), label %(slot_need_if\d*), label %(slot_need_cont\d*)`).FindStringSubmatch(irBlock(opIR, "first_fallback_if"))
+	require.NotNil(t, slot0Branch, "expected slot 0 guard in fallback")
+	slot1Branch := regexp.MustCompile(`br i1 (%first_failed\d*), label %(slot_need_if\d*), label %(slot_need_cont\d*)`).FindStringSubmatch(irBlock(opIR, slot0Branch[3]))
+	require.NotNil(t, slot1Branch, "expected slot 1 guard after slot 0")
+	require.NotEqual(t, slot0Branch[1], slot1Branch[1], "each operator slot must have its own need bit")
+
+	opStaging := irBlock(opIR, slot1Branch[3])
+	require.NotContains(t, opStaging, "first_side_ran.mem", "a slotwise operator must not set a whole-node ran flag")
+	slotGuards := [][2]string{
+		{slot0Branch[1], slot0Branch[2]},
+		{slot1Branch[1], slot1Branch[2]},
+	}
+	for slot, g := range slotGuards {
+		needBit, buildLabel := g[0], g[1]
+		slotValMem := irCapture(t, irBlock(opIR, buildLabel), `store ptr %str_concat_result\d*, ptr (%slot_value\.mem\d*),`)
+		slotVal := irCapture(t, opStaging, `(%slot_value\d*) = load ptr, ptr `+regexp.QuoteMeta(slotValMem)+`,`)
+		stagedMem := irCapture(t, opStaging, `store ptr `+regexp.QuoteMeta(slotVal)+`, ptr (%first_side\.mem\d*),`)
+		slotFlag := irCapture(t, opStaging, `store i1 `+regexp.QuoteMeta(needBit)+`, ptr (%first_side_ran_slot\.mem\d*),`)
+		slotBit := irCapture(t, opIR, `(%first_side_ran_slot\d*) = load i1, ptr `+regexp.QuoteMeta(slotFlag)+`,`)
+		ranBlock := irBlock(opIR, irCapture(t, opIR, `br i1 `+regexp.QuoteMeta(slotBit)+`, label %(ran_if\d*),`))
+		require.Equal(t, 1, strings.Count(ranBlock, "call void @free(ptr %discard"),
+			"slot %d's ran branch must free only one string", slot)
+		loaded := irCapture(t, ranBlock, `(%discard\d*) = load ptr, ptr `+regexp.QuoteMeta(stagedMem)+`,`)
+		require.Contains(t, ranBlock, "call void @free(ptr "+loaded+")",
+			"slot %d's ran branch must free its own staged string %s", slot, stagedMem)
 	}
 }
 

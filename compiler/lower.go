@@ -256,8 +256,9 @@ func (c *Compiler) lowerTested(node pir.Node, need slotMask, tested []pir.Outcom
 // bit gating need, and a one-slot side in a multi-slot last runs whole and
 // spreads its yield to need.
 func (c *Compiler) lowerTestedSide(side []pir.Node, need slotMask, tested []pir.OutcomeRef) slotMask {
-	switch side[len(side)-1].(type) {
+	switch n := side[len(side)-1].(type) {
 	case *pir.Align:
+		need.checkWidth(len(n.Types))
 		own := c.lowerTested(side[len(side)-2], allSlots(1), tested)
 		return c.spreadScalarYield(need, own, "align_yielded")
 	case *pir.All:
@@ -901,6 +902,10 @@ func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int
 		}
 		if flags[i].align != nil {
 			sources[i].slotRan = allSlots(1)
+			// An aligned side allocates no ran flag, so built cannot distinguish
+			// a skipped side after branches rejoin. Safe today because the router
+			// rejects repeated owned suppliers (planSideEligible); lifting that
+			// restriction requires tracking whether the aligned supplier ran.
 			sources[i].built = allSlots(1)
 			sources[i].yielded = c.loadSourceYield(flags[i], n, names.yielded)
 			continue
