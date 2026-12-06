@@ -44,10 +44,7 @@ func newSlotMask(bits []llvm.Value) slotMask {
 
 // singleSlotMask returns a width-1 mask for bit (allSlots(1) when bit is nil).
 func singleSlotMask(bit llvm.Value) slotMask {
-	if bit.IsNil() {
-		return allSlots(1)
-	}
-	return slotMask{width: 1, bits: []llvm.Value{bit}}
+	return repeatBit(bit, 1)
 }
 
 // repeatBit returns a width-slot mask where every slot carries bit.
@@ -100,18 +97,6 @@ func (m slotMask) uniformBit() (llvm.Value, bool) {
 	first := m.bits[0]
 	for _, bit := range m.bits[1:] {
 		if bit != first {
-			return llvm.Value{}, false
-		}
-	}
-	return first, true
-}
-
-// sharedBit reports whether every slot index in slots carries the exact same
-// bit value in m.
-func (m slotMask) sharedBit(slots []int) (llvm.Value, bool) {
-	first := m.at(slots[0])
-	for _, slot := range slots[1:] {
-		if m.at(slot) != first {
 			return llvm.Value{}, false
 		}
 	}
@@ -1423,7 +1408,7 @@ func (c *Compiler) dropBuiltSlots(refs []pir.OutcomeRef, src loweredSource, load
 	if !namesSlots(refs, src.id, own) {
 		return
 	}
-	if bit, shared := src.built.sharedBit(own); shared {
+	if bit, uniform := src.built.uniformBit(); uniform {
 		c.withCondBranch(bit, "ran", func() {
 			c.dropSourceSlots(refs, src, own, loadName)
 		}, nil)
