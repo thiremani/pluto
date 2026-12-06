@@ -577,7 +577,7 @@ func (c *Compiler) extractSlotConds(expr ast.Expression, needed []llvm.Value, te
 		}
 		return broadcastConds(all, len(info.OutTypes)), temps
 	}
-	needed = ownNeed(info, needed)
+	needed = c.ownNeed(info, needed)
 
 	// A value-position || resolves per slot: slot i falls back only when slot i
 	// of the left side failed to yield and the slot is needed.
@@ -819,16 +819,12 @@ func (c *Compiler) extractFallbackOrSlots(or *ast.InfixExpression, info *ExprInf
 // extractGatingAndSlots resolves a value-position && into the shared
 // extraction form: the right side's values stashed in the condLHS frame under
 // the && node, per-slot yield flags returned as the slot conditions. The left
-// contributes only its yield flags — its values are never a result, so its
-// temporaries are released on the spot. The right evaluates at most once, as
-// a unit, when a left slot the context needs yielded; its per-slot stores then
-// fill only the slots whose left side yielded, so slot i yields exactly when
-// every side's slot i does.
+// runs as a tested condition and contributes only its yield flags. The right
+// evaluates at most once, as a unit, when a left slot the context needs
+// yielded; its per-slot stores then fill only the slots whose left side
+// yielded, so slot i yields exactly when every side's slot i does.
 func (c *Compiler) extractGatingAndSlots(and *ast.InfixExpression, info *ExprInfo, needed []llvm.Value, temps []condTemp) ([]llvm.Value, []condTemp) {
-	before := c.frameMaskKeys()
-	lConds, leftTemps := c.prepareSpine(and.Left, needed, nil)
-	c.freeCondTemps(leftTemps)
-	c.freeUnmovedMasksSince(before)
+	lConds := c.runTestedSide(and.Left, needed)
 
 	// The solver rejects a left that cannot fail, so the fold is never nil.
 	if c.foldSlotConds(lConds).IsNil() {
@@ -843,6 +839,33 @@ func (c *Compiler) extractGatingAndSlots(and *ast.InfixExpression, info *ExprInf
 	}, nil)
 
 	return c.finishLogicalSlots(slots, and, temps)
+}
+
+// runTestedSide runs side, a condition whose value nothing takes, for its own
+// need (ownNeed): its checks, and where they held its work, which a spine
+// otherwise defers until a slot commits, so a divide in it still stops the
+// program. It releases what side built and returns side's slot conditions.
+func (c *Compiler) runTestedSide(side ast.Expression, needed []llvm.Value) []llvm.Value {
+	before := c.frameMaskKeys()
+	conds, temps := c.prepareSpine(side, needed, nil)
+
+	if _, framed := c.requireCondLHSFrame()[key(c.FuncNameMangled, side)]; !framed {
+		info := c.ExprCache[key(c.FuncNameMangled, side)]
+		runs := c.narrowNeeded(c.ownNeed(info, needed), conds, len(info.OutTypes))
+		reps := c.prepareRepeatedOperands(side, len(info.OutTypes), nil)
+		repeated := repeatedByOperator(reps)
+		for i, outType := range info.OutTypes {
+			c.withCondBranch(slotCondAt(runs, i), fmt.Sprintf("tested_work_%d", i), func() {
+				val, _ := c.spineSlotValue(side, i, outType, repeated)
+				c.freeSymbolValue(val, "tested_value")
+			}, nil)
+		}
+		c.releaseRepeatedOperands(reps)
+	}
+
+	c.freeCondTemps(temps)
+	c.freeUnmovedMasksSince(before)
+	return conds
 }
 
 // finishLogicalSlots loads a ||/&& lowering's resolved slots, stashes them in
@@ -888,14 +911,17 @@ func (c *Compiler) narrowNeeded(needed, conds []llvm.Value, n int) []llvm.Value 
 }
 
 // ownNeed is the need of a node with info's slots whose context needs the
-// slots needed names. A one-slot node is needed whenever it runs: under a
-// one-slot parent its slot is the parent's, and repeated into several slots it
-// fills them all, so reading only the parent's first slot would miss the others.
-func ownNeed(info *ExprInfo, needed []llvm.Value) []llvm.Value {
-	if len(info.OutTypes) == 1 {
+// slots needed names. A node of one slot fills every slot it is repeated into,
+// so it is needed where any of them is, as PIR's withNeed decides.
+func (c *Compiler) ownNeed(info *ExprInfo, needed []llvm.Value) []llvm.Value {
+	if len(info.OutTypes) > 1 || len(needed) <= 1 {
+		return needed
+	}
+	some := c.orSlotConds(needed, "need_any")
+	if some.IsNil() {
 		return nil
 	}
-	return needed
+	return []llvm.Value{some}
 }
 
 // missedConds negates each slot's condition: the slots an || left side
@@ -939,37 +965,41 @@ func (c *Compiler) newLogicalSlots(outTypes []Type) []logicalSlot {
 // from it: a ||'s right side needs the slots its left side left empty, a &&'s
 // right side the slots whose left side yielded.
 func (c *Compiler) resolveLogicalSide(slots []logicalSlot, side ast.Expression, needed []llvm.Value) []llvm.Value {
-	if len(c.ExprCache[key(c.FuncNameMangled, side)].OutTypes) < len(slots) {
+	n := len(c.ExprCache[key(c.FuncNameMangled, side)].OutTypes)
+	if n < len(slots) {
 		return c.resolveRepeatedSide(slots, side, needed)
 	}
 
 	before := c.frameMaskKeys()
 	conds, sideTemps := c.prepareSpine(side, needed, nil)
+	takes := c.narrowNeeded(needed, conds, len(slots))
+	reps := c.prepareRepeatedOperands(side, n, nil)
+	repeated := repeatedByOperator(reps)
 
 	for i, sl := range slots {
-		cond := c.andConds(slotCondAt(needed, i), slotCondAt(conds, i), fmt.Sprintf("logical_take_%d", i))
-		c.withSlotCondBranch(side, i, cond, fmt.Sprintf("logical_store_%d", i), func() {
-			c.storeLogicalValue(side, i, sl)
+		c.withSlotCondBranch(side, i, slotCondAt(takes, i), fmt.Sprintf("logical_store_%d", i), func() {
+			c.storeLogicalValue(side, i, sl, repeated)
 		})
 	}
 
+	c.releaseRepeatedOperands(reps)
 	c.freeCondTemps(sideTemps)
 	c.freeUnmovedMasksSince(before)
 	return conds
 }
 
-// resolveRepeatedSide resolves a single-slot side once, into a slot of its
-// own typed by the storage its value is copied from, and copies its value
-// into every needed result slot, so each result slot owns its payload. The
-// side's slot is released after the copies.
+// resolveRepeatedSide resolves a single-slot side once, for its own need
+// (ownNeed), into a slot of its own typed by the storage its value is copied
+// from, and copies its value into every needed result slot, so each result
+// slot owns its payload. The side's slot is released after the copies.
 func (c *Compiler) resolveRepeatedSide(slots []logicalSlot, side ast.Expression, needed []llvm.Value) []llvm.Value {
-	own := c.ExprCache[key(c.FuncNameMangled, side)].OutTypes
-	sideType := yieldedStorage(c.ExprCache, c.FuncNameMangled, c.FuncCache[c.FuncNameMangled].Vars, side, own)[0]
+	info := c.ExprCache[key(c.FuncNameMangled, side)]
+	sideType := yieldedStorage(c.ExprCache, c.FuncNameMangled, c.FuncCache[c.FuncNameMangled].Vars, side, info.OutTypes)[0]
 	if ptr, ok := sideType.(Ptr); ok {
 		sideType = ptr.Elem
 	}
 	single := c.newLogicalSlots([]Type{sideType})
-	conds := c.resolveLogicalSide(single, side, nil)
+	conds := c.resolveLogicalSide(single, side, c.ownNeed(info, needed))
 	yields, values := c.loadLogicalResults(single)
 
 	for i, sl := range slots {
@@ -1444,22 +1474,27 @@ func (c *Compiler) isSlotAlignedSpine(expr ast.Expression) bool {
 // each slot then commits under its own condition — array slots store their
 // mask, scalar slots store their value when the slot condition holds and keep
 // the seeded prior value otherwise. Spine arithmetic for a slot compiles
-// inside that slot's branch, so a combine (e.g. a division) runs only when its
-// slot commits. The whole lowering sits behind any statement condition.
+// inside that slot's branch, and an operator repeated into several slots in
+// the first of them to run, so a combine (e.g. a division) runs only when a
+// slot reading it commits, and in source order. The whole lowering sits behind
+// any statement condition.
 func (c *Compiler) compilePerSlotAssign(expr ast.Expression, info *ExprInfo, slots []OutputSlot, stmtCond llvm.Value) {
 	c.withCondBranch(stmtCond, "stmt_cond", func() {
 		c.pushCondLHSFrame()
 		defer c.popCondLHSFrame()
 
 		conds, temps := c.prepareSpine(expr, nil, nil)
+		reps := c.prepareRepeatedOperands(expr, len(info.OutTypes), nil)
+		repeated := repeatedByOperator(reps)
 		for i, outType := range info.OutTypes {
-			c.commitSpineSlot(expr, i, slotCondAt(conds, i), slots[i].temp, outType)
+			c.commitSpineSlot(expr, i, slotCondAt(conds, i), slots[i].temp, outType, repeated)
 		}
 
 		// Masks not moved into a slot (freed by a slot's else arm, or consumed
 		// by arithmetic) are swept here; moved ones were marked at store.
 		c.freeUnmovedMasksSince(nil)
 		c.freeCondTemps(temps)
+		c.releaseRepeatedOperands(reps)
 	}, nil)
 }
 
@@ -1504,7 +1539,7 @@ type spineLeaf struct {
 // the leaves left to run.
 func (c *Compiler) prepareSpineChecks(expr ast.Expression, needed []llvm.Value, temps []condTemp) ([]llvm.Value, []spineLeaf, []condTemp) {
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
-	needed = ownNeed(info, needed)
+	needed = c.ownNeed(info, needed)
 
 	var conds []llvm.Value
 	if or, ok := ast.IsLogicalOr(expr); ok && info.HasFallbackOr() {
@@ -1549,10 +1584,10 @@ func (c *Compiler) prepareSpineChecks(expr ast.Expression, needed []llvm.Value, 
 // prepareSpineLeaf evaluates one non-comparison spine operand, stashes its slot
 // values in the condLHS frame, and returns the conditions its reads add. A leaf
 // with nested comparisons (e.g. a call with a conditional argument) is evaluated
-// behind its own gate — the false arm stores zero values instead, so the loaded
-// slots always hold freeable values (an StrH zero is an owned heap copy, an array
-// zero is null) and cleanup stays unconditional. Slots reading a gated leaf carry
-// its condition, so a zero seed is never committed.
+// behind its own gate — the false arm stores typed nulls instead, which
+// allocate nothing and which cleanup releases like any value, so cleanup stays
+// unconditional. A slot that reads a gated leaf carries its condition, so it
+// is skipped wherever its value would be a null.
 func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Value, []condTemp) {
 	expr := leaf.expr
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
@@ -1595,8 +1630,7 @@ func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Va
 	before.restore()
 	c.releaseConsumed(temps, before, afterTrue)
 	for i, outType := range info.OutTypes {
-		zero := c.makeZeroValue(outType)
-		c.createStore(zero.Val, slots[i], outType)
+		c.createStore(llvm.ConstNull(c.mapToLLVMType(outType)), slots[i], outType)
 	}
 	afterTrue.add()
 	c.builder.CreateBr(contBlock)
@@ -1617,11 +1651,94 @@ func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Va
 	return broadcastConds(boundsOK, len(info.OutTypes)), temps
 }
 
+// repeatedOperand caches the value of an operator of one slot that a node of
+// several slots repeats. Which of those slots reads it first is known only at
+// run time: that slot stores the value in mem and sets built, later slots
+// reuse it, and the release frees it only where built is set.
+type repeatedOperand struct {
+	op      ast.Operation
+	outType Type
+	mem     llvm.Value
+	built   llvm.Value
+}
+
+// prepareRepeatedOperands gives each operator of one slot that a node of
+// expr's spine of n slots repeats an empty cache, which the first slot to read
+// it fills, so the operator runs once, in source order, and only for a slot
+// that runs. A node the frame holds, a check or a leaf, is computed once
+// already.
+func (c *Compiler) prepareRepeatedOperands(expr ast.Expression, n int, reps []repeatedOperand) []repeatedOperand {
+	op, ok := expr.(ast.Operation)
+	if _, framed := c.requireCondLHSFrame()[key(c.FuncNameMangled, expr)]; framed || !ok {
+		return reps
+	}
+	if len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes) != n {
+		return append(reps, c.newRepeatedOperand(op))
+	}
+
+	for _, operand := range op.Operands() {
+		reps = c.prepareRepeatedOperands(operand, n, reps)
+	}
+	return reps
+}
+
+// newRepeatedOperand gives op an empty cache: built is cleared where the slots
+// begin, each time they run.
+func (c *Compiler) newRepeatedOperand(op ast.Operation) repeatedOperand {
+	i1 := Int{Width: 1}
+	outType := c.ExprCache[key(c.FuncNameMangled, op)].OutTypes[0]
+	rep := repeatedOperand{
+		op:      op,
+		outType: outType,
+		mem:     c.createEntryBlockAlloca(c.mapToLLVMType(outType), "repeated.mem"),
+		built:   c.createEntryBlockAlloca(c.mapToLLVMType(i1), "repeated_built.mem"),
+	}
+	c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 0, false), rep.built, i1)
+	return rep
+}
+
+// repeatedByOperator indexes reps by the operator each caches, for the slots
+// that read them.
+func repeatedByOperator(reps []repeatedOperand) map[ast.Expression]repeatedOperand {
+	byOperator := make(map[ast.Expression]repeatedOperand, len(reps))
+	for _, rep := range reps {
+		byOperator[rep.op] = rep
+	}
+	return byOperator
+}
+
+// readRepeatedOperand returns rep's value for a slot to read, building it first
+// where no slot before this one has. The operator's operands have one slot
+// each, so none of them has a cache.
+func (c *Compiler) readRepeatedOperand(rep repeatedOperand) *Symbol {
+	i1 := Int{Width: 1}
+	unbuilt := c.builder.CreateNot(c.createLoad(rep.built, i1, "repeated_built"), "repeated_unbuilt")
+	c.withCondBranch(unbuilt, "repeated_build", func() {
+		coerced := c.coerceSymbolForType(c.combineSpineOperator(rep.op, 0, rep.outType, nil), rep.outType, "repeated_val")
+		c.createStore(coerced.Val, rep.mem, coerced.Type)
+		c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 1, false), rep.built, i1)
+	}, nil)
+	return &Symbol{Val: c.createLoad(rep.mem, rep.outType, "repeated"), Type: rep.outType}
+}
+
+// releaseRepeatedOperands frees each cached operator that a slot built.
+func (c *Compiler) releaseRepeatedOperands(reps []repeatedOperand) {
+	i1 := Int{Width: 1}
+	for _, rep := range reps {
+		if !typeNeedsCleanup(rep.outType) {
+			continue
+		}
+		c.withCondBranch(c.createLoad(rep.built, i1, "repeated_built"), "repeated_release", func() {
+			c.freeSymbolValue(&Symbol{Val: c.createLoad(rep.mem, rep.outType, "repeated"), Type: rep.outType}, "repeated_free")
+		}, nil)
+	}
+}
+
 // commitSpineSlot commits output slot i of a per-slot spine into its temp
 // slot, keeping the seeded prior value when the slot condition fails.
-func (c *Compiler) commitSpineSlot(expr ast.Expression, i int, cond llvm.Value, tempName *ast.Identifier, outType Type) {
+func (c *Compiler) commitSpineSlot(expr ast.Expression, i int, cond llvm.Value, tempName *ast.Identifier, outType Type, repeated map[ast.Expression]repeatedOperand) {
 	c.withSlotCondBranch(expr, i, cond, "slot", func() {
-		val, owned := c.spineSlotValue(expr, i, outType)
+		val, owned := c.spineSlotValue(expr, i, outType, repeated)
 		c.commitSlotValue(tempName, val, !owned)
 		if owned {
 			// Ownership moved into the slot; mark the source so mask cleanup
@@ -1646,8 +1763,8 @@ func (c *Compiler) withSlotCondBranch(expr ast.Expression, i int, cond llvm.Valu
 // into a slot that outlives the freed source (a past double-free). A static
 // string is left to the store's coercion, which copies only into heap-owned
 // slot types.
-func (c *Compiler) storeLogicalValue(side ast.Expression, i int, sl logicalSlot) {
-	val, owned := c.spineSlotValue(side, i, sl.outType)
+func (c *Compiler) storeLogicalValue(side ast.Expression, i int, sl logicalSlot, repeated map[ast.Expression]repeatedOperand) {
+	val, owned := c.spineSlotValue(side, i, sl.outType, repeated)
 	if owned {
 		val.Borrowed = true
 	} else {
@@ -1683,10 +1800,11 @@ func (c *Compiler) freeSkippedSlotMask(expr ast.Expression, i int) {
 }
 
 // spineSlotValue returns slot i's value for a spine node: retained frame
-// values for comparisons and pre-evaluated leaves, a freshly combined
-// operator otherwise. owned reports whether the caller receives ownership
-// (fresh combines and array masks) or a borrowed view it must copy on commit.
-func (c *Compiler) spineSlotValue(expr ast.Expression, i int, outType Type) (*Symbol, bool) {
+// values for comparisons and pre-evaluated leaves, a repeated operator's
+// cache from repeated, a freshly combined operator otherwise. owned reports
+// whether the caller receives ownership (fresh combines and array masks) or a
+// borrowed view it must copy on commit.
+func (c *Compiler) spineSlotValue(expr ast.Expression, i int, outType Type, repeated map[ast.Expression]repeatedOperand) (*Symbol, bool) {
 	frame := c.requireCondLHSFrame()
 	if syms, ok := frame[key(c.FuncNameMangled, expr)]; ok {
 		info := c.ExprCache[key(c.FuncNameMangled, expr)]
@@ -1695,16 +1813,24 @@ func (c *Compiler) spineSlotValue(expr ast.Expression, i int, outType Type) (*Sy
 		}
 		return slotAt(syms, i), false
 	}
+	if rep, ok := repeated[expr]; ok {
+		return c.readRepeatedOperand(rep), false
+	}
 
 	op, ok := expr.(ast.Operation)
 	if !ok {
 		panic("internal: spine node missing pre-evaluated slot values")
 	}
+	return c.combineSpineOperator(op, i, outType, repeated), true
+}
+
+// combineSpineOperator combines slot i of op from its operands' slot i values.
+func (c *Compiler) combineSpineOperator(op ast.Operation, i int, outType Type, repeated map[ast.Expression]repeatedOperand) *Symbol {
 	// A node combined directly must be a plain operator: every conditional
-	// node (comparison, mask, ||, &&) was pre-resolved into the frame above,
-	// so a conditional mode here means a new CondMode slipped past the spine
+	// node (comparison, mask, ||, &&) was pre-resolved into the frame, so a
+	// conditional mode here means a new CondMode slipped past the spine
 	// dispatch unclassified.
-	if info := c.ExprCache[key(c.FuncNameMangled, expr)]; info != nil &&
+	if info := c.ExprCache[key(c.FuncNameMangled, op)]; info != nil &&
 		slices.ContainsFunc(info.CompareModes, func(m CondMode) bool { return m != CondNone }) {
 		panic(fmt.Sprintf("internal: conditional spine node %s combined as a plain operator", op.Op()))
 	}
@@ -1713,20 +1839,24 @@ func (c *Compiler) spineSlotValue(expr ast.Expression, i int, outType Type) (*Sy
 	values := make([]*Symbol, len(operands))
 	for j, operand := range operands {
 		operandInfo := c.ExprCache[key(c.FuncNameMangled, operand)]
-		values[j], _ = c.spineSlotValue(operand, i, slotAt(operandInfo.OutTypes, i))
+		values[j], _ = c.spineSlotValue(operand, i, slotAt(operandInfo.OutTypes, i), repeated)
 	}
 	val := c.compileOperation(op.Op(), values, outType)
 	for j, operand := range operands {
-		c.freeSpineIntermediate(operand, values[j])
+		c.freeSpineIntermediate(operand, values[j], repeated)
 	}
-	return val, true
+	return val
 }
 
 // freeSpineIntermediate frees an operand that spineSlotValue combined for one
 // slot, once its parent has consumed it. Frame values (leaves, comparison LHS
-// values, masks) are released by the spine's own cleanup.
-func (c *Compiler) freeSpineIntermediate(operand ast.Expression, sym *Symbol) {
+// values, masks) are released by the spine's own cleanup, and a repeated
+// operator by its cache's.
+func (c *Compiler) freeSpineIntermediate(operand ast.Expression, sym *Symbol, repeated map[ast.Expression]repeatedOperand) {
 	if _, framed := c.requireCondLHSFrame()[key(c.FuncNameMangled, operand)]; framed {
+		return
+	}
+	if _, cached := repeated[operand]; cached {
 		return
 	}
 	c.freeSymbolValue(sym, "spine_intermediate")
@@ -1768,7 +1898,7 @@ func (c *Compiler) freeUnmovedMasksSince(before map[ExprKey]struct{}) {
 
 // freeCondTemps releases retained operand temporaries after per-slot commits.
 // Committed values are copies (or transferred masks), so the sources are freed
-// unconditionally; a skipped gated leaf holds freeable zero values.
+// unconditionally; a skipped gated leaf holds nulls.
 func (c *Compiler) freeCondTemps(temps []condTemp) {
 	for _, tmp := range temps {
 		c.freeTemporary(tmp.expr, tmp.syms)

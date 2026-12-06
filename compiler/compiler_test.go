@@ -32,6 +32,15 @@ func compileScriptAndCodeIR(t *testing.T, moduleName, codeSrc, scriptSrc string)
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
 
+	sc, cc := compileScriptAndCode(t, ctx, moduleName, codeSrc, scriptSrc)
+	return sc.Compiler.GenerateIR(), cc.Compiler.GenerateIR()
+}
+
+// compileScriptAndCode compiles codeSrc, and scriptSrc linked against it, in
+// ctx, requiring both modules to verify.
+func compileScriptAndCode(t *testing.T, ctx llvm.Context, moduleName, codeSrc, scriptSrc string) (*ScriptCompiler, *CodeCompiler) {
+	t.Helper()
+
 	codeAST := ast.NewCode()
 	if strings.TrimSpace(codeSrc) != "" {
 		codeAST = mustParseCode(t, codeSrc)
@@ -51,7 +60,22 @@ func compileScriptAndCodeIR(t *testing.T, moduleName, codeSrc, scriptSrc string)
 	require.Empty(t, errs)
 	require.NoError(t, llvm.VerifyModule(sc.Compiler.Module, llvm.ReturnStatusAction), "script module must verify")
 
-	return sc.Compiler.GenerateIR(), cc.Compiler.GenerateIR()
+	return sc, cc
+}
+
+// optimizedMainIR compiles scriptSrc against codeSrc, runs LLVM's O3 pipeline
+// over the script module and returns its main function's IR.
+func optimizedMainIR(t *testing.T, moduleName, codeSrc, scriptSrc string) string {
+	t.Helper()
+
+	ctx := llvm.NewContext()
+	defer ctx.Dispose()
+
+	sc, _ := compileScriptAndCode(t, ctx, moduleName, codeSrc, scriptSrc)
+	pbo := llvm.NewPassBuilderOptions()
+	defer pbo.Dispose()
+	require.NoError(t, sc.Compiler.Module.RunPasses("default<O3>", llvm.TargetMachine{}, pbo), "optimize the script module")
+	return sc.Compiler.Module.NamedFunction("main").String()
 }
 
 func TestEmittedIRIsDeterministic(t *testing.T) {
@@ -117,6 +141,148 @@ out`
 	require.NotEqual(t, -1, guard, "expected the second condition's division guard")
 	require.Less(t, rhsLabel, guard, "the second condition must be emitted inside the lazy RHS block")
 	require.Less(t, guard, falseLabel, "the second condition must not escape the lazy RHS block")
+}
+
+func TestOneSlotSideRunsOnlyWhereASlotNeedsIt(t *testing.T) {
+	code := `a, b = Pair(x, y)
+    a = x
+    b = y`
+	// Every result slot fails before the side, so its concatenation is dead.
+	cases := []struct {
+		name, script string
+	}{
+		{"OneSlotStatement", `s = "z"
+x = "p"
+x = ("a" > "y") ⊕ (((s > "a") ⊕ "!") || "m")
+x`},
+		{"OneSlotBesideTwo", `s = "z"
+x, y = "p", "q"
+x, y = (Pair("a", "b") > "y") ⊕ (((s > "a") ⊕ "!") || "m")
+x, y`},
+		{"RepeatedOrSide", `s = "z"
+x, y = "p", "q"
+x, y = (Pair("a", "b") > "y") ⊕ (((s > "a") ⊕ "!") || Pair("m", "n"))
+x, y`},
+		{"ConditionBeforeTwoSlots", `s = "z"
+x, y = 4, 4
+x, y = (Pair(0, 0) > 0) + (((s > "a") ⊕ "!") && Pair(7, 8))
+x, y`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NotContains(t, optimizedMainIR(t, "unneeded_side", code, tc.script), "@str_concat(")
+		})
+	}
+}
+
+func TestRepeatedOperandBuildsOnce(t *testing.T) {
+	code := `a, b = Pair(x, y)
+    a = x
+    b = y`
+	// "z" ⊕ "!" feeds both slots: it is built once where either slot runs and
+	// never where neither does, and each slot then builds its own concatenation.
+	cases := []struct {
+		name, script string
+		concats      int
+	}{
+		{"Statement", `s = "z"
+x, y = "p", "q"
+x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) ⊕ "."
+x, y`, 5},
+		{"OrSide", `s = "z"
+x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) || Pair("m", "n")
+x, y`, 3},
+		{"TestedSide", `s = "z"
+x, y = 4, 4
+x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) && Pair(7, 8)
+x, y`, 3},
+		{"TwoRepeatedOperands", `s = "z"
+x, y = "p", "q"
+x, y = (((s > "a") ⊕ "!") ⊕ Pair("l", "r")) ⊕ ((s > "b") ⊕ "?")
+x, y`, 6},
+		{"StatementNoSlotNeeds", `s = "z"
+x, y = "p", "q"
+x, y = (Pair("a", "b") > "y") ⊕ (((s > "a") ⊕ "!") ⊕ Pair("l", "r"))
+x, y`, 0},
+		{"OrSideNoSlotNeeds", `s = "z"
+x, y = "p", "q"
+x, y = (Pair("a", "b") > "y") ⊕ ((((s > "a") ⊕ "!") ⊕ Pair("l", "r")) || Pair("m", "n"))
+x, y`, 0},
+		{"TestedSideNoSlotNeeds", `s = "z"
+x, y = 4, 4
+x, y = (Pair(0, 0) > 0) + ((((s > "a") ⊕ "!") ⊕ Pair("l", "r")) && Pair(7, 8))
+x, y`, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ir := optimizedMainIR(t, "repeated_operand", code, tc.script)
+			require.Equal(t, tc.concats, strings.Count(ir, "@str_concat("))
+		})
+	}
+}
+
+func TestUnbuiltRepeatedOperandAllocatesNothing(t *testing.T) {
+	code := `a, b = Pair(x, y)
+    a = x
+    b = y`
+	// The cache of "z" ⊕ "!" is written only in a build, where a slot first
+	// reads it, and released only where one was built: where neither slot
+	// runs, as here, nothing stands in for it, whatever a placeholder's literal
+	// or allocator would be.
+	script := `ws = ["zz"]
+t = ws[0] || "y"
+s = "z"
+x, y = "p", "q"
+x, y = (Pair("a", "b") > t) ⊕ (((s > "a") ⊕ "!") ⊕ Pair("l", "r"))
+x, y`
+	ir, _ := compileScriptAndCodeIR(t, "unbuilt_repeated_operand", code, script)
+	builds := 0
+	for _, block := range strings.Split(ir, "\n\n") {
+		for _, line := range strings.Split(block, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "store ") || !strings.Contains(line, "ptr %repeated.mem") {
+				continue
+			}
+			require.True(t, strings.HasPrefix(block, "repeated_build_if"), "cache written outside a build: %s", line)
+			builds++
+		}
+	}
+	require.Positive(t, builds)
+
+	releases := 0
+	for _, line := range strings.Split(ir, "\n") {
+		if !strings.Contains(line, "label %repeated_release_if") {
+			continue
+		}
+		labels := strings.Split(line, "label %")
+		require.Len(t, labels, 3, "the release branches on built: %s", line)
+		require.Contains(t, labels[0], "br i1 %repeated_built", "the release branches on built: %s", line)
+		require.True(t, strings.HasPrefix(labels[2], "repeated_release_cont"), "an unbuilt cache's release does work: %s", line)
+		releases++
+	}
+	require.Positive(t, releases)
+}
+
+func TestSkippedLeafAllocatesNothing(t *testing.T) {
+	code := `t = Tag(s)
+    t = s ⊕ "!"
+
+a, b = Pair(x, y)
+    a = x
+    b = y`
+	// Tag runs only where s > "zz". Where it does not, its slots hold nulls for
+	// cleanup, and with s borrowed there is nothing to release, so that arm
+	// calls nothing, whatever the runtime names its string copy.
+	script := `ws = ["z"]
+s = ws[0] || "y"
+x, y = "p", "q"
+x, y = (Pair("a", "c") > "b") ⊕ Tag(s > "zz")
+x, y`
+	ir, _ := compileScriptAndCodeIR(t, "skipped_leaf", code, script)
+	start := strings.Index(ir, "\nspine_leaf_else:")
+	require.NotEqual(t, -1, start)
+	skipped := ir[start:]
+	skipped = skipped[:strings.Index(skipped, "\n\n")]
+	require.NotContains(t, skipped, " call ")
 }
 
 func TestI64DivisionRunsBehindItsGuard(t *testing.T) {

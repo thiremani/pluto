@@ -249,6 +249,7 @@ NegationInComparison: -1 9 0 9
 GatedLeafBefore: 77 88
 GatedLeaf: 77 88
 GatedLeafPass: 8 9
+GatedHeapLeaf: p cab! p q
 RangedGateBefore: 11 22
 RangedGate: 5 22
 TupleOrMixed: 5 0

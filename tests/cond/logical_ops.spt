@@ -612,6 +612,39 @@ nszA, nszB = 8, 9
 nszA, nszB = (Pair(1, 1) > Pair(2, nszZero)) + (((Pair(1, 1) > Pair(2, nszZero)) || (7 ÷ nszZero)) > -99)
 "NeedSkipsDivide: -nszA -nszB"
 
+# A tested condition's work runs only in the slots its checks and the
+# conditions before it held for, so neither zero divisor stops the program.
+# The parentheses keep the second divide a condition, not an inner value.
+ntwN = 0
+ntwZ = 0
+ntwA, ntwB, ntwC = 4, 4, 4
+ntwA = ((ntwN > 0) ÷ ntwZ) && 7
+ntwB, ntwC = Pair(ntwN, 1) > 0 && (((Pair(1, 1) > 0) ÷ Pair(ntwZ, 1)) && Pair(7, 7))
+"NeedTestedWork: -ntwA -ntwB -ntwC"
+
+# An operator of one slot repeated into two is built once for whichever slots
+# run, and each reads it: here only the second slot runs, then only the first,
+# then neither.
+nroS = "z"
+nroA, nroB, nroC, nroD, nroE, nroF = "p", "q", "p", "q", "p", "q"
+nroA, nroB = (Pair("a", "z") > "y") ⊕ (((nroS > "a") ⊕ "!") ⊕ Pair("l", "r"))
+nroC, nroD = (Pair("z", "a") > "y") ⊕ (((nroS > "a") ⊕ "!") ⊕ Pair("l", "r"))
+nroE, nroF = (Pair("a", "b") > "y") ⊕ (((nroS > "a") ⊕ "!") ⊕ Pair("l", "r"))
+"NeedRepeatedOperand: -nroA -nroB -nroC -nroD -nroE -nroF"
+
+# A statement that runs once per element builds its repeated operator again on
+# each run, so the last run reads the last word.
+nrlWords = ["u" "v" "w"]
+nrlI = 0:3
+nrlA, nrlB = "p", "q"
+nrlA, nrlB = (Pair(nrlI, nrlI) >= 0 && Pair("a", "b")) ⊕ (((nrlWords[nrlI] > "a") ⊕ "!") ⊕ Pair("l", "r"))
+"NeedRepeatedOperandLoop: -nrlA -nrlB"
+
+# Two operators of one slot that the same slots repeat each get a cache of their
+# own, so each slot reads both.
+ntrA, ntrB = ((("a" > "0") ⊕ "!") ⊕ Pair("L", "R")) ⊕ (("b" > "0") ⊕ "?")
+"NeedTwoRepeatedOperands: -ntrA -ntrB"
+
 # Where only some slots need a node, it still runs its leaves in source order,
 # so a read past the end stops the call after it: Loud never runs.
 nrdArr = [1 2]
