@@ -225,15 +225,27 @@ func TestUnbuiltRepeatedOperandAllocatesNothing(t *testing.T) {
 	code := `a, b = Pair(x, y)
     a = x
     b = y`
-	// t is known only at run time, where neither slot runs: "z" ⊕ "!" is never
-	// built, and no empty string stands in for it.
+	// The cache of "z" ⊕ "!" is written only in a build, where a slot first
+	// reads it: where neither slot runs, as here, nothing stands in for it,
+	// whatever a placeholder's literal or allocator would be.
 	script := `ws = ["zz"]
 t = ws[0] || "y"
 s = "z"
 x, y = "p", "q"
 x, y = (Pair("a", "b") > t) ⊕ (((s > "a") ⊕ "!") ⊕ Pair("l", "r"))
 x, y`
-	require.NotContains(t, optimizedMainIR(t, "unbuilt_repeated_operand", code, script), "@zero_str")
+	ir, _ := compileScriptAndCodeIR(t, "unbuilt_repeated_operand", code, script)
+	builds := 0
+	for _, block := range strings.Split(ir, "\n\n") {
+		for _, line := range strings.Split(block, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "store ") || !strings.Contains(line, "ptr %repeated.mem") {
+				continue
+			}
+			require.True(t, strings.HasPrefix(block, "repeated_build_if"), "cache written outside a build: %s", line)
+			builds++
+		}
+	}
+	require.Positive(t, builds)
 }
 
 func TestSkippedLeafAllocatesNothing(t *testing.T) {
@@ -244,8 +256,8 @@ a, b = Pair(x, y)
     a = x
     b = y`
 	// Tag runs only where s > "zz". Where it does not, its slots hold nulls for
-	// cleanup, so that arm calls nothing, whatever the runtime names its string
-	// copy.
+	// cleanup, and with s borrowed there is nothing to release, so that arm
+	// calls nothing, whatever the runtime names its string copy.
 	script := `ws = ["z"]
 s = ws[0] || "y"
 x, y = "p", "q"
