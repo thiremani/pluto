@@ -226,8 +226,9 @@ func TestUnbuiltRepeatedOperandAllocatesNothing(t *testing.T) {
     a = x
     b = y`
 	// The cache of "z" ⊕ "!" is written only in a build, where a slot first
-	// reads it: where neither slot runs, as here, nothing stands in for it,
-	// whatever a placeholder's literal or allocator would be.
+	// reads it, and released only where one was built: where neither slot
+	// runs, as here, nothing stands in for it, whatever a placeholder's literal
+	// or allocator would be.
 	script := `ws = ["zz"]
 t = ws[0] || "y"
 s = "z"
@@ -246,6 +247,19 @@ x, y`
 		}
 	}
 	require.Positive(t, builds)
+
+	releases := 0
+	for _, line := range strings.Split(ir, "\n") {
+		if !strings.Contains(line, "label %repeated_release_if") {
+			continue
+		}
+		labels := strings.Split(line, "label %")
+		require.Len(t, labels, 3, "the release branches on built: %s", line)
+		require.Contains(t, labels[0], "br i1 %repeated_built", "the release branches on built: %s", line)
+		require.True(t, strings.HasPrefix(labels[2], "repeated_release_cont"), "an unbuilt cache's release does work: %s", line)
+		releases++
+	}
+	require.Positive(t, releases)
 }
 
 func TestSkippedLeafAllocatesNothing(t *testing.T) {
