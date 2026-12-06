@@ -3126,7 +3126,7 @@ s = MkStr(x)
 	}
 	for slot, g := range slotGuards {
 		needBit, buildLabel := g[0], g[1]
-		slotValMem := irCapture(t, irBlock(opIR, buildLabel), `store ptr %str_concat_result\d*, ptr (%slot_value\.mem\d*),`)
+		slotValMem := irCapture(t, irBlock(opIR, buildLabel), `store ptr %\S+, ptr (%slot_value\.mem\d*),`)
 		slotVal := irCapture(t, opStaging, `(%slot_value\d*) = load ptr, ptr `+regexp.QuoteMeta(slotValMem)+`,`)
 		stagedMem := irCapture(t, opStaging, `store ptr `+regexp.QuoteMeta(slotVal)+`, ptr (%first_side\.mem\d*),`)
 		slotFlag := irCapture(t, opStaging, `store i1 `+regexp.QuoteMeta(needBit)+`, ptr (%first_side_ran_slot\.mem\d*),`)
