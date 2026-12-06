@@ -2970,6 +2970,138 @@ p, q, r, s, w`)
 	require.NotContains(t, ir, "assign_write", "no mapping may land on a path of its own")
 }
 
+// A one-slot operator handed an unconverted two-slot need must fail an
+// internal width check, even though it would only read slot 0 (plan §16 Step
+// 6), and every width-checked mask combinator must reject mismatched widths.
+// Valid transitions go through anyOf and spreadScalarYield: when only slot 1
+// requests a repeated scalar, anyOf produces a width-1 entry need and
+// spreadScalarYield applies the scalar's yield only to slot 1.
+func TestSlotMaskWidthChecks(t *testing.T) {
+	ctx := llvm.NewContext()
+	defer ctx.Dispose()
+
+	sc := compileScript(t, ctx, "slotMaskWidth", "", `a = 1
+b = a + 1
+c = a > 0
+b, c`)
+	c := sc.Compiler
+
+	letAdd := sc.Program.Statements[1].(*ast.LetStatement)
+	oneSlotOp := letAdd.Value[0]
+	letCmp := sc.Program.Statements[2].(*ast.LetStatement)
+	oneSlotCmp := letCmp.Value[0].(*ast.InfixExpression)
+
+	i1 := c.mapToLLVMType(Int{Width: 1})
+	falseBit := llvm.ConstInt(i1, 0, false)
+	trueBit := llvm.ConstInt(i1, 1, false)
+	twoSlotNeed := newSlotMask([]llvm.Value{falseBit, trueBit})
+
+	// Position builder in a scratch block so mask helpers can emit instructions.
+	fnType := llvm.FunctionType(c.Context.VoidType(), []llvm.Type{i1}, false)
+	fn := llvm.AddFunction(c.Module, "slot_mask_width_probe", fnType)
+	c.builder.SetInsertPointAtEnd(c.Context.AddBasicBlock(fn, "entry"))
+
+	oneSlotEval := &pir.Eval{Result: 0, Expr: oneSlotOp, Slots: []pir.Slot{{Type: Int{Width: 64}}}}
+	oneSlotCheck := &pir.Check{Result: 0, Expr: oneSlotCmp, Slots: []pir.Slot{{Type: Int{Width: 64}}}}
+
+	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
+		c.slotwiseValue(oneSlotOp, twoSlotNeed, nil)
+	})
+	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
+		c.slotwiseValue(oneSlotOp, allSlots(2), nil)
+	})
+	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
+		c.lowerEval(oneSlotEval, twoSlotNeed)
+	})
+	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
+		c.lowerTested(oneSlotCheck, twoSlotNeed, nil)
+	})
+	require.PanicsWithValue(t, "internal: slot mask width 1 does not match 2", func() {
+		c.narrowMask(twoSlotNeed, singleSlotMask(trueBit))
+	})
+	require.PanicsWithValue(t, "internal: slot mask width 1 does not match 2", func() {
+		c.orMasks(twoSlotNeed, singleSlotMask(trueBit), "or")
+	})
+	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
+		c.spreadScalarYield(twoSlotNeed, twoSlotNeed, "align_yielded")
+	})
+
+	// Valid width transition when only slot 1 requests the scalar:
+	// anyOf narrows width 2 -> 1, and spreadScalarYield spreads width 1 -> 2
+	// only to slot 1. Compare llvm.Value handles with ==/!= rather than
+	// reflect.DeepEqual, which dereferences opaque C pointers to empty structs.
+	entered := c.anyOf(twoSlotNeed)
+	require.Equal(t, 1, entered.width)
+	require.True(t, entered.at(0) == trueBit)
+
+	spreadAll := c.spreadScalarYield(twoSlotNeed, allSlots(1), "align_yielded")
+	require.Equal(t, 2, spreadAll.width)
+	require.True(t, spreadAll.at(0) == falseBit)
+	require.True(t, spreadAll.at(1) == trueBit)
+
+	scalarYield := fn.Param(0)
+	spreadCond := c.spreadScalarYield(twoSlotNeed, singleSlotMask(scalarYield), "align_yielded")
+	require.Equal(t, 2, spreadCond.width)
+	require.True(t, spreadCond.at(0) != spreadCond.at(1))
+	require.True(t, spreadCond.at(0).Operand(0) == falseBit)
+	require.True(t, spreadCond.at(0).Operand(1) == scalarYield)
+	require.True(t, spreadCond.at(1).Operand(0) == trueBit)
+	require.True(t, spreadCond.at(1).Operand(1) == scalarYield)
+}
+
+// When only slot 1 of a two-slot selection requests a repeated scalar, the
+// scalar is called once inside the side's block, align_need records both
+// consumer slots, and align_yielded spreads the scalar's single yield bit
+// through each slot's align_needed bit.
+func TestPlanRepeatedScalarForSecondSlotOnly(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planSecondSlotScalar", `a, b = Pair(x, y)
+    a = x
+    b = y
+
+y = Loud(x)
+    "called -x"
+    y = x
+`, `a, b = (Pair(1, 2) > Pair(5, 0) && (Loud(7) > 0)) || Pair(80, 90)
+a, b`)
+
+	calls := regexp.MustCompile(`call i64 @\S*Loud\S*\(i64 7\)`).FindAllString(ir, -1)
+	require.Len(t, calls, 1, "the repeated scalar must run once")
+	require.Contains(t, irBlock(ir, "last_next_if"), calls[0], "the scalar must run inside the last's next block")
+
+	spreads := regexp.MustCompile(`(%align_yielded\d*) = and i1 (%align_needed\d*), (%last_yielded\d*)`).FindAllStringSubmatch(ir, -1)
+	require.Len(t, spreads, 2, "each consumer slot must gate the scalar's yield by its own align_needed bit")
+	require.NotEqual(t, spreads[0][2], spreads[1][2], "each slot must read its own align_needed bit")
+	require.Equal(t, spreads[0][3], spreads[1][3], "both slots must read the scalar's single yield bit")
+}
+
+// The per-slot built mask replaces the together flag while keeping cleanup
+// distinct between a multi-output call (which builds both slots whenever the
+// call ran, freeing both behind one ran branch) and a slotwise operator (which
+// builds only needed slots, freeing each behind its own slotRan branch).
+func TestPlanBuiltMaskDistinguishesCallFromOperator(t *testing.T) {
+	code := `p, q = PairStr(x, y)
+    p = MkStr(x) ⊕ "!"
+    q = MkStr(y) ⊕ "!"
+
+s = MkStr(x)
+    s = "s-x"
+`
+	callIR, _ := compileScriptAndCodeIR(t, "planBuiltCall", code, `_, _ = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)`)
+	callBranch := irCapture(t, callIR, `br i1 %first_side_ran\d*, label %(ran_if\d*),`)
+	callRanBlock := irBlock(callIR, callBranch)
+	require.Equal(t, 2, strings.Count(callRanBlock, "call void @free(ptr %discard"),
+		"a discarded two-output call must free both strings behind one ran branch")
+
+	opIR, _ := compileScriptAndCodeIR(t, "planBuiltOp", code, `_, _ = PairStr(3, 1) > PairStr(1, 5) || (PairStr(9, 9) ⊕ "?")`)
+	opSlotBranches := regexp.MustCompile(`br i1 (%first_side_ran_slot\d*), label %(ran_if\d*),`).FindAllStringSubmatch(opIR, -1)
+	require.Len(t, opSlotBranches, 2, "a discarded slotwise operator must guard each slot's free by its own slotRan bit")
+	require.NotEqual(t, opSlotBranches[0][1], opSlotBranches[1][1], "each slot must branch on its own slotRan bit")
+	for _, m := range opSlotBranches {
+		require.Equal(t, 1, strings.Count(irBlock(opIR, m[2]), "call void @free(ptr %discard"),
+			"each per-slot branch must free only that slot's string")
+	}
+}
+
 // irCapture returns what the one group of pattern captures at its first match
 // in text.
 func irCapture(t *testing.T, text, pattern string) string {
