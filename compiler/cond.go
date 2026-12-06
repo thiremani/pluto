@@ -1584,10 +1584,10 @@ func (c *Compiler) prepareSpineChecks(expr ast.Expression, needed []llvm.Value, 
 // prepareSpineLeaf evaluates one non-comparison spine operand, stashes its slot
 // values in the condLHS frame, and returns the conditions its reads add. A leaf
 // with nested comparisons (e.g. a call with a conditional argument) is evaluated
-// behind its own gate — the false arm stores typed nulls instead, which every
-// free accepts, so cleanup stays unconditional and the false arm allocates
-// nothing. Slots reading a gated leaf carry its condition, so a null is never
-// read or committed.
+// behind its own gate — the false arm stores typed nulls instead, which
+// allocate nothing and which cleanup releases like any value, so cleanup stays
+// unconditional. A slot that reads a gated leaf carries its condition, so it
+// is skipped wherever its value would be a null.
 func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Value, []condTemp) {
 	expr := leaf.expr
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
