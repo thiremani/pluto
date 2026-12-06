@@ -22,18 +22,12 @@ type slotMask struct {
 
 // allSlots returns a mask of width slots with every slot unconditionally set.
 func allSlots(width int) slotMask {
-	if width <= 0 {
-		panic(fmt.Sprintf("internal: invalid slot mask width %d", width))
-	}
 	return slotMask{width: width}
 }
 
 // newSlotMask wraps per-slot bits as a slotMask, canonicalizing an all-nil
 // slice to allSlots so isAll is an exact O(1) check.
 func newSlotMask(bits []llvm.Value) slotMask {
-	if len(bits) == 0 {
-		panic("internal: empty slot mask")
-	}
 	for _, bit := range bits {
 		if !bit.IsNil() {
 			return slotMask{width: len(bits), bits: bits}
@@ -49,9 +43,6 @@ func singleSlotMask(bit llvm.Value) slotMask {
 
 // repeatBit returns a width-slot mask where every slot carries bit.
 func repeatBit(bit llvm.Value, width int) slotMask {
-	if width <= 0 {
-		panic(fmt.Sprintf("internal: invalid slot mask width %d", width))
-	}
 	if bit.IsNil() {
 		return slotMask{width: width}
 	}
@@ -76,9 +67,6 @@ func (m slotMask) checkWidth(width int) {
 
 // at returns slot i's bit (nil when unconditionally set).
 func (m slotMask) at(i int) llvm.Value {
-	if i < 0 || i >= m.width {
-		panic(fmt.Sprintf("internal: slot index %d out of range for width %d", i, m.width))
-	}
 	if m.bits == nil {
 		return llvm.Value{}
 	}
@@ -88,9 +76,6 @@ func (m slotMask) at(i int) llvm.Value {
 // uniformBit reports whether every slot of m carries the exact same bit value
 // (nil when every slot is unconditionally set).
 func (m slotMask) uniformBit() (llvm.Value, bool) {
-	if m.width <= 0 {
-		panic(fmt.Sprintf("internal: invalid slot mask width %d", m.width))
-	}
 	if m.bits == nil {
 		return llvm.Value{}, true
 	}
@@ -385,14 +370,10 @@ func (c *Compiler) andMaskWithBit(m slotMask, bit llvm.Value, name string) slotM
 // operand is repeated into several slots (the parent runs only where some
 // consumer slot is needed, so the scalar is needed whole once entered).
 func (c *Compiler) operandNeed(operand ast.Expression, parentNeed slotMask) slotMask {
-	width := len(c.ExprCache[key(c.FuncNameMangled, operand)].OutTypes)
-	if width == parentNeed.width {
-		return parentNeed
-	}
-	if width == 1 {
+	if len(c.ExprCache[key(c.FuncNameMangled, operand)].OutTypes) == 1 && parentNeed.width > 1 {
 		return allSlots(1)
 	}
-	panic(fmt.Sprintf("internal: operand width %d does not fit parent width %d", width, parentNeed.width))
+	return parentNeed
 }
 
 // withNeed runs body where some slot need names is needed, handing it the
@@ -1166,9 +1147,7 @@ func (c *Compiler) loadMask(flags []llvm.Value, width int, name string) slotMask
 	if flags == nil {
 		return allSlots(width)
 	}
-	if len(flags) != width {
-		panic(fmt.Sprintf("internal: flag count %d does not match width %d", len(flags), width))
-	}
+	allSlots(len(flags)).checkWidth(width)
 	bits := make([]llvm.Value, width)
 	for i, flag := range flags {
 		bits[i] = c.createLoad(flag, Int{Width: 1}, name)
