@@ -1584,10 +1584,10 @@ func (c *Compiler) prepareSpineChecks(expr ast.Expression, needed []llvm.Value, 
 // prepareSpineLeaf evaluates one non-comparison spine operand, stashes its slot
 // values in the condLHS frame, and returns the conditions its reads add. A leaf
 // with nested comparisons (e.g. a call with a conditional argument) is evaluated
-// behind its own gate — the false arm stores zero values instead, so the loaded
-// slots always hold freeable values (an StrH zero is an owned heap copy, an array
-// zero is null) and cleanup stays unconditional. Slots reading a gated leaf carry
-// its condition, so a zero seed is never committed.
+// behind its own gate — the false arm stores typed nulls instead, which every
+// free accepts, so cleanup stays unconditional and the false arm allocates
+// nothing. Slots reading a gated leaf carry its condition, so a null is never
+// read or committed.
 func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Value, []condTemp) {
 	expr := leaf.expr
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
@@ -1630,8 +1630,7 @@ func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Va
 	before.restore()
 	c.releaseConsumed(temps, before, afterTrue)
 	for i, outType := range info.OutTypes {
-		zero := c.makeZeroValue(outType)
-		c.createStore(zero.Val, slots[i], outType)
+		c.createStore(llvm.ConstNull(c.mapToLLVMType(outType)), slots[i], outType)
 	}
 	afterTrue.add()
 	c.builder.CreateBr(contBlock)
@@ -1899,7 +1898,7 @@ func (c *Compiler) freeUnmovedMasksSince(before map[ExprKey]struct{}) {
 
 // freeCondTemps releases retained operand temporaries after per-slot commits.
 // Committed values are copies (or transferred masks), so the sources are freed
-// unconditionally; a skipped gated leaf holds freeable zero values.
+// unconditionally; a skipped gated leaf holds nulls.
 func (c *Compiler) freeCondTemps(temps []condTemp) {
 	for _, tmp := range temps {
 		c.freeTemporary(tmp.expr, tmp.syms)

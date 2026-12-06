@@ -903,6 +903,16 @@ glA, glB = Pair(Accum(k5 > 9, 3), 9) > Pair(-1, 1)
 glC, glD = Pair(Accum(k5 > 4, 3), 9) > Pair(-1, 1)
 "GatedLeafPass: -glC -glD"
 
+# A heap-string call behind its argument comparison, beside slots checked on
+# their own: where it runs, its value is freed after the slots read it; where it
+# does not, the slots keep old (leak-checked).
+ghS = "a" ⊕ "b"
+ghA, ghB = "p", "q"
+ghA, ghB = (Pair("a", "c") > "b") ⊕ Cat(ghS > "a", "!")
+ghC, ghD = "p", "q"
+ghC, ghD = (Pair("a", "c") > "b") ⊕ Cat(ghS > "zz", "!")
+"GatedHeapLeaf: -ghA -ghB -ghC -ghD"
+
 # A ranged statement condition does not change the value's per-slot semantics.
 rgA = 11
 rgB = 22

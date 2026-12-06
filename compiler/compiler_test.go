@@ -236,6 +236,28 @@ x, y`
 	require.NotContains(t, optimizedMainIR(t, "unbuilt_repeated_operand", code, script), "@zero_str")
 }
 
+func TestSkippedLeafAllocatesNothing(t *testing.T) {
+	code := `t = Tag(s)
+    t = s ⊕ "!"
+
+a, b = Pair(x, y)
+    a = x
+    b = y`
+	// Tag runs only where s > "zz"; where it does not, its slots hold nulls for
+	// cleanup, not empty heap strings.
+	script := `ws = ["z"]
+s = ws[0] || "y"
+x, y = "p", "q"
+x, y = (Pair("a", "c") > "b") ⊕ Tag(s > "zz")
+x, y`
+	ir, _ := compileScriptAndCodeIR(t, "skipped_leaf", code, script)
+	start := strings.Index(ir, "\nspine_leaf_else:")
+	require.NotEqual(t, -1, start)
+	skipped := ir[start:]
+	skipped = skipped[:strings.Index(skipped, "\n\n")]
+	require.NotContains(t, skipped, "@strdup(")
+}
+
 func TestI64DivisionRunsBehindItsGuard(t *testing.T) {
 	cases := []struct {
 		name, script, divide string
