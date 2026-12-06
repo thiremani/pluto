@@ -21,13 +21,8 @@ type slotMask struct {
 	bits  []llvm.Value
 }
 
-// allSlots returns a mask of width slots with every slot unconditionally set.
-func allSlots(width int) slotMask {
-	return slotMask{width: width}
-}
-
 // newSlotMask wraps per-slot bits as a slotMask, canonicalizing an all-nil
-// slice to allSlots so isAll is an exact O(1) check.
+// slice to nil bits so bits == nil means every slot is unconditionally set.
 func newSlotMask(bits []llvm.Value) slotMask {
 	for _, bit := range bits {
 		if !bit.IsNil() {
@@ -35,11 +30,6 @@ func newSlotMask(bits []llvm.Value) slotMask {
 		}
 	}
 	return slotMask{width: len(bits)}
-}
-
-// singleSlotMask returns a width-1 mask for bit (allSlots(1) when bit is nil).
-func singleSlotMask(bit llvm.Value) slotMask {
-	return repeatBit(bit, 1)
 }
 
 // repeatBit returns a width-slot mask where every slot carries bit.
@@ -52,11 +42,6 @@ func repeatBit(bit llvm.Value, width int) slotMask {
 		bits[i] = bit
 	}
 	return slotMask{width: width, bits: bits}
-}
-
-// isAll reports a mask whose every slot is unconditionally set.
-func (m slotMask) isAll() bool {
-	return m.bits == nil
 }
 
 // checkWidth panics when m's width does not match width.
@@ -93,7 +78,7 @@ func (m slotMask) uniformBit() (llvm.Value, bool) {
 }
 
 // loweredValue is a node's result: its slot values paired with the width-typed
-// mask of slots that yielded. A missing yield mask (yielded.isAll()) means
+// mask of slots that yielded. A missing yield mask (yielded.bits == nil) means
 // every slot that ran yielded; ran stays separate on loweredSource.
 type loweredValue struct {
 	out     []*Symbol
@@ -103,7 +88,7 @@ type loweredValue struct {
 // loweredSource is one eval or check that can supply a node's outcome, or the
 // node an align repeats, taken whole, after it ran: its slots, in memory where
 // it ran on a path of its own, and masks. ran: the node ran, nil where it ran
-// unconditionally on its path. slotRan: each slot's work ran (allSlots where
+// unconditionally on its path. slotRan: each slot's work ran (bits == nil where
 // every slot ran with the node). built: each slot was constructed by the node
 // (all slots share ran for a multi-output call; per-slot slotRan for a
 // slotwise operator). yielded: each slot yielded the outcome, width matching
@@ -124,7 +109,7 @@ type loweredSource struct {
 // ranAt is the bit that says slot i of the selection src supplies ran: its
 // own bit where its node's need was per slot, and otherwise the node's.
 func (src loweredSource) ranAt(i int) llvm.Value {
-	if !src.slotRan.isAll() {
+	if src.slotRan.bits != nil {
 		return src.slotRan.at(i)
 	}
 	return src.ran
@@ -187,7 +172,7 @@ func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
 		return
 	}
 
-	admitted := c.foldMask(c.lowerTested(cond, allSlots(pir.SlotCount(cond)), plan.Tested))
+	admitted := c.foldMask(c.lowerTested(cond, slotMask{width: pir.SlotCount(cond)}, plan.Tested))
 	fresh := c.backBranchedTargets(plan)
 	c.withCondBranch(admitted, "gate", func() {
 		nodes := c.lowerValues(plan)
@@ -233,16 +218,16 @@ func (c *Compiler) lowerTestedSide(side []pir.Node, need slotMask, tested []pir.
 	switch n := side[len(side)-1].(type) {
 	case *pir.Align:
 		need.checkWidth(len(n.Types))
-		own := c.lowerTested(side[len(side)-2], allSlots(1), tested)
+		own := c.lowerTested(side[len(side)-2], slotMask{width: 1}, tested)
 		return c.spreadScalarYield(need, own, "align_yielded")
 	case *pir.All:
 		child := side[len(side)-2]
-		own := singleSlotMask(c.foldMask(c.lowerTested(child, allSlots(pir.SlotCount(child)), tested)))
+		own := repeatBit(c.foldMask(c.lowerTested(child, slotMask{width: pir.SlotCount(child)}, tested)), 1)
 		return c.spreadScalarYield(need, own, "all_yielded")
 	}
 	val := side[len(side)-1]
 	if pir.SlotCount(val) == 1 && need.width > 1 {
-		own := c.lowerTested(val, allSlots(1), tested)
+		own := c.lowerTested(val, slotMask{width: 1}, tested)
 		return c.spreadScalarYield(need, own, "need")
 	}
 	return c.lowerTested(val, need, tested)
@@ -281,9 +266,9 @@ func (c *Compiler) lowerTestedLast(sides [][]pir.Node, need slotMask, tested []p
 // needs the repeated scalar").
 func (c *Compiler) anyOf(need slotMask) slotMask {
 	if bit, uniform := need.uniformBit(); uniform {
-		return singleSlotMask(bit)
+		return repeatBit(bit, 1)
 	}
-	return singleSlotMask(c.orSlotConds(need.bits, "need_any"))
+	return repeatBit(c.orSlotConds(need.bits, "need_any"), 1)
 }
 
 // spreadScalarYield applies a width-1 yield mask only to the consumer slots
@@ -296,10 +281,10 @@ func (c *Compiler) spreadScalarYield(need, scalar slotMask, name string) slotMas
 // narrowMask ANDs two masks of identical width slot by slot.
 func (c *Compiler) narrowMask(need, held slotMask) slotMask {
 	held.checkWidth(need.width)
-	if need.isAll() {
+	if need.bits == nil {
 		return held
 	}
-	if held.isAll() {
+	if held.bits == nil {
 		return need
 	}
 	out := make([]llvm.Value, need.width)
@@ -332,8 +317,8 @@ func (c *Compiler) notMask(m slotMask, name string) slotMask {
 // orMasks ORs two masks of identical width slot by slot (nil means true).
 func (c *Compiler) orMasks(a, b slotMask, name string) slotMask {
 	b.checkWidth(a.width)
-	if a.isAll() || b.isAll() {
-		return allSlots(a.width)
+	if a.bits == nil || b.bits == nil {
+		return slotMask{width: a.width}
 	}
 	out := make([]llvm.Value, a.width)
 	for i := range out {
@@ -370,12 +355,13 @@ func (c *Compiler) andMaskWithBit(m slotMask, bit llvm.Value, name string) slotM
 }
 
 // operandNeed converts a parent operator's or comparison's need to operand's
-// width: identical when widths match, and allSlots(1) when a single-slot
-// operand is repeated into several slots (the parent runs only where some
-// consumer slot is needed, so the scalar is needed whole once entered).
+// width: identical when widths match, and a width-1 unconditional mask when a
+// single-slot operand is repeated into several slots (the parent runs only
+// where some consumer slot is needed, so the scalar is needed whole once
+// entered).
 func (c *Compiler) operandNeed(operand ast.Expression, parentNeed slotMask) slotMask {
 	if len(c.ExprCache[key(c.FuncNameMangled, operand)].OutTypes) == 1 && parentNeed.width > 1 {
-		return allSlots(1)
+		return slotMask{width: 1}
 	}
 	return parentNeed
 }
@@ -385,14 +371,14 @@ func (c *Compiler) operandNeed(operand ast.Expression, parentNeed slotMask) slot
 // one bit, that bit is the branch itself, so every slot is needed inside body.
 func (c *Compiler) withNeed(need slotMask, name string, body func(slotMask)) {
 	if bit, uniform := need.uniformBit(); uniform {
-		c.withCondBranch(bit, name, func() { body(allSlots(need.width)) }, nil)
+		c.withCondBranch(bit, name, func() { body(slotMask{width: need.width}) }, nil)
 		return
 	}
 	c.withCondBranch(c.orSlotConds(need.bits, "need_any"), name, func() { body(need) }, nil)
 }
 
 // storeYields records in flags the slots a side yielded (held is already
-// narrowed to need). Where need is allSlots every slot was empty before the
+// narrowed to need). Where need.bits is nil every slot was empty before the
 // side ran, so the bits are stored directly; otherwise they join what earlier
 // sides set.
 func (c *Compiler) storeYields(flags []llvm.Value, need, held slotMask) {
@@ -401,7 +387,7 @@ func (c *Compiler) storeYields(flags []llvm.Value, need, held slotMask) {
 	i1 := Int{Width: 1}
 	for i, flag := range flags {
 		bit := c.trueIfNil(held.at(i))
-		if !need.isAll() {
+		if need.bits != nil {
 			before := c.createLoad(flag, i1, "yielded_before")
 			bit = c.builder.CreateOr(before, bit, "yielded_now")
 		}
@@ -415,7 +401,7 @@ func (c *Compiler) lowerValues(plan *pir.AssignPlan) []loweredNode {
 	for _, node := range plan.Values() {
 		switch n := node.(type) {
 		case pir.Supplier:
-			src := c.lowerSource(n, allSlots(pir.SlotCount(n)))
+			src := c.lowerSource(n, slotMask{width: pir.SlotCount(n)})
 			nodes = append(nodes, loweredNode{id: src.id, sources: []loweredSource{src}, groups: landingGroups(n)})
 		case *pir.First:
 			nodes = append(nodes, c.lowerSelection(n.Result, n, firstFlags, plan.Tested))
@@ -434,7 +420,7 @@ func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	need.checkWidth(n)
 	built := need
 	if pir.BuildsTogether(sup) {
-		built = allSlots(n)
+		built = slotMask{width: n}
 	}
 	src := loweredSource{slotRan: need, built: built}
 	if check, isCheck := sup.(*pir.Check); isCheck {
@@ -529,7 +515,7 @@ var wholeFlags = flagNames{ran: "whole_ran", yielded: "whole_yielded"}
 // lowerWhole runs a node taken as one value, a check's selection or a node an
 // align repeats, where some slot need names is needed (need's width must match
 // node's slots), and returns its value, each slot taking the first source that
-// yielded it, and the mask of slots that yielded (allSlots where every needed
+// yielded it, and the mask of slots that yielded (nil bits where every needed
 // slot did). Its flags are cleared before it runs, so they read false where it
 // did not.
 func (c *Compiler) lowerWhole(node pir.Node, need slotMask, tested []pir.OutcomeRef) loweredValue {
@@ -543,7 +529,7 @@ func (c *Compiler) lowerWhole(node pir.Node, need slotMask, tested []pir.Outcome
 	c.loadSources(sources, flags, n, wholeFlags)
 	values := c.selectedValues(sources, n)
 	if !node.(pir.Outcome).MayFail() {
-		return loweredValue{out: values, yielded: allSlots(n)}
+		return loweredValue{out: values, yielded: slotMask{width: n}}
 	}
 	return loweredValue{out: values, yielded: c.wholeYields(sources, n)}
 }
@@ -582,7 +568,7 @@ func (c *Compiler) compareSlots(ch *pir.Check, need slotMask, selectionValues ma
 	if selectionValues != nil {
 		return c.compareWithSelections(ch, need, selectionValues)
 	}
-	if need.isAll() {
+	if need.bits == nil {
 		return c.compareOperands(ch.Expr, len(ch.Slots))
 	}
 	return c.slotwiseCheck(ch, need)
@@ -635,7 +621,7 @@ func (c *Compiler) compareOperands(cmp *ast.InfixExpression, n int) loweredValue
 }
 
 // lowerEval compiles one eval under need (width matching ev's slots) and
-// returns its outcome with the mask of slots that yielded (allSlots for an
+// returns its outcome with the mask of slots that yielded (nil bits for an
 // eval that always yields). A checked eval runs under a bounds guard of its
 // own, which each of its index reads ANDs its in-bounds bit into (plan §9). A
 // read past the end gives a zero later operators still compute with, and a
@@ -644,7 +630,7 @@ func (c *Compiler) lowerEval(ev *pir.Eval, need slotMask) loweredValue {
 	n := len(ev.Slots)
 	need.checkWidth(n)
 	if !ev.Checked {
-		return loweredValue{out: c.evalSlots(ev, need), yielded: allSlots(n)}
+		return loweredValue{out: c.evalSlots(ev, need), yielded: slotMask{width: n}}
 	}
 
 	guard := c.pushBoundsGuard("assign_bounds_guard")
@@ -659,7 +645,7 @@ func (c *Compiler) lowerEval(ev *pir.Eval, need slotMask) loweredValue {
 // only its needed slots.
 func (c *Compiler) evalSlots(ev *pir.Eval, need slotMask) []*Symbol {
 	need.checkWidth(len(ev.Slots))
-	if need.isAll() {
+	if need.bits == nil {
 		return c.compileExpression(ev.Expr, nil)
 	}
 	return c.slotwiseEval(ev, need)
@@ -852,7 +838,7 @@ func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNam
 	n := pir.SlotCount(node)
 	flags := c.appendSideFlags(nil, node, false, n, names)
 	sources := make([]loweredSource, len(flags))
-	c.lowerSupplying(node, allSlots(n), tested, "", sources, flags)
+	c.lowerSupplying(node, slotMask{width: n}, tested, "", sources, flags)
 	c.loadSources(sources, flags, n, names)
 	return loweredNode{id: id, sources: sources, groups: landingGroups(node)}
 }
@@ -871,12 +857,12 @@ func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int
 			sources[i].ran = c.createLoad(flags[i].ran, i1, names.ran)
 		}
 		if flags[i].align != nil {
-			sources[i].slotRan = allSlots(1)
+			sources[i].slotRan = slotMask{width: 1}
 			// An aligned side allocates no ran flag, so built cannot distinguish
 			// a skipped side after branches rejoin. Safe today because the router
 			// rejects repeated owned suppliers (planSideEligible); lifting that
 			// restriction requires tracking whether the aligned supplier ran.
-			sources[i].built = allSlots(1)
+			sources[i].built = slotMask{width: 1}
 			sources[i].yielded = c.loadSourceYield(flags[i], n, names.yielded)
 			continue
 		}
@@ -1014,12 +1000,12 @@ func (c *Compiler) lowerSide(side []pir.Node, need slotMask, tested []pir.Outcom
 
 	need.checkWidth(len(align.Types))
 	c.storeMask(flags[0].align, need)
-	res := c.lowerWhole(side[len(side)-2], allSlots(1), tested)
+	res := c.lowerWhole(side[len(side)-2], slotMask{width: 1}, tested)
 	sources[0] = loweredSource{
 		id:      align.Source,
 		out:     c.stageSlots(res.out, slot),
-		slotRan: allSlots(1),
-		built:   allSlots(1),
+		slotRan: slotMask{width: 1},
+		built:   slotMask{width: 1},
 		yielded: c.spreadScalarYield(need, res.yielded, "align_yielded"),
 	}
 	if flags[0].yielded != nil {
@@ -1097,7 +1083,7 @@ func (c *Compiler) lowerStaged(sup pir.Supplier, need slotMask, slot string, fla
 		c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 1, false), flags.ran, i1)
 	}
 	if flags.slotRan == nil {
-		if !src.yielded.isAll() {
+		if src.yielded.bits != nil {
 			c.createStore(src.yielded.at(0), flags.yielded[0], i1)
 		}
 		return src
@@ -1145,13 +1131,13 @@ func (c *Compiler) clearedFlags(name string, n int) []llvm.Value {
 	return flags
 }
 
-// loadMask reads each flag into a width-checked slotMask, returning allSlots
-// when flags is nil.
+// loadMask reads each flag into a width-checked slotMask, returning a mask
+// with nil bits when flags is nil.
 func (c *Compiler) loadMask(flags []llvm.Value, width int, name string) slotMask {
 	if flags == nil {
-		return allSlots(width)
+		return slotMask{width: width}
 	}
-	allSlots(len(flags)).checkWidth(width)
+	slotMask{width: len(flags)}.checkWidth(width)
 	bits := make([]llvm.Value, width)
 	for i, flag := range flags {
 		bits[i] = c.createLoad(flag, Int{Width: 1}, name)

@@ -3013,7 +3013,7 @@ b, c`)
 		c.slotwiseValue(oneSlotOp, twoSlotNeed, nil)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
-		c.slotwiseValue(oneSlotOp, allSlots(2), nil)
+		c.slotwiseValue(oneSlotOp, slotMask{width: 2}, nil)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
 		c.lowerEval(oneSlotEval, twoSlotNeed)
@@ -3025,19 +3025,19 @@ b, c`)
 		c.lowerTestedSide(threeSlotAlignSide, twoSlotNeed, nil)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 1 does not match 2", func() {
-		c.narrowMask(twoSlotNeed, singleSlotMask(trueBit))
+		c.narrowMask(twoSlotNeed, repeatBit(trueBit, 1))
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 1 does not match 2", func() {
-		c.orMasks(twoSlotNeed, singleSlotMask(trueBit), "or")
+		c.orMasks(twoSlotNeed, repeatBit(trueBit, 1), "or")
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
 		c.spreadScalarYield(twoSlotNeed, twoSlotNeed, "align_yielded")
 	})
 	require.PanicsWithValue(t, "internal: slot index 1 out of range for width 1", func() {
-		allSlots(1).at(1)
+		slotMask{width: 1}.at(1)
 	})
 	require.PanicsWithValue(t, "internal: slot index -1 out of range for width 1", func() {
-		allSlots(1).at(-1)
+		slotMask{width: 1}.at(-1)
 	})
 
 	// Valid width transition when only slot 1 requests the scalar:
@@ -3048,13 +3048,13 @@ b, c`)
 	require.Equal(t, 1, entered.width)
 	require.True(t, entered.at(0) == trueBit)
 
-	spreadAll := c.spreadScalarYield(twoSlotNeed, allSlots(1), "align_yielded")
+	spreadAll := c.spreadScalarYield(twoSlotNeed, slotMask{width: 1}, "align_yielded")
 	require.Equal(t, 2, spreadAll.width)
 	require.True(t, spreadAll.at(0) == falseBit)
 	require.True(t, spreadAll.at(1) == trueBit)
 
 	scalarYield := fn.Param(0)
-	spreadCond := c.spreadScalarYield(twoSlotNeed, singleSlotMask(scalarYield), "align_yielded")
+	spreadCond := c.spreadScalarYield(twoSlotNeed, repeatBit(scalarYield, 1), "align_yielded")
 	require.Equal(t, 2, spreadCond.width)
 	require.True(t, spreadCond.at(0) != spreadCond.at(1))
 	require.True(t, spreadCond.at(0).Operand(0) == falseBit)
