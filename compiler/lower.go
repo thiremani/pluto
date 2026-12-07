@@ -836,6 +836,10 @@ func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int
 			alignNeeded := c.loadMask(flags[i].align, n, "align_needed")
 			ran := c.anyOf(alignNeeded)
 			sources[i].needed = ran
+			// ran tracks whether the aligned side was entered, not whether an
+			// inner short-circuiting supplier (e.g. a && b) actually built its
+			// value; safe today because planSideEligible excludes repeated
+			// owned values.
 			sources[i].built = ran
 			own := c.loadMask(flags[i].yielded, 1, names.yielded)
 			sources[i].yielded = c.spreadScalarYield(alignNeeded, own, "align_yielded")

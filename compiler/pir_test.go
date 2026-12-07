@@ -2997,7 +2997,7 @@ b, c`)
 	twoSlotNeed := slotMask{width: 2, bits: []llvm.Value{falseBit, trueBit}}
 
 	// Position builder in a scratch block so mask helpers can emit instructions.
-	fnType := llvm.FunctionType(c.Context.VoidType(), []llvm.Type{i1}, false)
+	fnType := llvm.FunctionType(c.Context.VoidType(), []llvm.Type{i1, i1}, false)
 	fn := llvm.AddFunction(c.Module, "slot_mask_width_probe", fnType)
 	c.builder.SetInsertPointAtEnd(c.Context.AddBasicBlock(fn, "entry"))
 
@@ -3056,11 +3056,15 @@ b, c`)
 	require.True(t, spreadCond.at(1).Operand(0) == trueBit)
 	require.True(t, spreadCond.at(1).Operand(1) == scalarYield)
 
-	otherCond := c.builder.CreateNot(scalarYield, "other")
+	otherCond := fn.Param(1)
 	narrowedUniform := c.narrowMask(repeatBit(scalarYield, 2), repeatBit(otherCond, 2))
 	bit, uniform := narrowedUniform.uniformBit()
 	require.True(t, uniform)
-	require.True(t, !bit.IsNil())
+	require.Equal(t, llvm.And, bit.InstructionOpcode())
+	require.True(t, bit.Operand(0) == scalarYield)
+	require.True(t, bit.Operand(1) == otherCond)
+	require.True(t, narrowedUniform.at(0) == bit)
+	require.True(t, narrowedUniform.at(1) == bit)
 }
 
 // When only slot 1 of a two-slot selection requests a repeated scalar, the
