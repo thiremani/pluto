@@ -157,6 +157,8 @@ called 8
 AlignedAndBeforeFallback: 42 8
 AlignedAndMixedWidths: 1 40
 AlignedAndSecondSlot: 7 42
+called 7
+AlignedScalarSecondSlotOnly: 80 7
 AlignedTransferAfter: s1! z
 NamedGate: 4
 NamedSkipsWork: 6
