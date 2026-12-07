@@ -815,41 +815,45 @@ func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNam
 // them, once it ran: which slots were needed, which slots it built, and which
 // slots it yielded, through the align it sits behind.
 func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int, names flagNames) {
-	i1 := Int{Width: 1}
 	transfer := 0
 	for i := range sources {
 		sources[i].transfer = transfer
 		transfer += flags[i].supplies
-		var ran llvm.Value
-		if !flags[i].ran.IsNil() {
-			ran = c.createLoad(flags[i].ran, i1, names.ran)
-		}
-		if flags[i].align != nil {
-			alignNeeded := c.loadMask(flags[i].align, n, "align_needed")
-			ran := c.anyOf(alignNeeded)
-			sources[i].needed = ran
-			// ran tracks whether the aligned side was entered, not whether an
-			// inner short-circuiting supplier (e.g. a && b) actually built its
-			// value; safe today because planSideEligible excludes repeated
-			// owned values.
-			sources[i].built = ran
-			own := c.loadMask(flags[i].yielded, 1, names.yielded)
-			sources[i].yielded = c.spreadScalarYield(alignNeeded, own, "align_yielded")
-			continue
-		}
-		if flags[i].needed != nil {
-			sources[i].needed = c.loadMask(flags[i].needed, n, names.ran+"_slot")
-			if !ran.IsNil() {
-				sources[i].built = repeatBit(ran, n)
-			} else {
-				sources[i].built = sources[i].needed
-			}
-		} else {
-			sources[i].needed = repeatBit(ran, n)
-			sources[i].built = sources[i].needed
-		}
-		sources[i].yielded = c.loadSourceYield(flags[i], n, names.yielded)
+		c.loadSourceFlags(&sources[i], flags[i], n, names)
 	}
+}
+
+// loadSourceFlags populates one source's needed, built, and yielded masks from
+// its cleared entry-block flags after its selection's branches rejoin.
+func (c *Compiler) loadSourceFlags(src *loweredSource, flag sideFlags, n int, names flagNames) {
+	if flag.align != nil {
+		alignNeeded := c.loadMask(flag.align, n, "align_needed")
+		entered := c.anyOf(alignNeeded)
+		src.needed = entered
+		// entered tracks whether the aligned side was entered, not whether an
+		// inner short-circuiting supplier (e.g. a && b) actually built its
+		// value; safe today because planSideEligible excludes repeated owned
+		// values.
+		src.built = entered
+		own := c.loadMask(flag.yielded, 1, names.yielded)
+		src.yielded = c.spreadScalarYield(alignNeeded, own, "align_yielded")
+		return
+	}
+
+	var ran llvm.Value
+	if !flag.ran.IsNil() {
+		ran = c.createLoad(flag.ran, Int{Width: 1}, names.ran)
+	}
+	whole := repeatBit(ran, n)
+	src.needed = whole
+	if flag.needed != nil {
+		src.needed = c.loadMask(flag.needed, n, names.ran+"_slot")
+	}
+	src.built = src.needed
+	if !ran.IsNil() {
+		src.built = whole
+	}
+	src.yielded = c.loadMask(flag.yielded, n, names.yielded)
 }
 
 // loadSourceYield loads a source's yield mask of width n from flags: an
