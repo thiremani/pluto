@@ -202,8 +202,8 @@ func (c *Compiler) lowerTestedSide(side []pir.Node, need slotMask, tested []pir.
 		return c.spreadScalarYield(need, own, "align_yielded")
 	case *pir.All:
 		child := side[len(side)-2]
-		own := repeatBit(c.foldMask(c.lowerTested(child, slotMask{width: pir.SlotCount(child)}, tested)), 1)
-		return c.spreadScalarYield(need, own, "all_yielded")
+		allHeld := c.foldMask(c.lowerTested(child, slotMask{width: pir.SlotCount(child)}, tested))
+		return c.andMaskWithBit(need, allHeld, "all_yielded")
 	}
 	val := side[len(side)-1]
 	if pir.SlotCount(val) == 1 && need.width > 1 {
@@ -393,7 +393,6 @@ func (c *Compiler) lowerValues(plan *pir.AssignPlan) []loweredNode {
 // built, and yielded.
 func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	n := pir.SlotCount(sup)
-	need.checkWidth(n)
 	built := need
 	if pir.BuildsTogether(sup) {
 		built = slotMask{width: n}
@@ -496,7 +495,6 @@ var wholeFlags = flagNames{ran: "whole_ran", yielded: "whole_yielded"}
 // did not.
 func (c *Compiler) lowerWhole(node pir.Node, need slotMask, tested []pir.OutcomeRef) loweredValue {
 	n := pir.SlotCount(node)
-	need.checkWidth(n)
 	flags := c.appendSideFlags(nil, node, false, n, wholeFlags)
 	sources := make([]loweredSource, len(flags))
 	c.withNeed(need, "whole", func(inner slotMask) {
@@ -540,7 +538,6 @@ func (c *Compiler) wholeYields(sources []loweredSource, n int) slotMask {
 // slot is needed and it has no selections, and otherwise only the needed
 // slots, reading each selection's value where its operand spells it.
 func (c *Compiler) compareSlots(ch *pir.Check, need slotMask, selectionValues map[ast.Expression][]*Symbol) loweredValue {
-	need.checkWidth(len(ch.Slots))
 	if selectionValues != nil {
 		return c.compareWithSelections(ch, need, selectionValues)
 	}
@@ -557,7 +554,6 @@ func (c *Compiler) compareSlots(ch *pir.Check, need slotMask, selectionValues ma
 // left operand, sit in memory, which reads false and no value where it did
 // not run.
 func (c *Compiler) compareWithSelections(ch *pir.Check, need slotMask, selectionValues map[ast.Expression][]*Symbol) loweredValue {
-	need.checkWidth(len(ch.Slots))
 	held := c.clearedFlags("check_held.mem", len(ch.Slots))
 	var staged []*Symbol
 	c.withNeed(need, "check_selections", func(inner slotMask) {
@@ -570,7 +566,6 @@ func (c *Compiler) compareWithSelections(ch *pir.Check, need slotMask, selection
 // slotwiseCheck does, storing in held whether each slot held, and stages each
 // slot of the left operand in memory.
 func (c *Compiler) stageSelectionCompare(ch *pir.Check, need slotMask, selectionValues map[ast.Expression][]*Symbol, held []llvm.Value) []*Symbol {
-	need.checkWidth(len(ch.Slots))
 	left, right, rightIsLeaf := c.slotwiseOperands(ch.Expr, need, selectionValues)
 	c.compareEach(ch.Expr, need, left, right, rightIsLeaf, held)
 
@@ -620,7 +615,6 @@ func (c *Compiler) lowerEval(ev *pir.Eval, need slotMask) loweredValue {
 // evalSlots compiles an eval whole where every slot is needed, and otherwise
 // only its needed slots.
 func (c *Compiler) evalSlots(ev *pir.Eval, need slotMask) []*Symbol {
-	need.checkWidth(len(ev.Slots))
 	if need.bits == nil {
 		return c.compileExpression(ev.Expr, nil)
 	}
@@ -724,7 +718,6 @@ func holdsSelection(expr ast.Expression, selectionValues map[ast.Expression][]*S
 // operand slot by slot, and the mask of slots that held; a slot no one needed
 // holds neither.
 func (c *Compiler) slotwiseCheck(ch *pir.Check, need slotMask) loweredValue {
-	need.checkWidth(len(ch.Slots))
 	left, right, rightIsLeaf := c.slotwiseOperands(ch.Expr, need, nil)
 	held := c.clearedFlags("check_held.mem", len(ch.Slots))
 	c.compareEach(ch.Expr, need, left, right, rightIsLeaf, held)
@@ -748,7 +741,6 @@ func (c *Compiler) slotwiseOperands(cmp *ast.InfixExpression, need slotMask, sel
 // stores whether it holds in held. The right operand is only compared, so it
 // is released here.
 func (c *Compiler) compareEach(cmp *ast.InfixExpression, need slotMask, left, right []*Symbol, rightIsLeaf bool, held []llvm.Value) {
-	need.checkWidth(len(held))
 	for i := range held {
 		c.withCondBranch(need.at(i), "slot_need", func() {
 			c.compareSlot(cmp.Operator, slotAt(left, i), slotAt(right, i), !rightIsLeaf, held[i])
@@ -916,11 +908,12 @@ func (c *Compiler) appendSideFlags(flags []sideFlags, node pir.Node, inLast bool
 // only where it can fail, beside the align's need, a bit per slot; that need
 // already says where the side ran.
 func (c *Compiler) appendSideSourceFlags(flags []sideFlags, side []pir.Node, inLast bool, n int, names flagNames) []sideFlags {
-	if _, isAlign := side[len(side)-1].(*pir.Align); !isAlign {
+	align, isAlign := side[len(side)-1].(*pir.Align)
+	if !isAlign {
 		return c.appendSideFlags(flags, side[len(side)-1], inLast, n, names)
 	}
 
-	whole := sideFlags{align: c.clearedFlags("align_need.mem", n), supplies: len(pir.SideSuppliers(side))}
+	whole := sideFlags{align: c.clearedFlags("align_need.mem", len(align.Types)), supplies: len(pir.SideSuppliers(side))}
 	if side[len(side)-2].(pir.Outcome).MayFail() {
 		whole.yielded = []llvm.Value{c.clearedFlag(names.yielded + ".mem")}
 	}
@@ -982,7 +975,6 @@ func (c *Compiler) lowerSide(side []pir.Node, need slotMask, tested []pir.Outcom
 		return
 	}
 
-	need.checkWidth(len(align.Types))
 	c.storeMask(flags[0].align, need)
 	res := c.lowerWhole(side[len(side)-2], slotMask{width: 1}, tested)
 	// needed, built, and the post-rejoin yielded mask are populated by loadSources.

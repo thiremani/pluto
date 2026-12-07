@@ -3024,6 +3024,10 @@ b, c`)
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 3", func() {
 		c.lowerTestedSide(threeSlotAlignSide, twoSlotNeed, nil)
 	})
+	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 3", func() {
+		flags := c.appendSideSourceFlags(nil, threeSlotAlignSide, false, 2, firstFlags)
+		c.lowerSide(threeSlotAlignSide, twoSlotNeed, nil, "first_side.mem", make([]loweredSource, len(flags)), flags)
+	})
 	require.PanicsWithValue(t, "internal: slot mask width 1 does not match 2", func() {
 		c.narrowMask(twoSlotNeed, repeatBit(trueBit, 1))
 	})
