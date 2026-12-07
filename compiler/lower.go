@@ -78,13 +78,14 @@ type loweredValue struct {
 // masks. needed: each logical result slot of the source its context requested
 // (bits == nil where unconditional on its path). built: each logical result
 // slot the node constructed (all slots share the node's ran flag when
-// pir.BuildsTogether holds; equals needed otherwise). yielded: each slot that
-// yielded the outcome, width matching the selection it feeds (unchecked evals
-// report bits == nil until lowerStaged intersects with need). transfer: which
-// of a mapping's transfers its value takes, those of the plan's suppliers
-// before it counted. An align's suppliers take one: none is owned or takes over
-// its owner's value, and the validator holds a mapping's sources to storing or
-// none storing.
+// pir.BuildsTogether holds; equals needed otherwise; for checks with selections
+// this is the pre-selection need, which is safe while their slots are
+// unmanaged). yielded: each slot that yielded the outcome, width matching the
+// selection it feeds (unchecked evals report bits == nil until lowerStaged
+// intersects with need). transfer: which of a mapping's transfers its value
+// takes, those of the plan's suppliers before it counted. An align's suppliers
+// take one: none is owned or takes over its owner's value, and the validator
+// holds a mapping's sources to storing or none storing.
 type loweredSource struct {
 	id       pir.OutcomeID
 	out      []*Symbol
@@ -265,6 +266,11 @@ func (c *Compiler) narrowMask(need, held slotMask) slotMask {
 	}
 	if held.bits == nil {
 		return need
+	}
+	if nb, nu := need.uniformBit(); nu {
+		if hb, hu := held.uniformBit(); hu {
+			return repeatBit(c.builder.CreateAnd(nb, hb, "need"), need.width)
+		}
 	}
 	out := make([]llvm.Value, need.width)
 	for i := range out {
@@ -827,13 +833,12 @@ func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int
 			ran = c.createLoad(flags[i].ran, i1, names.ran)
 		}
 		if flags[i].align != nil {
-			sources[i].needed = slotMask{width: 1}
-			// An aligned side allocates no ran flag, so built cannot distinguish
-			// a skipped side after branches rejoin. Safe today because the router
-			// rejects repeated owned suppliers (planSideEligible); lifting that
-			// restriction requires tracking whether the aligned supplier ran.
-			sources[i].built = slotMask{width: 1}
-			sources[i].yielded = c.loadSourceYield(flags[i], n, names.yielded)
+			alignNeeded := c.loadMask(flags[i].align, n, "align_needed")
+			ran := c.anyOf(alignNeeded)
+			sources[i].needed = ran
+			sources[i].built = ran
+			own := c.loadMask(flags[i].yielded, 1, names.yielded)
+			sources[i].yielded = c.spreadScalarYield(alignNeeded, own, "align_yielded")
 			continue
 		}
 		if flags[i].needed != nil {
@@ -964,8 +969,8 @@ func (c *Compiler) lowerSupplying(node pir.Node, need slotMask, tested []pir.Out
 // lowerSide runs a side whose value a mapping takes, as lowerSupplying runs a
 // node. The node an align repeats has one slot, so it is entered whole and
 // taken as one value, staged in memory named slot, which its own sources chose
-// where they ran; the align records need and spreads the scalar's yield only
-// to the requesting slots.
+// where they ran; the align records need and leaves provisional un-narrowed
+// yield bits for sideYielded before loadSources populates the final masks.
 func (c *Compiler) lowerSide(side []pir.Node, need slotMask, tested []pir.OutcomeRef, slot string, sources []loweredSource, flags []sideFlags) {
 	align, isAlign := side[len(side)-1].(*pir.Align)
 	if !isAlign {
@@ -976,12 +981,11 @@ func (c *Compiler) lowerSide(side []pir.Node, need slotMask, tested []pir.Outcom
 	need.checkWidth(len(align.Types))
 	c.storeMask(flags[0].align, need)
 	res := c.lowerWhole(side[len(side)-2], slotMask{width: 1}, tested)
+	// needed, built, and the post-rejoin yielded mask are populated by loadSources.
 	sources[0] = loweredSource{
 		id:      align.Source,
 		out:     c.stageSlots(res.out, slot),
-		needed:  slotMask{width: 1},
-		built:   slotMask{width: 1},
-		yielded: c.spreadScalarYield(need, res.yielded, "align_yielded"),
+		yielded: repeatBit(res.yielded.at(0), len(align.Types)),
 	}
 	if flags[0].yielded != nil {
 		c.createStore(res.yielded.at(0), flags[0].yielded[0], Int{Width: 1})
@@ -1112,7 +1116,9 @@ func (c *Compiler) loadMask(flags []llvm.Value, width int, name string) slotMask
 	if flags == nil {
 		return slotMask{width: width}
 	}
-	slotMask{width: len(flags)}.checkWidth(width)
+	if len(flags) != width {
+		panic(fmt.Sprintf("internal: slot mask width %d does not match %d", len(flags), width))
+	}
 	bits := make([]llvm.Value, width)
 	for i, flag := range flags {
 		bits[i] = c.createLoad(flag, Int{Width: 1}, name)

@@ -3055,6 +3055,12 @@ b, c`)
 	require.True(t, spreadCond.at(0).Operand(1) == scalarYield)
 	require.True(t, spreadCond.at(1).Operand(0) == trueBit)
 	require.True(t, spreadCond.at(1).Operand(1) == scalarYield)
+
+	otherCond := c.builder.CreateNot(scalarYield, "other")
+	narrowedUniform := c.narrowMask(repeatBit(scalarYield, 2), repeatBit(otherCond, 2))
+	bit, uniform := narrowedUniform.uniformBit()
+	require.True(t, uniform)
+	require.True(t, !bit.IsNil())
 }
 
 // When only slot 1 of a two-slot selection requests a repeated scalar, the
