@@ -321,8 +321,8 @@ aoHf = MkStr("a") > "zz" && MkStr("q")
 aoRd = 1 < 2 && aoArr[1]
 "AndReadInBounds: -aoRd"
 
-# A heap value the right side built before a read in it failed is released,
-# and the destination keeps old (leak-checked).
+# A read in the right side runs before the heap work around it: past the end
+# it builds nothing, and the destination keeps old (leak-checked).
 aoStrs = ["x" "y"]
 aoHr = "kept"
 aoHr = 1 < 2 && (aoStrs[9] ⊕ "!")
@@ -1021,8 +1021,8 @@ cfM1, cfM2 = Pair(1, 2) > Pair(5, 0) && (LoudPairStr(3, 1) > cfSArr[0])
 cfM1, cfM2 = Pair(1, 2) > Pair(5, 0) && (LoudPairStr(3, 2) > cfSArr[1])
 "MixedSlotFail: -cfM1 -cfM2"
 
-# Checks-first ordering on Check.Selections without array reads: the failing &&
-# runs before the non-failing ||, suppressing Loud(2) silently.
+# Failing-first ordering of a check's selections, without array reads: the
+# failing && runs before the non-failing ||, suppressing Loud(2) silently.
 cfCmp = 7
 cfCmp = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0
 "ChecksFirstCmpSilent: -cfCmp"

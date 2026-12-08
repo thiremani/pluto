@@ -667,7 +667,7 @@ collector cells follow when they migrate in Steps 7 and 8.
   range or a condition, a ranged read already falls back per iteration.
   `tests/array/oob_fallback` pins the behavior, and `tests/cond/logical_ops`
   the read as a gate and as an `&&` left side.
-- **Gated print (planned with PIR Step 6; not current syntax):** a no-comma
+- **Gated print (planned after PIR; not current syntax):** a no-comma
   prefix form, `c > 5 a, b`, rejects the whole line without evaluating its
   values, as an assignment's gate does for its statement. It prints what
   `c > 5 && a, b` prints today, so it adds no capability. It gives a
