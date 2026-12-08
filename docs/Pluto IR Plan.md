@@ -549,11 +549,12 @@ debug build should report a suppressed invocation is a language decision
 outside this plan, which neither requires nor precludes it.
 
 A **gated print** — `c > 5 a, b`, a condition before the values with no
-comma, as an assignment's gate stands before its values — is **planned with
-Step 6** (decided 2026-11-13). It rejects the whole line without evaluating
-any value. That is what `c > 5 && a, b` already does, since a print is one
-invocation and a failed argument suppresses it, so the gate adds no
-capability. It is planned for two reasons. A statement's values then take a
+comma, as an assignment's gate stands before its values — is **deferred
+post-PIR** (previously planned with Step 6 on 2026-11-13). It rejects the whole
+line without evaluating any value. That is what `c > 5 && a, b` already does,
+since a print is one invocation and a failed argument suppresses it, so the
+gate adds no capability and stays off the PIR cutover critical path. It remains
+planned post-PIR for two reasons. A statement's values then take a
 gate whether or not the statement has targets, one rule where assignments
 were an exception. And the line says what it means: in an assignment `&&`
 guards one slot, and only the invocation boundary makes it guard a whole
@@ -562,7 +563,7 @@ Step 6, in the form `arr[oob] val1, val2`, so that print kept a lazy spelling
 once arguments became strict, and was dropped when checks first (§3) made
 `arr[oob], val1, val2` evaluate nothing beside the failed read. It does not
 parse today: the parser builds a `PrintStatement` only from a plain
-expression list. It is a parser/AST/solver feature with its own PR,
+expression list. It is a parser/AST/solver feature with its own post-PIR PR,
 semantics-doc entry, tests, and capability rows; its plan is a call to `print`
 (§3) under the statement `gate` Step 6 adds for assignments. A gate admits the
 conditions an assignment's gate admits. An index read is one (Step 6's sixth
@@ -1437,8 +1438,8 @@ temporary is released and a discarded named value survives.
 `tests/discard.spt` covers repeated blanks, mixed types, heap outcomes,
 repeated statements, borrowed survival, checked access, ranged multi-output
 blanks, a conditionally-writing callee on both paths, and blanks under gates
-and ranges. **Step 2 is complete.** Gated print syntax is planned with
-Step 6 (§9); any language change gets its own PR with its semantics-doc
+and ranges. **Step 2 is complete.** Gated print syntax is deferred post-PIR
+(§9); any language change gets its own PR with its semantics-doc
 and rejection-test updates.
 
 ### Step 2: Write effects on settled specializations (~1-2 weeks)
@@ -1978,9 +1979,10 @@ and at run time by `array/oob_fallback`.
   side-effecting or owned-heap sibling of a failed conditional or OOB read,
   which never runs or allocates, and for a failed sibling suppressing a
   complete multi-line `Struct` emission.
-- The gated print (§9) lands with this step, in its own PR after prints plan
-  as calls: the parser, AST and solver first, then the statement `gate` on a
-  print with no targets.
+- The gated print (§9) is deferred post-PIR (since `c > 5 && a, b` already
+  gives whole-invocation suppression): once cutover finishes, it gets its own
+  PR for the parser, AST, and solver, then the statement `gate` on a print with
+  no targets.
 
 **First slice landed — the statement gate over one comparison.**
 `x = n > 0 5` plans (matrix rows 5e, 14a, 15, 16, 17). The condition is
