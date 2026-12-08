@@ -1217,25 +1217,27 @@ x, fresh, t, u, hc, bc`)
         t = %t1 [move] [on-skip=keep]
         u = %t2 [move] [on-skip=keep]
 `, plans[6].Render(true))
-	// A read in the condition skips the check, and a first sits in the gate's
-	// region like any value.
+	// A read in the condition splits out before the check, and a first sits in
+	// the gate's region like any value.
 	require.Equal(t, `assign x
     source
         x = arr[1] > -1 arr[9] || 8
 
     execute
-        %t0 = check I64 arr[1] > (-1) [on-oob=skip]
-        gate %t0
-            %t1 =
+        %t0 = eval I64 arr[1] [on-oob=skip]
+        %t1 = check I64 %t0 > (-1)
+        gate %t1
+            %t2 =
                 first I64
-                    %t2 = eval I64 arr[9] [on-oob=fallback]
+                    %t3 = eval I64 arr[9] [on-oob=fallback]
                 fallback
-                    %t3 = eval I64 8
+                    %t4 = eval I64 8
 
     commit
-        x = %t1 [on-skip=keep]
+        x = %t2 [on-skip=keep]
 `, plans[8].Render(false))
-	// The gate only tests the check, so the string the check built is released.
+	// The gate only tests the check, so the string the check built is released
+	// right after comparing, before the gate's region runs.
 	require.Equal(t, `assign hc
     source
         hc = MkStr(n) > "a" 7
@@ -1263,7 +1265,7 @@ x, fresh, t, u, hc, bc`)
         bc = %t1 [on-skip=zero]
 `, plans[10].Render(true))
 	// Row 5e: a discard keeps nothing, so it carries no policy; what its eval
-	// built is released where the gate admitted it.
+	// built is released in the release block where the gate admitted it.
 	require.Equal(t, `assign _
     source
         _ = n > 0 MkStr(n)
@@ -1340,7 +1342,7 @@ x, three, t, u, lb`)
 
 	// A gate's conjuncts are the sides of one last of the final one's type,
 	// and the gate takes it. Each check is only tested, so the string each
-	// built is released.
+	// built is released inline.
 	require.Equal(t, `assign three
     source
         three = n > 0 && MkStr(n) > "a" && MkStr(x) > "a" 7
@@ -1457,7 +1459,7 @@ x, three, t, u, lb`)
         drop %t2
 `, plans[10].Render(true))
 	// A last that ends in a comparison yields that check's left operand, and
-	// what the check built is released where it failed.
+	// what the check built is released inline where it failed.
 	require.Equal(t, `assign lb
     source
         lb = n > 0 && MkStr(n) > "a"
@@ -1676,47 +1678,51 @@ keep, fresh, s, h1, h2, r`)
 		{Func: "I64 = First([I64])", Label: "assign res"},
 	}, planOwners(plans))
 
-	// An existing target keeps its value.
+	// An existing target keeps its value; the checked read splits out before
+	// the multiplication so OOB skips the work.
 	require.Equal(t, `assign keep
     source
         keep = keep * arr[5]
 
     execute
-        %t0 = eval I64 keep * arr[5] [on-oob=skip]
+        %t0 = eval I64 arr[5] [on-oob=skip]
+        %t1 = eval I64 keep * %t0
 
     commit
-        keep = %t0 [on-skip=keep]
+        keep = %t1 [on-skip=keep]
 `, plans[3].Render(false))
-	// A target the statement introduces holds zero, and a call beside the read
-	// stays in the read's eval, whose own order decides whether it runs
-	// (tests/cond/value_cond_expr pins that at run time).
+	// A target the statement introduces holds zero, and the checked read runs
+	// before Loud(1) so OOB suppresses the call (plan §3).
 	require.Equal(t, `assign fresh
     source
         fresh = Loud(1) + arr[9]
 
     execute
-        %t0 = eval I64 Loud(1) + arr[9] [on-oob=skip]
+        %t0 = eval I64 arr[9] [on-oob=skip]
+        %t1 = eval I64 Loud(1) + %t0
 
     commit
-        fresh = %t0 [on-skip=zero]
+        fresh = %t1 [on-skip=zero]
 `, plans[4].Render(false))
-	// What a skipped outcome built is released, and the old value only where
-	// the mapping replaced it.
+	// The checked read splits out before the concatenation and is dropped
+	// right after it; on OOB nothing is built or freed, and the old value is
+	// released only where the mapping replaced it.
 	require.Equal(t, `assign s
     source
         s = s ⊕ sarr[9]
 
     execute
-        %t0 = eval owned Str s ⊕ sarr[9] [on-oob=skip]
-        drop %t0 [on-skip]
+        %t0 = eval owned Str sarr[9] [on-oob=skip]
+        %t1 = eval owned Str s ⊕ %t0
+        drop %t0
 
     commit
-        s = %t0 [move] [on-skip=keep]
+        s = %t1 [move] [on-skip=keep]
 
     release
         drop old s
 `, plans[6].Render(true))
-	// Row 5d: a discard keeps nothing, and its outcome is released either way.
+	// Row 5d: a discard keeps nothing, and its outcome is released where built.
 	require.Equal(t, `assign _
     source
         _ = sarr[1]
@@ -1730,7 +1736,8 @@ keep, fresh, s, h1, h2, r`)
     release
         drop %t0
 `, plans[7].Render(true))
-	// A swap beside a read still moves: both of its mappings always commit.
+	// A swap beside a nested read still moves: both of its mappings always
+	// commit, and the inner read splits out before the outer read.
 	require.Equal(t, `assign h1, h2, keep
     source
         h1, h2, keep = h2, h1, arr[arr[9]]
@@ -1738,12 +1745,13 @@ keep, fresh, s, h1, h2, r`)
     execute
         %t0 = eval borrowed Str h2
         %t1 = eval borrowed Str h1
-        %t2 = eval I64 arr[arr[9]] [on-oob=skip]
+        %t2 = eval I64 arr[9] [on-oob=skip]
+        %t3 = eval I64 arr[%t2] [on-oob=skip]
 
     commit
         h1 = %t0 [move]
         h2 = %t1 [move]
-        keep = %t2 [on-skip=keep]
+        keep = %t3 [on-skip=keep]
 `, plans[10].Render(true))
 	// h2's replacement may skip, so h1 cannot take the value h2 holds.
 	require.Equal(t, `assign h1, h2
@@ -1753,7 +1761,6 @@ keep, fresh, s, h1, h2, r`)
     execute
         %t0 = eval borrowed Str h2
         %t1 = eval owned Str sarr[9] [on-oob=skip]
-        drop %t1 [on-skip]
 
     commit
         h1 = %t0 [copy]
@@ -1827,8 +1834,8 @@ a, s, c, g, p, q, r, w`)
     commit
         a = %t0
 `, plans[3].Render(true))
-	// The read's copy moves and the binding is copied; what the failed read
-	// built is released where the fallback ran.
+	// The read's copy moves and the binding is copied; an OOB read builds
+	// nothing, so there is no fallback drop for %t1.
 	require.Equal(t, `assign s
     source
         s = sarr[9] || h
@@ -1837,7 +1844,6 @@ a, s, c, g, p, q, r, w`)
         %t0 =
             first Str
                 %t1 = eval owned Str sarr[9] [on-oob=fallback]
-                drop %t1 [on-fallback]
             fallback
                 %t2 = eval borrowed Str h
 
@@ -1880,7 +1886,7 @@ a, s, c, g, p, q, r, w`)
     commit
         g = %t0 [on-skip=keep]
 `, plans[9].Render(false))
-	// A discard releases each owned side where it ran.
+	// A discard releases each owned side where it built.
 	require.Equal(t, `assign _
     source
         _ = sarr[9] || (h ⊕ "?")
@@ -1916,7 +1922,7 @@ a, s, c, g, p, q, r, w`)
         p = %t0
         q = %t3
 `, plans[11].Render(false))
-	// A side may wrap its read, and fails where the read does.
+	// A side's read splits out before its arithmetic, failing to the fallback.
 	require.Equal(t, `assign w
     source
         w = (arr[9] + 1) || -1
@@ -1924,9 +1930,10 @@ a, s, c, g, p, q, r, w`)
     execute
         %t0 =
             first I64
-                %t1 = eval I64 arr[9] + 1 [on-oob=fallback]
+                %t1 = eval I64 arr[9] [on-oob=fallback]
+                %t2 = eval I64 %t1 + 1
             fallback
-                %t2 = eval I64 -1
+                %t3 = eval I64 -1
 
     commit
         w = %t0
@@ -2073,8 +2080,7 @@ s, t, h, g`)
     commit
         c = %t0
 `, plans[10].Render(false))
-	// A check inside a nested last carries the scope its side's position
-	// gives, as the last's final eval does.
+	// A check inside a nested last splits out its read before comparing.
 	require.Equal(t, `assign d
     source
         d = arr[9] > 0 && 1 || -1
@@ -2083,17 +2089,18 @@ s, t, h, g`)
         %t0 =
             first I64
                 last I64
-                    %t1 = check I64 arr[9] > 0 [on-oob=fallback]
+                    %t1 = eval I64 arr[9] [on-oob=fallback]
+                    %t2 = check I64 %t1 > 0
                 next
-                    %t2 = eval I64 1
+                    %t3 = eval I64 1
             fallback
-                %t3 = eval I64 -1
+                %t4 = eval I64 -1
 
     commit
         d = %t0
 `, plans[11].Render(false))
-	// A check side with a read falls back where the read fails as where the
-	// comparison does, and what it built is released where the fallback ran.
+	// A check side splits out its read and takes its ownership; an OOB read
+	// builds nothing, and a failed comparison drops its string before fallback.
 	require.Equal(t, `assign s
     source
         s = sarr[9] > "a" || h
@@ -2101,17 +2108,18 @@ s, t, h, g`)
     execute
         %t0 =
             first Str
-                %t1 = check owned Str sarr[9] > "a" [on-oob=fallback]
-                drop %t1 [on-fallback]
+                %t1 = eval owned Str sarr[9] [on-oob=fallback]
+                %t2 = check owned Str %t1 > "a"
+                drop %t2 [on-fallback]
             fallback
-                %t2 = eval borrowed Str h
+                %t3 = eval borrowed Str h
 
     commit
-        s = %t0 [move %t1] [copy %t2]
+        s = %t0 [move %t2] [copy %t3]
 `, plans[12].Render(true))
 	// A mapping takes a last side's value from its final side, so the
 	// transfers name %t2 and %t3; the check before it is only tested, and
-	// what it built is released once it is compared.
+	// what it built is released inline once compared.
 	require.Equal(t, `assign t
     source
         t = MkStr(a) > "a" && MkStr(b) || h
@@ -2152,8 +2160,7 @@ s, t, h, g`)
         q = %t4
 `, plans[14].Render(false))
 	// A fallback resolves a failed read anywhere in the side before it, its
-	// nested last's own sides included, and the side no fallback follows
-	// skips the outcome from there just as a side of its own would.
+	// nested last's own sides included, and an OOB read builds nothing.
 	require.Equal(t, `assign g
     source
         g = a > 0 && sarr[9] || b > 0 && sarr[1]
@@ -2165,13 +2172,11 @@ s, t, h, g`)
                     %t1 = check I64 a > 0
                 next
                     %t2 = eval owned Str sarr[9] [on-oob=fallback]
-                    drop %t2 [on-fallback]
             fallback
                 last Str
                     %t3 = check I64 b > 0
                 next
                     %t4 = eval owned Str sarr[1] [on-oob=skip]
-                    drop %t4 [on-skip]
 
     commit
         g = %t0 [move] [on-skip=zero]
@@ -2289,8 +2294,8 @@ x, v, t, u, y`)
     commit
         v = %t4 [on-skip=zero]
 `, plans[9].Render(true))
-	// A gate only tests its first, so what each check built is released once
-	// it is compared, whichever side yielded.
+	// A gate only tests its first, so what each check built is released inline
+	// once it is compared, whichever side yielded.
 	require.Equal(t, `assign x
     source
         x = sarr[9] > "a" || MkStr(b) > "a" 7
@@ -2298,20 +2303,20 @@ x, v, t, u, y`)
     execute
         %t0 =
             first Str
-                %t1 = check owned Str sarr[9] > "a" [on-oob=fallback]
-                drop %t1
-            fallback
-                %t2 = check owned Str MkStr(b) > "a"
+                %t1 = eval owned Str sarr[9] [on-oob=fallback]
+                %t2 = check owned Str %t1 > "a"
                 drop %t2
+            fallback
+                %t3 = check owned Str MkStr(b) > "a"
+                drop %t3
         gate %t0
-            %t3 = eval I64 7
+            %t4 = eval I64 7
 
     commit
-        x = %t3 [on-skip=keep]
+        x = %t4 [on-skip=keep]
 `, plans[10].Render(true))
 	// A first that is a last's final side supplies its value from either
-	// side. What a side built is released where it failed: where the fallback
-	// inside the last ran, or where the outcome skipped.
+	// side. What a side built is released inline where it failed.
 	require.Equal(t, `assign t
     source
         t = n > 0 && (sarr[9] > "a" || sarr[1] > "zz")
@@ -2322,11 +2327,13 @@ x, v, t, u, y`)
                 %t1 = check I64 n > 0
             next
                 first Str
-                    %t2 = check owned Str sarr[9] > "a" [on-oob=fallback]
-                    drop %t2 [on-fallback]
+                    %t2 = eval owned Str sarr[9] [on-oob=fallback]
+                    %t3 = check owned Str %t2 > "a"
+                    drop %t3 [on-fallback]
                 fallback
-                    %t3 = check owned Str sarr[1] > "zz" [on-oob=skip]
-                    drop %t3 [on-skip]
+                    %t4 = eval owned Str sarr[1] [on-oob=skip]
+                    %t5 = check owned Str %t4 > "zz"
+                    drop %t5 [on-skip]
 
     commit
         t = %t0 [move] [on-skip=keep]
@@ -2334,7 +2341,7 @@ x, v, t, u, y`)
     release
         drop old t
 `, plans[12].Render(true))
-	// A first in a last in a first: no fallback follows %t3 inside its own
+	// A first in a last in a first: no fallback follows %t5 inside its own
 	// first, and the outer one resolves its failure. The mapping names each
 	// node that can supply the value.
 	require.Equal(t, `assign u
@@ -2348,16 +2355,18 @@ x, v, t, u, y`)
                     %t1 = check I64 n > 0
                 next
                     first Str
-                        %t2 = check owned Str sarr[9] > "a" [on-oob=fallback]
-                        drop %t2 [on-fallback]
-                    fallback
-                        %t3 = check owned Str sarr[8] > "b" [on-oob=fallback]
+                        %t2 = eval owned Str sarr[9] [on-oob=fallback]
+                        %t3 = check owned Str %t2 > "a"
                         drop %t3 [on-fallback]
+                    fallback
+                        %t4 = eval owned Str sarr[8] [on-oob=fallback]
+                        %t5 = check owned Str %t4 > "b"
+                        drop %t5 [on-fallback]
             fallback
-                %t4 = eval borrowed Str h
+                %t6 = eval borrowed Str h
 
     commit
-        u = %t0 [move %t2] [move %t3] [copy %t4]
+        u = %t0 [move %t3] [move %t5] [copy %t6]
 `, plans[13].Render(true))
 	// An eval is only tested where no mapping takes from it, as a check is.
 	require.Equal(t, `assign y
@@ -2808,13 +2817,14 @@ u, v, g, x, k, w, r`)
     execute
         %t0 =
             first I64
-                %t1 = check I64 arr[9] > 0 [on-oob=fallback]
+                %t1 = eval I64 arr[9] [on-oob=fallback]
+                %t2 = check I64 %t1 > 0
             fallback
-                %t2 = eval I64 4
-        %t3 = check I64 %t0 > 3
+                %t3 = eval I64 4
+        %t4 = check I64 %t0 > 3
 
     commit
-        r = %t3 [on-skip=keep]
+        r = %t4 [on-skip=keep]
 `, plans[13].Render(false))
 }
 
@@ -2909,8 +2919,8 @@ n, s, sarr`)
 
 // A last's final side runs only where the checks before it held (plan §8, §12):
 //   - A discarded final side releases in the release block behind %last_ran.
-//   - A failed checked read releases what its eval built inline, right after
-//     the eval ran under its bounds guard.
+//   - A failed checked read builds nothing on OOB, freeing its read only on the
+//     in-bounds path where the concatenation ran.
 //   - A failed check releases inline right after comparing inside last_next_if.
 //   - Each side of a final || releases inline right after its own comparison.
 func TestPlanLastReleasesFinalSideWhereItRan(t *testing.T) {
@@ -2931,11 +2941,17 @@ func TestPlanLastReleasesFinalSideWhereItRan(t *testing.T) {
 
 	t.Run("FailedRead", func(t *testing.T) {
 		ir := compileLastReleaseIR(t, "FailedRead", `s = n > 9 && (sarr[9] ⊕ "!")`)
-		built := irBlock(ir, "arr_get_cont")
-		failedBit := irCapture(t, built, `(%check_failed\d*) = xor i1 %assign_bounds_ok\d*, true`)
-		freeBlock := irBlock(ir, irCapture(t, built, `br i1 `+regexp.QuoteMeta(failedBit)+`, label %(skip_free_if\d*),`))
-		require.Contains(t, freeBlock, "call void @free(ptr %str_concat_result")
-		require.NotContains(t, ir, "ran_if:", "a failed read releases inline, not at commit")
+		// Bounds check sits inside last_next_if; fetch and concat sit strictly
+		// inside the in-bounds path, so OOB builds and frees nothing.
+		nextBlock := irBlock(ir, "last_next_if")
+		require.Contains(t, nextBlock, "call i64 @arr_str_len(")
+		require.NotContains(t, nextBlock, "arr_str_get")
+		require.NotContains(t, nextBlock, "str_concat")
+		require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_get(")
+		selBlock := irBlock(ir, "sel_if")
+		require.Contains(t, selBlock, "str_concat")
+		require.Contains(t, selBlock, "call void @free(")
+		require.NotContains(t, ir, "ran_if:", "no commit-time ran release for a non-discarded checked read")
 	})
 
 	t.Run("FailedCheck", func(t *testing.T) {
@@ -2989,10 +3005,10 @@ n, s`)
 	require.NotContains(t, ir, "ran_if:")
 }
 
-// In `s = sarr[9] || MkStr(a) > "a" && MkStr(b) > "zzz"`, a failed read
-// releases what it built before the fallback runs; on fallback, the tested
-// check MkStr(a) is freed before MkStr(b) runs, and MkStr(b) is freed inline
-// inside last_next_if if its comparison fails (plan §12).
+// In `s = sarr[9] || MkStr(a) > "a" && MkStr(b) > "zzz"`, an OOB read builds
+// nothing; on fallback, the tested check MkStr(a) is freed before MkStr(b)
+// runs, and MkStr(b) is freed inline inside last_next_if if its comparison
+// fails (plan §12).
 func TestPlanFirstReleasesLastSideWhereItRan(t *testing.T) {
 	ir, _ := compileScriptAndCodeIR(t, "planFirstLastRelease", `s = MkStr(x)
     s = "s-x"
@@ -3003,9 +3019,8 @@ s = "kept"
 s = sarr[9] || MkStr(a) > "a" && MkStr(b) > "zzz"
 a, b, s`)
 
-	// sarr[9]'s eval releases what it built where the read failed.
-	readFree := irCapture(t, irBlock(ir, "arr_get_cont"), `br i1 %check_failed\d*, label %(skip_free_if\d*),`)
-	require.Contains(t, irBlock(ir, readFree), "call void @free(ptr ")
+	// sarr[9] fetches only inside arr_get_if (no OOB placeholder allocation).
+	require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_get(")
 
 	// Inside first_fallback_if, tested MkStr(a) is freed before branching to last_next_if.
 	fallback := irBlock(ir, "first_fallback_if")
@@ -3227,6 +3242,312 @@ s = MkStr(x)
 		require.Contains(t, ranBlock, "call void @free(ptr "+loaded+")",
 			"slot %d's ran branch must free its own staged string %s", slot, stagedMem)
 	}
+}
+
+// Plan §3, §12: Step 2a checks-first lowering and last-use releases across
+// arithmetic reads, heap-valued checked-eval selections, nested index/matrix
+// reads, range bounds, and mixed-slot checks.
+func TestPlanGoldenChecksFirst(t *testing.T) {
+	ctx := llvm.NewContext()
+	defer ctx.Dispose()
+
+	plans := compileScriptPlans(t, ctx, "planChecksFirst", `a, b = Pair(x, y)
+    a = x
+    b = y
+
+p, q = PairStr(x, y)
+    p = MkStr(x) ⊕ "!"
+    q = MkStr(y) ⊕ "!"
+
+s = MkStr(x)
+    s = "s-x"
+
+y = Loud(x)
+    "called -x"
+    y = x
+`, `a = [0 2]
+b = [4 5]
+ids = [0 1]
+idx = [5]
+sarr = ["a" "b"]
+mat = [
+    "p" "q"
+    "r" "s"
+]
+i = 0
+j = 9
+m = 1
+x = 99
+x = (10 ÷ a[i]) + (20 ÷ b[j])
+s = "init" ⊕ "!"
+s
+s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)
+s
+s = (sarr[i] > sarr[j]) || MkStr(m)
+v = 0
+v = a[ids[Loud(0)] + 1]
+r = 0:3
+r = Loud(1):idx[9]
+mx, my = "k0" ⊕ "!", "k1" ⊕ "!"
+mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])
+c = 7
+c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0
+cell = "c0" ⊕ "!"
+cell = mat[i][j]
+x, s, v, r, mx, my, c, cell`)
+
+	bySource := make(map[string]*pir.AssignPlan, len(plans))
+	for _, p := range plans {
+		bySource[p.Source] = p
+	}
+
+	require.Equal(t, `assign x
+    source
+        x = (10 ÷ a[i]) + (20 ÷ b[j])
+
+    execute
+        %t0 = eval I64 a[i] [on-oob=skip]
+        %t1 = eval I64 b[j] [on-oob=skip]
+        %t2 = eval I64 (10 ÷ %t0) + (20 ÷ %t1)
+
+    commit
+        x = %t2 [on-skip=keep]
+`, bySource[`x = (10 ÷ a[i]) + (20 ÷ b[j])`].Render(true))
+
+	require.Equal(t, `assign s
+    source
+        s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)
+
+    execute
+        %t0 =
+            first Str
+                %t1 = eval owned Str sarr[i] [on-oob=fallback]
+                %t2 = check owned Str (%t1 ⊕ "!") > "a"
+                drop %t2 [on-fallback]
+                drop %t1
+            fallback
+                %t3 = eval owned Str MkStr(m)
+
+    commit
+        s = %t0 [move]
+
+    release
+        drop old s
+`, bySource[`s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)`].Render(true))
+
+	require.Equal(t, `assign s
+    source
+        s = (sarr[i] > sarr[j]) || MkStr(m)
+
+    execute
+        %t0 =
+            first Str
+                %t1 = eval owned Str sarr[i] [on-oob=fallback]
+                %t2 = eval owned Str sarr[j] [on-oob=fallback]
+                drop %t1 [on-fallback]
+                %t3 = check owned Str %t1 > %t2
+                drop %t3 [on-fallback]
+                drop %t2
+            fallback
+                %t4 = eval owned Str MkStr(m)
+
+    commit
+        s = %t0 [move]
+
+    release
+        drop old s
+`, bySource[`s = (sarr[i] > sarr[j]) || MkStr(m)`].Render(true))
+
+	require.Equal(t, `assign v
+    source
+        v = a[ids[Loud(0)] + 1]
+
+    execute
+        %t0 = eval I64 ids[Loud(0)] [on-oob=skip]
+        %t1 = eval I64 a[(%t0 + 1)] [on-oob=skip]
+
+    commit
+        v = %t1 [on-skip=keep]
+`, bySource[`v = a[ids[Loud(0)] + 1]`].Render(true))
+
+	require.Equal(t, `assign r
+    source
+        r = Loud(1):idx[9]
+
+    execute
+        %t0 = eval I64 idx[9] [on-oob=skip]
+        %t1 = eval I64:I64:I64 Loud(1):%t0
+
+    commit
+        r = %t1 [on-skip=keep]
+`, bySource[`r = Loud(1):idx[9]`].Render(true))
+
+	require.Equal(t, `assign mx, my
+    source
+        mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])
+
+    execute
+        %t0 =
+            last Str, Str
+                %t1 = check I64, I64 Pair(1, 2) > Pair(5, 0)
+            next
+                %t2 = eval owned Str sarr[i] [on-oob=skip]
+                %t3 = check owned Str, owned Str PairStr(3, 1) > %t2
+                drop %t3#0 [on-skip]
+                drop %t3#1 [on-skip]
+                drop %t3#0 [unneeded]
+                drop %t3#1 [unneeded]
+                drop %t2
+
+    commit
+        mx = %t0#0 [move] [on-skip=keep]
+        my = %t0#1 [move] [on-skip=keep]
+
+    release
+        drop old mx
+        drop old my
+`, bySource[`mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])`].Render(true))
+
+	require.Equal(t, `assign cell
+    source
+        cell = mat[i][j]
+
+    execute
+        %t0 = eval owned [Str] mat[i] [on-oob=skip]
+        %t1 = eval owned Str %t0[j] [on-oob=skip]
+        drop %t0
+
+    commit
+        cell = %t1 [move] [on-skip=keep]
+
+    release
+        drop old cell
+`, bySource[`cell = mat[i][j]`].Render(true))
+}
+
+// Plan §12, §16 Step 6: for `s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)`:
+//   - On OOB: skips arr_str_get, allocates no empty string, skips str_concat,
+//     and goes straight to MkStr(m).
+//   - On failed comparison: frees the concatenation AND the fetched element
+//     before calling MkStr(m).
+func TestPlanCheckedConcatFallbackIR(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planCheckedConcatFallback", `s = MkStr(x)
+    s = "s-x"
+`, `sarr = ["a" "b"]
+i = 0
+m = 7
+s = "init" ⊕ "!"
+s
+s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)
+s`)
+
+	// Bounds check sits before arr_get_if; OOB never calls arr_str_get,
+	// never allocates an empty string, and never calls str_concat.
+	arrGetIf := irBlock(ir, "arr_get_if")
+	require.Contains(t, arrGetIf, "call ptr @arr_str_get(")
+	arrGetCont := irBlock(ir, "arr_get_cont")
+	require.Contains(t, arrGetCont, "br i1 %idx_in_bounds, label %sel_if, label %sel_cont")
+	require.NotContains(t, arrGetCont, "strdup")
+	require.NotContains(t, arrGetCont, "str_concat")
+
+	// Concatenation, comparison, inline skip_free, and inline sel_free all run
+	// inside sel_if (in-bounds path only), strictly before first_fallback_if.
+	selIf := irBlock(ir, "sel_if")
+	require.Contains(t, selIf, "call ptr @str_concat(")
+	require.Contains(t, selIf, "call i32 @strcmp(")
+	skipFreeLabel := irCapture(t, selIf, `br i1 %check_failed\d*, label %(skip_free_if\d*),`)
+	skipFreeCont := irCapture(t, selIf, `br i1 %check_failed\d*, label %`+regexp.QuoteMeta(skipFreeLabel)+`, label %(skip_free_cont\d*)`)
+	concatFreeBlock := irBlock(ir, skipFreeLabel)
+	require.Contains(t, concatFreeBlock, "call void @free(ptr ")
+
+	// After skip_free_cont, sel_free frees the fetched element before exiting
+	// sel_if into sel_cont -> first_fallback_if.
+	afterSkipFree := irBlock(ir, skipFreeCont)
+	require.Contains(t, afterSkipFree, "call void @free(ptr ")
+	require.Contains(t, afterSkipFree, "br label %sel_cont")
+
+	selCont := irBlock(ir, "sel_cont")
+	require.Contains(t, selCont, "label %first_fallback_if")
+	fallback := irBlock(ir, "first_fallback_if")
+	require.Contains(t, fallback, "MkStr")
+	require.NotContains(t, ir, "ran_if:")
+}
+
+// Nested reads reuse split selections recursively inside array indices and
+// range bounds: `a[ids[Loud(0)] + 1]` calls Loud once, and `Loud(1):idx[9]`
+// checks idx[9] before calling Loud(1).
+func TestPlanNestedReadReusesSelectionIR(t *testing.T) {
+	code := `y = Loud(x)
+    "called -x"
+    y = x
+`
+	idxIR, _ := compileScriptAndCodeIR(t, "planNestedIndex", code, `a = [10 20 30]
+ids = [0 1]
+v = 0
+v = a[ids[Loud(0)] + 1]
+v`)
+	calls := regexp.MustCompile(`call i64 @\S*Loud\S*\(i64 0\)`).FindAllString(idxIR, -1)
+	require.Len(t, calls, 1, "ids[Loud(0)] must be evaluated once and reused inside a[... + 1]")
+	require.Contains(t, irBlock(idxIR, "sel_if"), "add i64 ")
+
+	rangeIR, _ := compileScriptAndCodeIR(t, "planRangeRead", code, `idx = [5]
+r = 0:3
+r = Loud(1):idx[9]
+r`)
+	require.Contains(t, irBlock(rangeIR, "sel_if"), "Loud", "Loud(1) must run only inside sel_if after idx[9] succeeds")
+}
+
+// For `cell = mat[i][j]` over `[[Str]]`, an OOB outer index allocates and frees
+// zero rows; an in-bounds outer index fetches the row inside arr_get_if,
+// indexes it inside sel_if, and frees the row inside sel_if whether j hits or
+// misses.
+func TestPlanMatrixReadStagingIR(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planMatrixRead", "", `mat = [
+    "p" "q"
+    "r" "s"
+]
+i = 0
+j = 9
+cell = "c0" ⊕ "!"
+cell = mat[i][j]
+cell`)
+	require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_new()", "row allocation must happen only inside arr_get_if")
+	selIf := irBlock(ir, "sel_if")
+	require.Contains(t, selIf, "call i64 @arr_str_len(")
+	require.NotContains(t, selIf, "arr_str_get")
+	innerGetIf := irCapture(t, selIf, `br i1 %idx_in_bounds\d*, label %(arr_get_if\d*),`)
+	innerGetCont := irCapture(t, selIf, `br i1 %idx_in_bounds\d*, label %`+regexp.QuoteMeta(innerGetIf)+`, label %(arr_get_cont\d*)`)
+	require.Contains(t, irBlock(ir, innerGetIf), "call ptr @arr_str_get(")
+	require.Contains(t, irBlock(ir, innerGetCont), "call void @arr_str_free(", "owned row must be freed inside sel_if whether j hits or misses")
+}
+
+// For `mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])`, the
+// bounds check on sarr[i] runs before PairStr(3, 1); an OOB read skips the
+// call and all releases, while an in-bounds read runs PairStr once and frees
+// its unneeded slot and sarr[i] inline inside sel_if.
+func TestPlanMixedSlotCheckReadIR(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planMixedSlotCheckRead", `a, b = Pair(x, y)
+    a = x
+    b = y
+
+p, q = PairStr(x, y)
+    p = MkStr(x) ⊕ "!"
+    q = MkStr(y) ⊕ "!"
+
+s = MkStr(x)
+    s = "s-x"
+`, `sarr = ["a" "b"]
+i = 0
+mx, my = "k0" ⊕ "!", "k1" ⊕ "!"
+mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])
+mx, my`)
+	nextBlock := irBlock(ir, "last_next_if")
+	require.Contains(t, nextBlock, "call i64 @arr_str_len(")
+	require.NotContains(t, nextBlock, "PairStr", "PairStr must not run before sarr[i] bounds check succeeds")
+	selIf := irBlock(ir, "sel_if")
+	require.Contains(t, selIf, "PairStr", "PairStr must run inside sel_if once sarr[i] is in bounds")
+	require.Contains(t, ir, "unneeded_if", "unneeded slot must be released inline")
+	require.Contains(t, ir, "skip_free_if", "failed slot must be released inline")
 }
 
 // irCapture returns what the one group of pattern captures at its first match

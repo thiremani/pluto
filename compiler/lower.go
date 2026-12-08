@@ -335,11 +335,17 @@ func (c *Compiler) operandNeed(operand ast.Expression, parentNeed slotMask) slot
 // need of the same width that body runs under: when every slot of need shares
 // one bit, that bit is the branch itself, so every slot is needed inside body.
 func (c *Compiler) withNeed(need slotMask, name string, body func(slotMask)) {
+	c.withNeedElse(need, name, body, nil)
+}
+
+// withNeedElse is withNeed with an optional else branch run when no slot of
+// need survives.
+func (c *Compiler) withNeedElse(need slotMask, name string, body func(slotMask), onElse func()) {
 	if bit, uniform := need.uniformBit(); uniform {
-		c.withCondBranch(bit, name, func() { body(slotMask{width: need.width}) }, nil)
+		c.withCondBranch(bit, name, func() { body(slotMask{width: need.width}) }, onElse)
 		return
 	}
-	c.withCondBranch(c.orSlotConds(need.bits, "need_any"), name, func() { body(need) }, nil)
+	c.withCondBranch(c.orSlotConds(need.bits, "need_any"), name, func() { body(need) }, onElse)
 }
 
 // storeYields records in flags the slots a side yielded (held is already
@@ -377,31 +383,247 @@ func (c *Compiler) lowerValues(plan *pir.AssignPlan) []loweredNode {
 	return nodes
 }
 
-// lowerSource runs an eval or a check under need (width matching sup's
-// slots), releases right after it what it built that dies there (its Skipped,
-// Unneeded and Tested slots), and returns its outcome with the masks saying
-// which slots were built and which yielded.
+// lowerSource runs an eval or a check under need (width matching sup's slots),
+// executes any inline releases whose values die immediately after sup (owned
+// selections, Tested, Skipped, Unneeded), and returns its outcome with the
+// masks saying which slots were built and which yielded.
 func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	n := pir.SlotCount(sup)
-	built := need
-	if pir.BuildsTogether(sup) {
-		built = slotMask{width: n}
+	need.checkWidth(n)
+	plan := c.currentStmtCtx().plan
+	sels := pir.SelectionsOf(sup)
+	if len(sels) == 0 {
+		return c.lowerLeafSource(plan, sup, need)
 	}
-	src := loweredSource{built: built}
+	return c.lowerSelectedSource(plan, sup, sels, need)
+}
+
+// lowerLeafSource lowers an eval or a check with no selections under need and
+// emits its inline Tested, Skipped, and Unneeded drops right after it runs.
+func (c *Compiler) lowerLeafSource(plan *pir.AssignPlan, sup pir.Supplier, need slotMask) loweredSource {
+	n := pir.SlotCount(sup)
 	if check, isCheck := sup.(*pir.Check); isCheck {
-		res := c.lowerCheck(check, need)
-		src.id, src.out, src.yielded = check.Result, res.out, res.yielded
-	} else {
-		ev := sup.(*pir.Eval)
-		res := c.lowerEval(ev, need)
-		src.id, src.out, src.yielded = ev.Result, res.out, res.yielded
+		built := need
+		if pir.BuildsTogether(check) {
+			built = slotMask{width: n}
+		}
+		res := c.compareSlots(check, need)
+		src := loweredSource{id: check.Result, out: res.out, built: built, yielded: res.yielded}
+		c.dropInlineSkipped(plan.Skipped, src, need)
+		c.dropInlineUnneeded(plan.Unneeded, src, need)
+		c.dropBuiltSlots(plan.Tested, src, "check_free")
+		return src
 	}
 
-	plan := c.currentStmtCtx().plan
-	c.dropInlineSkipped(plan.Skipped, src, need)
+	ev := sup.(*pir.Eval)
+	res := c.lowerEval(ev, need)
+	built := need
+	if ev.Checked {
+		built = res.yielded
+	} else if pir.BuildsTogether(ev) {
+		built = slotMask{width: n}
+	}
+	src := loweredSource{id: ev.Result, out: res.out, built: built, yielded: res.yielded}
 	c.dropInlineUnneeded(plan.Unneeded, src, need)
 	c.dropBuiltSlots(plan.Tested, src, "check_free")
 	return src
+}
+
+// selectionLowering holds the shared state across the recursive selection
+// chain of one eval or check that has Selections.
+type selectionLowering struct {
+	plan         *pir.AssignPlan
+	sup          pir.Supplier
+	sels         []pir.SelectionRef
+	values       map[ast.Expression][]*Symbol
+	staged       []*Symbol
+	yieldedFlags []llvm.Value
+	builtFlags   []llvm.Value
+}
+
+// lowerSelectedSource runs sup's selections first, in plan order, narrowing
+// need after each, runs sup's own work and inline releases only where some
+// slot survives, and returns staged outputs with exact post-selection built
+// and yielded masks.
+func (c *Compiler) lowerSelectedSource(plan *pir.AssignPlan, sup pir.Supplier, sels []pir.SelectionRef, need slotMask) loweredSource {
+	n := pir.SlotCount(sup)
+	yieldedFlags := c.clearedFlags("sel_yielded.mem", n)
+	var builtFlags []llvm.Value
+	builtFromYield := false
+	if ev, isEval := sup.(*pir.Eval); isEval && (ev.Checked || !pir.BuildsTogether(ev)) {
+		builtFromYield = true
+	} else if pir.BuildsTogether(sup) {
+		builtFlags = []llvm.Value{c.clearedFlag("sel_built.mem")}
+	} else {
+		builtFlags = c.clearedFlags("sel_built.mem", n)
+	}
+
+	st := &selectionLowering{
+		plan:         plan,
+		sup:          sup,
+		sels:         sels,
+		values:       make(map[ast.Expression][]*Symbol, len(sels)),
+		yieldedFlags: yieldedFlags,
+		builtFlags:   builtFlags,
+	}
+	c.lowerWithSelections(st, 0, need, nil)
+
+	yielded := c.loadMask(yieldedFlags, n, "sel_yielded")
+	var built slotMask
+	switch {
+	case builtFromYield:
+		built = yielded
+	case len(builtFlags) == 1 && n > 1:
+		built = repeatBit(c.createLoad(builtFlags[0], Int{Width: 1}, "sel_built"), n)
+	default:
+		built = c.loadMask(builtFlags, n, "sel_built")
+	}
+
+	var id pir.OutcomeID
+	if ch, isCheck := sup.(*pir.Check); isCheck {
+		id = ch.Result
+	} else {
+		id = sup.(*pir.Eval).Result
+	}
+	return loweredSource{id: id, out: st.staged, built: built, yielded: yielded}
+}
+
+// lowerWithSelections recursively evaluates st.sels from idx on under need,
+// entering a guarded region after each selection so non-taken owned selections
+// are released at last use (and on intervening failed-check exits) and a taken
+// bare-left owned selection (takenSym) is released if any later selection
+// fails before st.sup runs.
+func (c *Compiler) lowerWithSelections(st *selectionLowering, idx int, need slotMask, takenSym *Symbol) {
+	if idx == len(st.sels) {
+		c.lowerSelectedBody(st, need)
+		return
+	}
+
+	sel := st.sels[idx]
+	selNode := st.plan.Find(sel.Outcome)
+	selNeed := need
+	if pir.SlotCount(selNode) == 1 && need.width > 1 {
+		selNeed = slotMask{width: 1}
+	}
+
+	var res loweredValue
+	if selEval, isEval := selNode.(*pir.Eval); isEval {
+		src := c.lowerSource(selEval, selNeed)
+		res = loweredValue{out: src.out, yielded: src.yielded}
+	} else {
+		res = c.lowerWhole(selNode, selNeed)
+	}
+
+	ownedSel := isOwnedSelection(selNode)
+	taken := pir.TakesSelection(st.sup, sel)
+	var onFail func()
+	if takenSym != nil {
+		onFail = func() { c.freeSymbolValue(takenSym, "sel_exit_free") }
+	}
+
+	if res.yielded.width == 1 {
+		c.withCondBranch(res.yielded.at(0), "sel", func() {
+			c.continueSelection(st, idx, need, sel, res.out, ownedSel, taken, takenSym)
+		}, onFail)
+		return
+	}
+
+	nextNeed := c.narrowMask(need, res.yielded)
+	c.withNeedElse(nextNeed, "sel", func(inner slotMask) {
+		c.continueSelection(st, idx, inner, sel, res.out, ownedSel, taken, takenSym)
+	}, onFail)
+}
+
+// continueSelection runs strictly inside the surviving branch after selection
+// idx succeeded: loads the selection's value, binds it in st.values, recurses
+// to remaining selections / st.sup, and releases a non-taken owned selection
+// immediately upon exit.
+func (c *Compiler) continueSelection(st *selectionLowering, idx int, need slotMask, sel pir.SelectionRef, out []*Symbol, ownedSel, taken bool, takenSym *Symbol) {
+	derefed := c.derefSlots(out)
+	st.values[sel.Expr] = derefed
+	nextTaken := takenSym
+	if ownedSel && taken {
+		nextTaken = derefed[0]
+	}
+	c.lowerWithSelections(st, idx+1, need, nextTaken)
+	if ownedSel && !taken {
+		c.freeSymbolValue(derefed[0], "sel_free")
+	}
+}
+
+// lowerSelectedBody runs st.sup's own work inside the post-selection surviving
+// branch, stages its result into entry-block allocas, records its built and
+// yielded flags, and emits inline Skipped, Unneeded, and Tested drops.
+func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
+	n := pir.SlotCount(st.sup)
+	if ch, isCheck := st.sup.(*pir.Check); isCheck {
+		left, right, rightIsLeaf := c.slotwiseOperands(ch.Expr, need, st.values)
+		c.compareEach(ch.Expr, need, left, right, rightIsLeaf, st.yieldedFlags, st.values)
+
+		out := make([]*Symbol, n)
+		for i := range out {
+			out[i] = slotAt(left, i)
+		}
+		st.staged = c.stageSlots(out, "check_left.mem")
+		c.recordSelectedBuilt(st.builtFlags, ch, need)
+
+		localBuilt := need
+		if pir.BuildsTogether(ch) {
+			localBuilt = slotMask{width: n}
+		}
+		held := c.loadMask(st.yieldedFlags, n, "check_held")
+		localSrc := loweredSource{id: ch.Result, out: out, built: localBuilt, yielded: held}
+		c.dropInlineSkipped(st.plan.Skipped, localSrc, need)
+		c.dropInlineUnneeded(st.plan.Unneeded, localSrc, need)
+		c.dropBuiltSlots(st.plan.Tested, localSrc, "check_free")
+		return
+	}
+
+	ev := st.sup.(*pir.Eval)
+	if ev.Checked {
+		res := c.lowerCheckedRead(ev.Expr.(*ast.ArrayRangeExpression), st.values)
+		st.staged = res.out
+		c.createStore(res.yielded.at(0), st.yieldedFlags[0], Int{Width: 1})
+		localSrc := loweredSource{id: ev.Result, out: res.out, built: res.yielded, yielded: res.yielded}
+		c.dropBuiltSlots(st.plan.Tested, localSrc, "check_free")
+		return
+	}
+
+	out, _ := c.slotwiseValue(ev.Expr, need, st.values)
+	stagedOut := make([]*Symbol, n)
+	for i := range stagedOut {
+		stagedOut[i] = slotAt(out, i)
+	}
+	st.staged = c.stageSlots(stagedOut, "eval_sel.mem")
+	c.storeMask(st.yieldedFlags, need)
+	c.recordSelectedBuilt(st.builtFlags, ev, need)
+
+	localBuilt := need
+	if pir.BuildsTogether(ev) {
+		localBuilt = slotMask{width: n}
+	}
+	localSrc := loweredSource{id: ev.Result, out: stagedOut, built: localBuilt, yielded: need}
+	c.dropInlineUnneeded(st.plan.Unneeded, localSrc, need)
+	c.dropBuiltSlots(st.plan.Tested, localSrc, "check_free")
+}
+
+// recordSelectedBuilt sets builtFlags inside the surviving post-selection body.
+func (c *Compiler) recordSelectedBuilt(builtFlags []llvm.Value, sup pir.Supplier, need slotMask) {
+	if builtFlags == nil {
+		return
+	}
+	if pir.BuildsTogether(sup) {
+		i1 := Int{Width: 1}
+		c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 1, false), builtFlags[0], i1)
+		return
+	}
+	c.storeMask(builtFlags, need)
+}
+
+// isOwnedSelection reports a checked-eval selection whose slot owns heap state.
+func isOwnedSelection(node pir.Node) bool {
+	ev, isEval := node.(*pir.Eval)
+	return isEval && len(ev.Slots) == 1 && ev.Slots[0].Ownership == pir.Owned
 }
 
 // commitValues lands every node's mappings, then runs the release block
@@ -423,56 +645,6 @@ func (c *Compiler) commitValues(plan *pir.AssignPlan, nodes []loweredNode, repla
 			}, nil)
 		}
 	}
-}
-
-// lowerCheck compares a check's operands, under need (width matching ch's
-// slots), once its selections ran. It returns the left operand, which is the
-// check's outcome, and the mask of slots that yielded. A read past the end in
-// its own operands gives a zero the comparison still computes with, and clears
-// every slot.
-func (c *Compiler) lowerCheck(ch *pir.Check, need slotMask) loweredValue {
-	need.checkWidth(len(ch.Slots))
-	selectionValues, need := c.lowerCheckSelections(ch, need)
-	if !ch.Checked {
-		return c.compareSlots(ch, need, selectionValues)
-	}
-
-	guard := c.pushBoundsGuard("check_bounds_guard")
-	defer c.popBoundsGuard()
-
-	res := c.compareSlots(ch, need, selectionValues)
-	inBounds := c.createLoad(guard, Int{Width: 1}, "check_bounds_ok")
-	res.yielded = c.andMaskWithBit(res.yielded, inBounds, "check_yielded")
-	return res
-}
-
-// lowerCheckSelections runs a check's selections, in source order, each for
-// the slots its context needs that those before it yielded, and returns their
-// values by the operand subtree each computes, nil for a check with no
-// selections, and the need the check's own work runs under: the slots every
-// one of them yielded.
-func (c *Compiler) lowerCheckSelections(ch *pir.Check, need slotMask) (map[ast.Expression][]*Symbol, slotMask) {
-	if len(ch.Selections) == 0 {
-		return nil, need
-	}
-
-	plan := c.currentStmtCtx().plan
-	selectionValues := make(map[ast.Expression][]*Symbol, len(ch.Selections))
-	for _, sel := range ch.Selections {
-		selNode := plan.Find(sel.Outcome)
-		selNeed := need
-		if pir.SlotCount(selNode) == 1 && need.width > 1 {
-			selNeed = c.anyOf(need)
-		}
-		res := c.lowerWhole(selNode, selNeed)
-		selectionValues[sel.Expr] = res.out
-		if res.yielded.width == 1 && need.width > 1 {
-			need = c.spreadScalarYield(need, res.yielded, "need")
-		} else {
-			need = c.narrowMask(need, res.yielded)
-		}
-	}
-	return selectionValues, need
 }
 
 // wholeFlags names the flags of the sources of a node taken whole.
@@ -525,46 +697,13 @@ func (c *Compiler) wholeYields(sources []loweredSource, n int) slotMask {
 	return slotMask{width: n, bits: yielded}
 }
 
-// compareSlots compares a check's operands slot by slot: whole where every
-// slot is needed and it has no selections, and otherwise only the needed
-// slots, reading each selection's value where its operand spells it.
-func (c *Compiler) compareSlots(ch *pir.Check, need slotMask, selectionValues map[ast.Expression][]*Symbol) loweredValue {
-	if selectionValues != nil {
-		return c.compareWithSelections(ch, need, selectionValues)
-	}
+// compareSlots compares a check without selections slot by slot: whole where
+// every slot is needed, and otherwise only the needed slots.
+func (c *Compiler) compareSlots(ch *pir.Check, need slotMask) loweredValue {
 	if need.bits == nil {
 		return c.compareOperands(ch.Expr, len(ch.Slots))
 	}
 	return c.slotwiseCheck(ch, need)
-}
-
-// compareWithSelections compares the operands of a check with selections
-// where some slot need names is needed, reading each selection's value where
-// its operand spells it: the operands' leaves run there, and each needed
-// slot's comparison on that slot's own path. Whether each slot held, and the
-// left operand, sit in memory, which reads false and no value where it did
-// not run.
-func (c *Compiler) compareWithSelections(ch *pir.Check, need slotMask, selectionValues map[ast.Expression][]*Symbol) loweredValue {
-	held := c.clearedFlags("check_held.mem", len(ch.Slots))
-	var staged []*Symbol
-	c.withNeed(need, "check_selections", func(inner slotMask) {
-		staged = c.stageSelectionCompare(ch, inner, selectionValues, held)
-	})
-	return loweredValue{out: c.derefSlots(staged), yielded: c.loadMask(held, len(ch.Slots), "check_held")}
-}
-
-// stageSelectionCompare compares a check's operands under need, as
-// slotwiseCheck does, storing in held whether each slot held, and stages each
-// slot of the left operand in memory.
-func (c *Compiler) stageSelectionCompare(ch *pir.Check, need slotMask, selectionValues map[ast.Expression][]*Symbol, held []llvm.Value) []*Symbol {
-	left, right, rightIsLeaf := c.slotwiseOperands(ch.Expr, need, selectionValues)
-	c.compareEach(ch.Expr, need, left, right, rightIsLeaf, held)
-
-	out := make([]*Symbol, len(ch.Slots))
-	for i := range out {
-		out[i] = slotAt(left, i)
-	}
-	return c.stageSlots(out, "check_left.mem")
 }
 
 // compareOperands evaluates a comparison of n slots: its left operand and the
@@ -582,25 +721,46 @@ func (c *Compiler) compareOperands(cmp *ast.InfixExpression, n int) loweredValue
 	return loweredValue{out: out, yielded: slotMask{width: n, bits: held}}
 }
 
-// lowerEval compiles one eval under need (width matching ev's slots) and
-// returns its outcome with the mask of slots that yielded (nil bits for an
-// eval that always yields). A checked eval runs under a bounds guard of its
-// own, which each of its index reads ANDs its in-bounds bit into (plan §9). A
-// read past the end gives a zero later operators still compute with, and a
-// call after it does not run.
+// lowerEval compiles one selection-free eval under need (width matching ev's
+// slots) and returns its outcome with the mask of slots that yielded (nil bits
+// for an eval that always yields). A checked eval is a single array read that
+// fetches only on the in-bounds path and builds nothing on OOB.
 func (c *Compiler) lowerEval(ev *pir.Eval, need slotMask) loweredValue {
 	n := len(ev.Slots)
 	need.checkWidth(n)
 	if !ev.Checked {
 		return loweredValue{out: c.evalSlots(ev, need), yielded: slotMask{width: n}}
 	}
+	return c.lowerCheckedRead(ev.Expr.(*ast.ArrayRangeExpression), nil)
+}
 
-	guard := c.pushBoundsGuard("assign_bounds_guard")
-	defer c.popBoundsGuard()
+// lowerCheckedRead lowers one checked array index read: evaluates Array and
+// Range recursively reusing any split selections in selectionValues, checks
+// bounds, and fetches the element or subarray only on the in-bounds path into
+// entry-block storage (building nothing on OOB). Temporary array sources not
+// owned by a split selection are released on both paths.
+func (c *Compiler) lowerCheckedRead(expr *ast.ArrayRangeExpression, selectionValues map[ast.Expression][]*Symbol) loweredValue {
+	arraySym := c.selectedScalar(expr.Array, selectionValues)
+	idxSym := c.selectedScalar(expr.Range, selectionValues)
 
-	out := c.evalSlots(ev, need)
-	ok := c.createLoad(guard, Int{Width: 1}, "assign_bounds_ok")
-	return loweredValue{out: out, yielded: repeatBit(ok, n)}
+	if _, isSel := selectionValues[expr.Array]; !isSel {
+		defer c.freeTemporary(expr.Array, []*Symbol{arraySym})
+	}
+
+	arrType := arraySym.Type.(Array)
+	resultType := arrayIndexResultType(arrType)
+	idxVal := c.normalizeArrayIndex(idxSym)
+
+	inBounds := c.arrayIndexInBounds(arraySym, arrType.ElemType, idxVal)
+	outPtr := c.createEntryBlockAlloca(c.mapToLLVMType(resultType), "arr_get.mem")
+	c.withCondBranch(inBounds, "arr_get", func() {
+		c.createStore(c.arrayElementAt(arraySym, idxVal).Val, outPtr, resultType)
+	}, nil)
+
+	return loweredValue{
+		out:     []*Symbol{{Val: outPtr, Type: Ptr{Elem: resultType}}},
+		yielded: repeatBit(inBounds, 1),
+	}
 }
 
 // evalSlots compiles an eval whole where every slot is needed, and otherwise
@@ -609,13 +769,6 @@ func (c *Compiler) evalSlots(ev *pir.Eval, need slotMask) []*Symbol {
 	if need.bits == nil {
 		return c.compileExpression(ev.Expr, nil)
 	}
-	return c.slotwiseEval(ev, need)
-}
-
-// slotwiseEval compiles an eval of several slots where only those need names
-// are needed (plan §4), the counterpart of legacy's per-slot spine. An eval
-// whose slots come from a call is that call's outcome.
-func (c *Compiler) slotwiseEval(ev *pir.Eval, need slotMask) []*Symbol {
 	out, _ := c.slotwiseValue(ev.Expr, need, nil)
 	return out
 }
@@ -624,17 +777,20 @@ func (c *Compiler) slotwiseEval(ev *pir.Eval, need slotMask) []*Symbol {
 // count) in evaluation order and returns its value per slot, and whether expr
 // is a leaf: a node of no operator or of one slot, which runs whole wherever
 // some slot is needed, every slot it feeds reading its one value, or one of a
-// check's selections, whose value its node gives. What a leaf operand built is
-// released once, after the work that reads it. An operator over several slots
-// or holding a selection compiles its operands first (converting width
-// explicitly via operandNeed), then each needed slot's work on that slot's own
-// path, staged in memory, so a needed slot's zero divisor stops before a later
-// read clears the guard.
+// node's selections, whose value its node gives. What a leaf operand built is
+// released once, after the work that reads it (unless owned by selectionValues,
+// which PIR's own drop releases). An operator over several slots or holding a
+// selection compiles its operands first (converting width explicitly via
+// operandNeed), then each needed slot's work on that slot's own path, staged
+// in memory.
 func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionValues map[ast.Expression][]*Symbol) ([]*Symbol, bool) {
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
 	need.checkWidth(len(types))
 	if values, isSelection := selectionValues[expr]; isSelection {
 		return values, true
+	}
+	if rl, isRange := expr.(*ast.RangeLiteral); isRange && holdsSelection(rl, selectionValues) {
+		return c.evalRangeLiteral(rl, selectionValues), true
 	}
 	op, isOperation := expr.(ast.Operation)
 	whole := len(types) == 1
@@ -658,7 +814,9 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 	}
 	for j, operand := range operands {
 		if leaves[j] {
-			c.freeTemporary(operand, values[j])
+			if _, isSel := selectionValues[operand]; !isSel {
+				c.freeTemporary(operand, values[j])
+			}
 		}
 	}
 
@@ -667,6 +825,27 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 		out[i] = &Symbol{Val: c.createLoad(mems[i], t, "slot_value"), Type: t}
 	}
 	return out, whole
+}
+
+// evalRangeLiteral constructs a Range descriptor whose bounds hold split
+// selections, reusing each selection via slotwiseValue.
+func (c *Compiler) evalRangeLiteral(rl *ast.RangeLiteral, selectionValues map[ast.Expression][]*Symbol) []*Symbol {
+	start := c.selectedScalar(rl.Start, selectionValues).Val
+	stop := c.selectedScalar(rl.Stop, selectionValues).Val
+	var step llvm.Value
+	if rl.Step != nil {
+		step = c.selectedScalar(rl.Step, selectionValues).Val
+	}
+	rangeType := Range{Iter: Int{Width: 64}}
+	return []*Symbol{{Type: rangeType, Val: c.newRange(start, stop, step, rangeType)}}
+}
+
+// selectedScalar compiles expr, an operand of one slot, as slotwiseValue does,
+// reusing what selectionValues gives the selections it holds, and loads it
+// where it sits in memory.
+func (c *Compiler) selectedScalar(expr ast.Expression, selectionValues map[ast.Expression][]*Symbol) *Symbol {
+	values, _ := c.slotwiseValue(expr, slotMask{width: 1}, selectionValues)
+	return c.derefIfPointer(values[0], "")
 }
 
 // stageSlotValue applies op to slot i of its operands' values and stores the
@@ -686,19 +865,27 @@ func (c *Compiler) stageSlotValue(op ast.Operation, i int, values [][]*Symbol, l
 	}
 }
 
-// holdsSelection reports an expression that is, or holds below its
-// operators, one of a check's selections.
+// holdsSelection reports an expression that is, or holds below its operators
+// or range literal bounds, one of a node's selections.
 func holdsSelection(expr ast.Expression, selectionValues map[ast.Expression][]*Symbol) bool {
+	if len(selectionValues) == 0 {
+		return false
+	}
 	if _, isSelection := selectionValues[expr]; isSelection {
 		return true
 	}
-	op, isOperation := expr.(ast.Operation)
-	if !isOperation {
-		return false
-	}
-	for _, operand := range op.Operands() {
-		if holdsSelection(operand, selectionValues) {
-			return true
+	switch e := expr.(type) {
+	case ast.Operation:
+		for _, operand := range e.Operands() {
+			if holdsSelection(operand, selectionValues) {
+				return true
+			}
+		}
+	case *ast.RangeLiteral:
+		for _, child := range ast.ExprChildren(e) {
+			if holdsSelection(child, selectionValues) {
+				return true
+			}
 		}
 	}
 	return false
@@ -711,7 +898,7 @@ func holdsSelection(expr ast.Expression, selectionValues map[ast.Expression][]*S
 func (c *Compiler) slotwiseCheck(ch *pir.Check, need slotMask) loweredValue {
 	left, right, rightIsLeaf := c.slotwiseOperands(ch.Expr, need, nil)
 	held := c.clearedFlags("check_held.mem", len(ch.Slots))
-	c.compareEach(ch.Expr, need, left, right, rightIsLeaf, held)
+	c.compareEach(ch.Expr, need, left, right, rightIsLeaf, held, nil)
 	return loweredValue{out: left, yielded: c.loadMask(held, len(ch.Slots), "check_held")}
 }
 
@@ -730,15 +917,17 @@ func (c *Compiler) slotwiseOperands(cmp *ast.InfixExpression, need slotMask, sel
 
 // compareEach compares each slot need names of a comparison's operands and
 // stores whether it holds in held. The right operand is only compared, so it
-// is released here.
-func (c *Compiler) compareEach(cmp *ast.InfixExpression, need slotMask, left, right []*Symbol, rightIsLeaf bool, held []llvm.Value) {
+// is released here unless owned by selectionValues (which PIR's drop frees).
+func (c *Compiler) compareEach(cmp *ast.InfixExpression, need slotMask, left, right []*Symbol, rightIsLeaf bool, held []llvm.Value, selectionValues map[ast.Expression][]*Symbol) {
 	for i := range held {
 		c.withCondBranch(need.at(i), "slot_need", func() {
 			c.compareSlot(cmp.Operator, slotAt(left, i), slotAt(right, i), !rightIsLeaf, held[i])
 		}, nil)
 	}
 	if rightIsLeaf {
-		c.freeTemporary(cmp.Right, right)
+		if _, isSel := selectionValues[cmp.Right]; !isSel {
+			c.freeTemporary(cmp.Right, right)
+		}
 	}
 }
 
@@ -862,10 +1051,11 @@ func (c *Compiler) appendSideFlags(flags []sideFlags, node pir.Node, inLast bool
 		return c.appendSideSourceFlags(flags, nd.Sides[len(nd.Sides)-1], true, n, names)
 	}
 
+	sup := node.(pir.Supplier)
 	if n > 1 {
 		var ran llvm.Value
 		var built []llvm.Value
-		if pir.BuildsTogether(node.(pir.Supplier)) {
+		if pir.BuildsTogether(sup) {
 			ran = c.clearedFlag(names.ran + ".mem")
 		} else {
 			built = c.clearedFlags(names.ran+"_slot.mem", n)
@@ -879,14 +1069,28 @@ func (c *Compiler) appendSideFlags(flags []sideFlags, node pir.Node, inLast bool
 	}
 
 	own := sideFlags{supplies: 1}
-	if inLast {
+	if inLast || runsBranched(sup) {
 		own.ran = c.clearedFlag(names.ran + ".mem")
-		own.yielded = []llvm.Value{own.ran}
+		if inLast {
+			own.yielded = []llvm.Value{own.ran}
+		}
 	}
 	if node.(pir.Outcome).MayFail() {
 		own.yielded = []llvm.Value{c.clearedFlag(names.yielded + ".mem")}
 	}
 	return append(flags, own)
+}
+
+// runsBranched reports a supplier whose own work runs on a branch of its own:
+// a checked read, which fetches only in bounds, or any node with selections,
+// which runs only where they yielded. It may build nothing where it is
+// entered, and it stages its value in memory where its work runs.
+func runsBranched(sup pir.Supplier) bool {
+	if len(pir.SelectionsOf(sup)) > 0 {
+		return true
+	}
+	ev, isEval := sup.(*pir.Eval)
+	return isEval && ev.Checked
 }
 
 // appendSideSourceFlags adds the flags of the sources a side supplies, as
@@ -1033,16 +1237,17 @@ func (c *Compiler) lowerLastSides(sides [][]pir.Node, need slotMask, sources []l
 }
 
 // lowerStaged runs an eval or a check inside a first or a last under need,
-// stages its value in memory named slot, and sets the flags it has: that it
-// ran, which slots it built, and whether each slot yielded, which only a
-// needed one can.
+// stages its value in memory named slot unless it ran branched, which staged
+// it already, and records its built and yielded flags.
 func (c *Compiler) lowerStaged(sup pir.Supplier, need slotMask, slot string, flags sideFlags) loweredSource {
 	i1 := Int{Width: 1}
 	src := c.lowerSource(sup, need)
-	src.out = c.stageSlots(src.out, slot)
+	if !runsBranched(sup) {
+		src.out = c.stageSlots(src.out, slot)
+	}
 
 	if !flags.ran.IsNil() {
-		c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 1, false), flags.ran, i1)
+		c.createStore(c.trueIfNil(src.built.at(0)), flags.ran, i1)
 	}
 	if flags.built != nil {
 		c.storeMask(flags.built, src.built)
@@ -1059,8 +1264,8 @@ func (c *Compiler) lowerStaged(sup pir.Supplier, need slotMask, slot string, fla
 	return src
 }
 
-// stageSlots stages each slot value in memory named slot, so the commit reads
-// it where its source yielded.
+// stageSlots stages each slot value in entry-block memory named slot, so the
+// commit reads it where its source yielded.
 func (c *Compiler) stageSlots(out []*Symbol, slot string) []*Symbol {
 	staged := make([]*Symbol, len(out))
 	for i, sym := range out {
@@ -1249,8 +1454,8 @@ func (c *Compiler) selectedValue(n loweredNode, m pir.Mapping) *Symbol {
 }
 
 // landSources commits the slots of group of a node's outcome from the first of
-// its sources, from index i on, whose slots yielded. A source that failed
-// released what it built right after it ran.
+// its sources, from index i on, whose slots yielded. Failed checks already
+// released their temporaries inline right after running.
 func (c *Compiler) landSources(plan *pir.AssignPlan, n loweredNode, group []int, i int) {
 	src := n.sources[i]
 	var onMiss func()
@@ -1275,8 +1480,8 @@ func (c *Compiler) commitSource(plan *pir.AssignPlan, n loweredNode, group []int
 }
 
 // dropInlineSkipped releases each owned slot of src that skipped names where
-// the slot was needed and failed, right after src ran (before any fallback or
-// sibling).
+// the slot was needed and failed its comparison, immediately after the check
+// runs (before any fallback or sibling).
 func (c *Compiler) dropInlineSkipped(skipped []pir.OutcomeRef, src loweredSource, need slotMask) {
 	for _, ref := range skipped {
 		if ref.Outcome != src.id {

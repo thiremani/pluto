@@ -732,9 +732,8 @@ cnvA, cnvB = "x", "y"
 cnvA, cnvB = Pair("z", "z") > ((("a" > "z" || "b") ⊕ "!") ⊕ Pair("c", "d"))
 "NamedScalarFeedsSlots: -cnvA -cnvB"
 
-# Not checked first yet, pinned so that PIR Step 6, planned to run every check
-# before the work beside it, shows here as a diff: the || a comparison names
-# runs, and calls Loud, before the read in its operand fails the comparison.
+# Checks-first ordering runs the checked read before the non-failing ||
+# selection beside it (PIR Step 2a), so an OOB read skips Loud(7) and keeps 5.
 cnoArr = [1 2]
 cnoA = 5
 cnoA = cnoArr[9] > (0 > 1 || Loud(7))
@@ -905,3 +904,119 @@ rlNone = rlIter && rgArr[9] rlNone + 1
 # and one past the end suppresses the line.
 "PrintReadAnd:", rgArr[1] && 7
 "PrintReadAndOut:", rgArr[9] && 7
+
+# Checks-first checked reads (PIR Step 2a): an OOB read suppresses earlier
+# divisions in the same failure scope, including in multi-slot needed work.
+cfD = [1 2]
+cfV = [0]
+cfN = cfV[0]
+cfX1 = 5
+cfX1 = (7 ÷ cfN + cfD[9]) > 0
+cfA1, cfB1 = 9, 9
+cfA1, cfB1 = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ Pair(cfN, 1)) > cfV[8])
+cfA2, cfB2 = 9, 9
+cfA2, cfB2 = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ Pair(cfN, 1)) + cfV[8])
+"ChecksFirstDivideSkip: -cfX1 -cfA1 -cfB1 -cfA2 -cfB2"
+
+# Both reads are checked before either division runs, so an OOB second read
+# keeps 99 instead of dividing by the zero the first read supplies.
+cfDivA = [0 2]
+cfDivB = [4 5]
+cfDivX = 99
+cfDivX = (10 ÷ cfDivA[0]) + (20 ÷ cfDivB[9])
+cfDivOk = 99
+cfDivOk = (10 ÷ cfDivA[1]) + (20 ÷ cfDivB[0])
+"ChecksFirstTwoReadsDivide: -cfDivX -cfDivOk"
+
+# An OOB read fails its scope before the call beside it runs: the ||'s first
+# side falls back to 7 and the gate fails, neither calling Loud.
+cfOrSide = (Loud(3) + cfD[9]) || 7
+cfGate = 5
+cfGate = Loud(4) > cfD[9] 6
+"ChecksFirstCallSkip: -cfOrSide -cfGate"
+
+# Heap-valued checked-eval selection with fallback across all 3 paths (OOB,
+# failed comparison, passing comparison; leak-checked).
+cfStrs = ["0" "b"]
+cfS = "init" ⊕ "!"
+"CheckedConcatInit: -cfS"
+cfS = ((cfStrs[9] ⊕ "!") > "a") || MkStr(1)
+"CheckedConcatOob: -cfS"
+cfS = ((cfStrs[0] ⊕ "!") > "a") || MkStr(2)
+"CheckedConcatFail: -cfS"
+cfS = ((cfStrs[1] ⊕ "!") > "a") || MkStr(3)
+"CheckedConcatPass: -cfS"
+
+# Two owned reads in a comparison (bare-left handoff + failure-exit drop on
+# second read OOB + read drop after compare) and in a concatenation.
+cfT = "t0" ⊕ "!"
+"TwoReadInit: -cfT"
+cfT = (cfStrs[9] > cfStrs[0]) || MkStr(1)
+"TwoReadLeftOob: -cfT"
+cfT = (cfStrs[1] > cfStrs[9]) || MkStr(2)
+"TwoReadRightOob: -cfT"
+cfT = (cfStrs[0] > cfStrs[1]) || MkStr(3)
+"TwoReadFail: -cfT"
+cfT = (cfStrs[1] > cfStrs[0]) || MkStr(4)
+"TwoReadPass: -cfT"
+cfCat = "keep" ⊕ "!"
+cfCat = cfStrs[1] ⊕ cfStrs[9]
+"TwoReadConcatExit: -cfCat"
+
+# Matrix reads stage inside the in-bounds branch: OOB row builds nothing;
+# in-bounds row + OOB col builds and frees exactly one row (leak-checked).
+cfMat = [
+    "p" "q"
+    "r" "s"
+]
+cfCell = "init" ⊕ "!"
+cfCell = cfMat[9][0]
+"MatRowOob: -cfCell"
+cfCell = cfMat[0][9]
+"MatColOob: -cfCell"
+cfCell = cfMat[1][0]
+"MatHit: -cfCell"
+_ = cfMat[9][0]
+_ = cfMat[0][9]
+_ = cfMat[1][1]
+
+# With I64 cells only the row owns memory: an OOB column frees the row it
+# built and keeps the old value (leak-checked).
+cfIMat = [
+    10 20
+    30 40
+]
+cfICell = 77
+cfICell = cfIMat[9][0]
+cfICell2 = 88
+cfICell2 = cfIMat[0][9]
+cfICell3 = cfIMat[1][1]
+"IntMat: -cfICell -cfICell2 -cfICell3"
+
+# Split reads are reused recursively inside index expressions and range bounds.
+cfArr = [10 20 30]
+cfIds = [0 1]
+cfNested = 99
+cfNested = cfArr[cfIds[Loud(0)] + 1]
+"NestedIndexReuse: -cfNested"
+cfRangeIdx = [5]
+cfR = 0:3
+cfR = Loud(1):cfRangeIdx[9]
+cfSum1 = 0
+cfSum1 = cfSum1 + cfR
+cfR2 = 0:3
+cfR2 = Loud(2):cfRangeIdx[0]
+cfSum2 = 0
+cfSum2 = cfSum2 + cfR2
+"RangeReadBound: -cfSum1 -cfSum2"
+
+# Mixed-slot ownership behind a partial need: OOB skips the call and both
+# releases; in-bounds calls once and frees its unneeded first output once.
+cfSArr = ["a" "z"]
+cfM1, cfM2 = "k1" ⊕ "!", "k2" ⊕ "!"
+cfM1, cfM2 = Pair(1, 2) > Pair(5, 0) && (LoudPairStr(3, 1) > cfSArr[9])
+"MixedSlotOob: -cfM1 -cfM2"
+cfM1, cfM2 = Pair(1, 2) > Pair(5, 0) && (LoudPairStr(3, 1) > cfSArr[0])
+"MixedSlotPass: -cfM1 -cfM2"
+cfM1, cfM2 = Pair(1, 2) > Pair(5, 0) && (LoudPairStr(3, 2) > cfSArr[1])
+"MixedSlotFail: -cfM1 -cfM2"

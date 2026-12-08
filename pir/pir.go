@@ -4,7 +4,11 @@
 // pir owns the nodes, ownership elaboration, validation, and rendering.
 package pir
 
-import "github.com/thiremani/pluto/ast"
+import (
+	"slices"
+
+	"github.com/thiremani/pluto/ast"
+)
 
 // Type is the Pluto type of an outcome; pir treats a type as its name.
 type Type interface {
@@ -44,19 +48,24 @@ type Slot struct {
 
 // Eval evaluates one solved source expression; the builder splits out
 // anything that affects evaluation strategy before an expression lands here.
+// Checked reads in its operands are split out as its Selections, running just
+// before it in execution order; when Checked holds, Expr itself is a checked
+// access whose bounds this node tests.
 type Eval struct {
-	Result OutcomeID
-	Expr   ast.Expression
-	Slots  []Slot // one entry per output slot
+	Result     OutcomeID
+	Expr       ast.Expression
+	Slots      []Slot // one entry per output slot
+	Selections []SelectionRef
 
-	// Checked says Expr holds an access that needs a bounds check (plan §9).
+	// Checked says Expr is an access that needs a bounds check (plan §9).
 	// What a failed one does is no fact of the node: its place in the plan
 	// says whether a fallback follows it or its outcome skips.
 	Checked bool
 }
 
-// MayFail reports an eval a failed check can keep from yielding.
-func (ev *Eval) MayFail() bool { return ev.Checked }
+// MayFail reports an eval a failed check can keep from yielding: a checked
+// read of its own, or one whose selections can fail.
+func (ev *Eval) MayFail() bool { return ev.Checked || len(ev.Selections) > 0 }
 
 // First is an || (plan §4), in value position or over a gate's conditions:
 // each slot takes the first side that yields it, a side after the first
@@ -134,62 +143,110 @@ func sourceIndex(side []Node) int {
 }
 
 // Check evaluates one comparison (plan §4): its outcome is the left operand,
-// slot by slot, and each slot yields where the comparison holds for it. A
-// failed access in an operand skips every slot as a failed comparison does.
+// slot by slot, and each slot yields where the comparison holds for it.
 // A mapping takes the outcome as a value; where none does, it is only tested.
 //
-// An || or an && in an operand, below its operators, is one of the check's
-// selections, a first or a last of its own. The selections run just before
-// the check in its region, in source order, each only for the slots the ones
-// before it yielded, and the check's operands read their values where they
-// spell them, so a slot yields only where every one of them yielded it.
+// Each ||, &&, or checked read in an operand, below its operators, is one of
+// the check's selections. They run just before the check in its region, in
+// source order, each only for the slots the ones before it yielded, and the
+// check's operands read their values where they spell them, so a slot yields
+// only where every one of them yielded it.
 type Check struct {
 	Result     OutcomeID
 	Expr       *ast.InfixExpression
 	Slots      []Slot
 	Selections []SelectionRef
-	Checked    bool // an operand holds a checked access outside its selections, as Eval.Checked says
 }
 
-// SelectionRef is one of a check's selections: an operand subtree, an || or
-// an &&, whose value the node that binds Outcome computes.
+// SelectionRef is one of an eval's or check's selections: an operand subtree
+// (an ||, an &&, or a checked read) whose value the node that binds Outcome
+// computes.
 type SelectionRef struct {
 	Expr    ast.Expression
 	Outcome OutcomeID
 }
 
-// Selections lists the ||s and &&s that a comparison's operands hold below
-// their operators, in source order: a check's selections. An operator is a
-// prefix or an infix that is no comparison, no || and no &&.
-func Selections(cmp *ast.InfixExpression) []ast.Expression {
+// CheckSelections lists the ||s, &&s, and checked reads that a comparison's
+// operands hold below their operators, in source order: a check's selections.
+// An operator is a prefix or an infix that is no comparison, no || and no &&.
+func CheckSelections(cmp *ast.InfixExpression) []ast.Expression {
 	var found []ast.Expression
 	for _, operand := range cmp.Operands() {
-		found = appendSelections(found, operand)
+		found = appendSelections(found, operand, true)
 	}
 	return found
 }
 
-// appendSelections adds the ||s and &&s expr holds below its operators, expr
-// itself where it is one.
-func appendSelections(found []ast.Expression, expr ast.Expression) []ast.Expression {
-	if isSelection(expr) {
+// HasLogicalSelection reports a comparison one of whose selections is an || or
+// an &&, whose check holds only unmanaged slots until heap-valued firsts and
+// lasts plan (plan §12).
+func HasLogicalSelection(cmp *ast.InfixExpression) bool {
+	return slices.ContainsFunc(CheckSelections(cmp), isLogical)
+}
+
+// EvalSelections lists the checked reads that an eval's expression holds below
+// its operators, range literal bounds, or (when expr itself is a checked read)
+// its array and index operands, in source order.
+func EvalSelections(expr ast.Expression) []ast.Expression {
+	readExpr, isReadExpr := expr.(*ast.ArrayRangeExpression)
+	if !isReadExpr {
+		return appendSelections(nil, expr, false)
+	}
+	return appendSelections(appendSelections(nil, readExpr.Array, false), readExpr.Range, false)
+}
+
+// appendSelections adds the selections expr holds below its operators and
+// range literal bounds, expr itself where it is one: a checked read, and an ||
+// or an && where logical says a check holds them.
+func appendSelections(found []ast.Expression, expr ast.Expression, logical bool) []ast.Expression {
+	if isRead(expr) || logical && isLogical(expr) {
 		return append(found, expr)
 	}
-	op, isOperation := expr.(ast.Operation)
-	if !isOperation || isComparison(expr) {
-		return found
-	}
-	for _, operand := range op.Operands() {
-		found = appendSelections(found, operand)
+	switch e := expr.(type) {
+	case *ast.RangeLiteral:
+		for _, child := range ast.ExprChildren(e) {
+			found = appendSelections(found, child, logical)
+		}
+	case ast.Operation:
+		if !isComparison(expr) && !isLogical(expr) {
+			for _, operand := range e.Operands() {
+				found = appendSelections(found, operand, logical)
+			}
+		}
 	}
 	return found
 }
 
-// isSelection reports an || or an &&.
-func isSelection(expr ast.Expression) bool {
+// isRead reports a checked index read.
+func isRead(expr ast.Expression) bool {
+	_, ok := expr.(*ast.ArrayRangeExpression)
+	return ok
+}
+
+// isLogical reports an || or an &&.
+func isLogical(expr ast.Expression) bool {
 	_, isOr := ast.IsLogicalOr(expr)
 	_, isAnd := ast.IsLogicalAnd(expr)
 	return isOr || isAnd
+}
+
+// SelectionsOf returns the selections node reads, in execution order: an
+// eval's or a check's, and none for any other node.
+func SelectionsOf(node Node) []SelectionRef {
+	switch n := node.(type) {
+	case *Eval:
+		return n.Selections
+	case *Check:
+		return n.Selections
+	}
+	return nil
+}
+
+// TakesSelection reports whether reader takes ownership of sel's value as its
+// own outcome: a check whose bare left operand is sel.
+func TakesSelection(reader Node, sel SelectionRef) bool {
+	ch, isCheck := reader.(*Check)
+	return isCheck && ch.Expr.Left == sel.Expr
 }
 
 // isComparison reports a comparison, whose operands are its own check's.
@@ -538,16 +595,24 @@ type Mapping struct {
 	OnSkip    SkipPolicy
 }
 
-// Releases are what a plan frees, derived by Elaborate (plan §8), in the order
-// they run: what a failed eval built where its mapping would have landed, so
-// before what follows every mapping. An OutcomeRef names a slot of an eval or
-// a check, a first's side included, released where it was built: where its
-// node ran, for a node that builds its slots together, else where it ran.
+// ExitDrop records an owned selection released on the failure exit of a later
+// failing check After before the selection's reader runs (plan §12).
+type ExitDrop struct {
+	Outcome OutcomeRef
+	After   OutcomeID
+}
+
+// Releases are what a plan frees, derived by Elaborate (plan §8, §12). Inline
+// drops (Read, Exit, Tested, Skipped, Unneeded) run where their values die on
+// each path; commit-decided drops (Discarded, Replaced) run in the release
+// block after commit.
 type Releases struct {
+	Read      []OutcomeRef // an owned selection its reader only reads, released right after the reader runs
+	Exit      []ExitDrop   // an owned selection released on the failure exit of a later failing check before its reader runs
 	Tested    []OutcomeRef // an owned outcome nothing takes, which an eval or a check that is only tested built, released once it ran
-	Skipped   []OutcomeRef // what an eval or a check built before it failed, which its binding never took, released only where it failed
+	Skipped   []OutcomeRef // what a check built before it failed, which its binding never took, released only where it failed
 	Unneeded  []OutcomeRef // a slot an eval or a check built with its others, which its context did not need, released where the node ran and the slot did not
-	Discarded []OutcomeRef // an owned outcome mapped to `_`, released where its eval or check ran, whether or not it yielded
+	Discarded []OutcomeRef // an owned outcome mapped to `_`, released after commit where its eval or check built it
 	Replaced  []string     // a binding whose old value is released after every mapping, where the mapping that replaces it committed
 }
 
@@ -662,13 +727,96 @@ func (p *AssignPlan) valueRegion() []Node {
 	return p.Execute
 }
 
-// selectionCount is how many nodes just before node in its region are its
-// selections: a check's, and none for any other node.
+// selectionCount is how many direct selections precede node in its region's
+// post-order stack: an eval's or a check's, and none for any other node.
 func selectionCount(node Node) int {
-	if ch, isCheck := node.(*Check); isCheck {
-		return len(ch.Selections)
+	return len(SelectionsOf(node))
+}
+
+// regionChildren resolves the post-order selection tree of region: it returns
+// the top-level roots remaining on the stack and maps each node with
+// selections to its direct selection nodes in execution order. When any node
+// claims more selections than precede it on the stack, bad is that node and
+// avail is the stack depth.
+func regionChildren(region []Node) (roots []Node, children map[Node][]Node, bad Node, avail int) {
+	var stack []Node
+	for _, node := range region {
+		k := selectionCount(node)
+		if k > len(stack) {
+			return nil, nil, node, len(stack)
+		}
+		if k > 0 {
+			if children == nil {
+				children = make(map[Node][]Node)
+			}
+			direct := make([]Node, k)
+			copy(direct, stack[len(stack)-k:])
+			children[node] = direct
+			stack = stack[:len(stack)-k]
+		}
+		stack = append(stack, node)
 	}
-	return 0
+	return stack, children, nil, 0
+}
+
+// selectionReleases derives the Read and Exit drops for owned selections across
+// every region of the plan, in deterministic execution order.
+func (p *AssignPlan) selectionReleases() (read []OutcomeRef, exit []ExitDrop) {
+	appendRegionSelectionDrops(p.Execute, &read, &exit)
+	return read, exit
+}
+
+// appendRegionSelectionDrops walks region (and any nested gate or selection
+// side regions) and records Read drops for non-taken owned selections and Exit
+// drops for live owned selections when a later failing selection fails before
+// their reader runs.
+func appendRegionSelectionDrops(region []Node, read *[]OutcomeRef, exit *[]ExitDrop) {
+	_, children, _, _ := regionChildren(region)
+	for _, node := range region {
+		for _, side := range sidesOf(node) {
+			appendRegionSelectionDrops(side, read, exit)
+		}
+		if gate, isGate := node.(*Gate); isGate {
+			appendRegionSelectionDrops(gate.Body, read, exit)
+		}
+		direct := children[node]
+		if len(direct) == 0 {
+			continue
+		}
+		sels := SelectionsOf(node)
+		var live []OutcomeRef
+		for j, selNode := range direct {
+			if len(live) > 0 {
+				appendSubtreeExitDrops(selNode, children, live, exit)
+			}
+			if ev, isEval := selNode.(*Eval); isEval {
+				for s, slot := range ev.Slots {
+					if slot.Ownership != Owned {
+						continue
+					}
+					ref := OutcomeRef{Outcome: ev.Result, Slot: s}
+					live = append(live, ref)
+					if !TakesSelection(node, sels[j]) {
+						*read = append(*read, ref)
+					}
+				}
+			}
+		}
+	}
+}
+
+// appendSubtreeExitDrops records an ExitDrop for each ref in live after every
+// failing node in selNode's same-region selection subtree, in execution order.
+func appendSubtreeExitDrops(selNode Node, children map[Node][]Node, live []OutcomeRef, exit *[]ExitDrop) {
+	for _, child := range children[selNode] {
+		appendSubtreeExitDrops(child, children, live, exit)
+	}
+	if out, isOutcome := selNode.(Outcome); isOutcome && out.MayFail() {
+		id, _ := result(selNode)
+		for _, ref := range live {
+			*exit = append(*exit, ExitDrop{Outcome: ref, After: id})
+		}
+	}
 }
 
 // source is one node a mapping can take its value from, and the slot it
@@ -682,13 +830,21 @@ func (s source) slot() Slot { return s.node.slots()[s.ref.Slot] }
 
 // value returns the node among the values that binds outcome id, nil when
 // none does. It walks the value region back from its end, passing over each
-// check's selections, so a lookup for each mapping allocates nothing.
+// node's post-order selection subtree, so a lookup for each mapping allocates
+// nothing.
 func (p *AssignPlan) value(id OutcomeID) Node {
 	region := p.valueRegion()
-	for i := len(region) - 1; i >= 0; i -= 1 + selectionCount(region[i]) {
-		if bound, binds := result(region[i]); binds && bound == id {
-			return region[i]
+	skip := 0
+	for i := len(region) - 1; i >= 0; i-- {
+		node := region[i]
+		if skip > 0 {
+			skip += selectionCount(node) - 1
+			continue
 		}
+		if bound, binds := result(node); binds && bound == id {
+			return node
+		}
+		skip = selectionCount(node)
 	}
 	return nil
 }

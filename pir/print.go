@@ -92,6 +92,10 @@ const (
 // node where it runs (plan §12). An align and an all build nothing, so they
 // print no ownership word, and an all prints no type, having no value.
 func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool) {
+	var children map[Node][]Node
+	if expanded {
+		_, children, _, _ = regionChildren(nodes)
+	}
 	for _, node := range nodes {
 		switch n := node.(type) {
 		case *Eval:
@@ -99,7 +103,7 @@ func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node,
 		case *First, *Last:
 			p.writeSelection(b, indent, selectionOf(n), by, expanded)
 		case *Check:
-			fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(n.Result, "check", n.Slots, checkOperand(n), n.Checked, by, expanded))
+			fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(n.Result, "check", n.Slots, spelledOperand(n.Expr, n.Selections), false, by, expanded))
 		case *Align:
 			fmt.Fprintf(b, "%s%%t%d = align %s %%t%d\n", indent, n.Result, typesString(n.Types), n.Source)
 		case *All:
@@ -109,15 +113,17 @@ func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node,
 			p.writeNodes(b, indent+level, n.Body, by, expanded)
 		}
 		if expanded {
-			p.writeNodeDrops(b, indent, node, by)
+			p.writeNodeDrops(b, indent, node, children[node], by)
 		}
 	}
 }
 
 // writeNodeDrops prints the derived inline drops that run right after node in
-// its region, as the lowering runs them: what node's own work releases, its
-// failed, unneeded and only-tested slots.
-func (p *AssignPlan) writeNodeDrops(b *strings.Builder, indent string, node Node, by resolver) {
+// its region, as the lowering runs them: what node's own work releases
+// (failed-check, unneeded-slot and tested drops), then the last-use drops of
+// its non-taken owned selections, innermost first, then failure-exit drops for
+// earlier live owned selections.
+func (p *AssignPlan) writeNodeDrops(b *strings.Builder, indent string, node Node, direct []Node, by resolver) {
 	id, binds := result(node)
 	if !binds {
 		return
@@ -135,6 +141,19 @@ func (p *AssignPlan) writeNodeDrops(b *strings.Builder, indent string, node Node
 	for _, ref := range p.Tested {
 		if ref.Outcome == id {
 			fmt.Fprintf(b, "%sdrop %s\n", indent, p.refString(ref))
+		}
+	}
+	for k := len(direct) - 1; k >= 0; k-- {
+		selID, _ := result(direct[k])
+		for _, ref := range p.Read {
+			if ref.Outcome == selID {
+				fmt.Fprintf(b, "%sdrop %s\n", indent, p.refString(ref))
+			}
+		}
+	}
+	for _, d := range p.Exit {
+		if d.After == id {
+			fmt.Fprintf(b, "%sdrop %s [on-%s]\n", indent, p.refString(d.Outcome), by)
 		}
 	}
 }
@@ -168,12 +187,12 @@ func writeHead(b *strings.Builder, head Head) {
 }
 
 func writeEval(b *strings.Builder, indent string, ev *Eval, by resolver, expanded bool) {
-	fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(ev.Result, "eval", ev.Slots, ev.Expr, ev.Checked, by, expanded))
+	fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(ev.Result, "eval", ev.Slots, spelledOperand(ev.Expr, ev.Selections), ev.Checked, by, expanded))
 }
 
 // outcomeLine is the line that binds the outcome of an eval or a check: the
 // operation's word, each slot's type, the operand, and, where the operand
-// holds a checked access, what resolves a failed one.
+// is a checked access, what resolves a failed one.
 func outcomeLine(id OutcomeID, word string, slots []Slot, expr ast.Expression, checked bool, by resolver, expanded bool) string {
 	operand := renderPayload(expr)
 	line := fmt.Sprintf("%%t%d = %s %s %s", id, word, slotsString(slots, operand, expanded), operand)
@@ -183,14 +202,17 @@ func outcomeLine(id OutcomeID, word string, slots []Slot, expr ast.Expression, c
 	return line
 }
 
-// checkOperand is the comparison a check's line spells: its own, each of its
-// selections spelled as the outcome of the node that computes it.
-func checkOperand(ch *Check) ast.Expression {
-	outcomes := make(map[ast.Expression]OutcomeID, len(ch.Selections))
-	for _, sel := range ch.Selections {
+// spelledOperand is expr with each selection subtree spelled as the outcome of
+// the node that computes it.
+func spelledOperand(expr ast.Expression, sels []SelectionRef) ast.Expression {
+	if len(sels) == 0 {
+		return expr
+	}
+	outcomes := make(map[ast.Expression]OutcomeID, len(sels))
+	for _, sel := range sels {
 		outcomes[sel.Expr] = sel.Outcome
 	}
-	return spelledSelections(ch.Expr, outcomes)
+	return spelledSelections(expr, outcomes)
 }
 
 // spelledSelections is expr with each subtree outcomes maps spelled as the

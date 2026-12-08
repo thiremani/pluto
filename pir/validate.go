@@ -57,19 +57,23 @@ func Validate(p *AssignPlan, compatible func(target, outcome Type) bool) error {
 }
 
 // validateValues checks the region whose values the commit maps, its nodes
-// starting at next: each value, and the selections of a check among them just
-// before it. It returns how many slots the values have.
+// starting at next: each value, and the post-order selection subtrees before
+// it. It returns how many slots the values have.
 func (p *AssignPlan) validateValues(next int, compatible func(target, outcome Type) bool) (int, error) {
 	region := p.valueRegion()
-	selections, err := selectionNodes(p.Label, region)
+	roots, children, err := validateRegionTree(p.Label, region)
 	if err != nil {
 		return 0, err
 	}
+	isRoot := make(map[Node]bool, len(roots))
+	for _, root := range roots {
+		isRoot[root] = true
+	}
 
 	slots := 0
-	for i, node := range region {
-		if selections[node] {
-			if err := validateSelectionNode(p.Label, next, node, compatible); err != nil {
+	for _, node := range region {
+		if !isRoot[node] {
+			if err := validateSelectionNode(p.Label, next, node, children[node], compatible); err != nil {
 				return 0, err
 			}
 			next += Outcomes(node)
@@ -78,11 +82,11 @@ func (p *AssignPlan) validateValues(next int, compatible func(target, outcome Ty
 
 		switch n := node.(type) {
 		case *Eval:
-			if err := validateEval(p.Label, next, n); err != nil {
+			if err := validateEval(p.Label, next, n, children[n]); err != nil {
 				return 0, err
 			}
 		case *Check:
-			if err := validateCheck(p.Label, next, n, region[i-len(n.Selections):i]); err != nil {
+			if err := validateCheck(p.Label, next, n, children[n]); err != nil {
 				return 0, err
 			}
 		case *First:
@@ -106,11 +110,11 @@ func (p *AssignPlan) validateValues(next int, compatible func(target, outcome Ty
 }
 
 // validateGate checks what a gated plan's execute region holds beside its
-// values: one condition — a check, after its selections, a last, a first
-// or an eval of any slots, which can fail, or the gate would never reject
-// (validateTested holds an eval to that) — then the gate that takes it and
-// admits a region. It returns the outcome ID the values start at. A gate
-// anywhere else is no value, and the values' own validation rejects it.
+// values: one condition — a check or eval after its selections, a last, or a
+// first, which can fail, or the gate would never reject (validateTested holds
+// an eval to that) — then the gate that takes it and admits a region. It
+// returns the outcome ID the values start at. A gate anywhere else is no
+// value, and the values' own validation rejects it.
 func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (int, error) {
 	gate := p.Gate()
 	if gate == nil {
@@ -121,22 +125,26 @@ func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (i
 	if len(before) == 0 {
 		return 0, fmt.Errorf("plan %s: gate follows 0 nodes and takes one condition", p.Label)
 	}
-	cond := before[len(before)-1]
-	if extra := len(before) - 1 - selectionCount(cond); extra > 0 {
-		return 0, fmt.Errorf("plan %s: gate follows %d nodes and takes one condition", p.Label, extra+1)
+	roots, children, err := validateRegionTree(p.Label, before)
+	if err != nil {
+		return 0, err
 	}
-	id, err := validateCheckSelections(p.Label, 0, before[:len(before)-1], cond, compatible)
+	if len(roots) != 1 {
+		return 0, fmt.Errorf("plan %s: gate follows %d nodes and takes one condition", p.Label, len(roots))
+	}
+	cond := roots[0]
+	id, err := validateSelectionNodes(p.Label, 0, before[:len(before)-1], children, compatible)
 	if err != nil {
 		return 0, err
 	}
 
 	switch c := cond.(type) {
 	case *Check:
-		if err := validateCheck(p.Label, id, c, before[:len(before)-1]); err != nil {
+		if err := validateCheck(p.Label, id, c, children[c]); err != nil {
 			return 0, err
 		}
 	case *Eval:
-		if err := validateEval(p.Label, id, c); err != nil {
+		if err := validateEval(p.Label, id, c, children[c]); err != nil {
 			return 0, err
 		}
 	case *Last:
@@ -166,39 +174,35 @@ func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (i
 	return id + Outcomes(cond), nil
 }
 
-// selectionNodes returns the nodes of region that are a check's selections,
-// once each check has its selections just before it, as
-// validateSelectionPlaces checks.
-func selectionNodes(plan string, region []Node) (map[Node]bool, error) {
-	selections := make(map[Node]bool)
-	for i, node := range region {
-		count := selectionCount(node)
-		if count == 0 {
+// validateRegionTree checks that every node in region has enough preceding
+// nodes on the post-order stack for its direct selections and that each direct
+// child has an allowed kind and binds the named outcome, returning the
+// top-level roots and direct-selection map.
+func validateRegionTree(plan string, region []Node) ([]Node, map[Node][]Node, error) {
+	roots, children, bad, avail := regionChildren(region)
+	if bad != nil {
+		id, _ := result(bad)
+		return nil, nil, fmt.Errorf("plan %s: %s %%t%d has %d selections, and %d nodes precede it", plan, word(bad), id, selectionCount(bad), avail)
+	}
+	for _, node := range region {
+		direct := children[node]
+		if len(direct) == 0 {
 			continue
 		}
-		if err := validateSelectionPlaces(plan, node.(*Check), region[:i]); err != nil {
-			return nil, err
-		}
-		for _, n := range region[i-count : i] {
-			selections[n] = true
+		_, allowLogical := node.(*Check)
+		if err := validateSelectionBindings(plan, node, SelectionsOf(node), direct, allowLogical); err != nil {
+			return nil, nil, err
 		}
 	}
-	return selections, nil
+	return roots, children, nil
 }
 
-// validateCheckSelections checks the nodes a region holds before reader, its
-// value or the node an align or an all names, starting at id: reader's
-// selections, as validateSelectionPlaces checks, each a node of its own. It
-// returns the ID the reader binds.
-func validateCheckSelections(plan string, id int, before []Node, reader Node, compatible func(target, outcome Type) bool) (int, error) {
-	if selectionCount(reader) == 0 {
-		return id, nil
-	}
-	if err := validateSelectionPlaces(plan, reader.(*Check), before); err != nil {
-		return 0, err
-	}
-	for _, node := range before {
-		if err := validateSelectionNode(plan, id, node, compatible); err != nil {
+// validateSelectionNodes checks each selection node in nodes starting at id,
+// passing its own direct selection children when nested, and returns the next
+// outcome ID.
+func validateSelectionNodes(plan string, id int, nodes []Node, children map[Node][]Node, compatible func(target, outcome Type) bool) (int, error) {
+	for _, node := range nodes {
+		if err := validateSelectionNode(plan, id, node, children[node], compatible); err != nil {
 			return 0, err
 		}
 		id += Outcomes(node)
@@ -206,24 +210,30 @@ func validateCheckSelections(plan string, id int, before []Node, reader Node, co
 	return id, nil
 }
 
-// validateSelectionPlaces checks the nodes before a check that has
-// selections: as many as it has, the last of them, each a first or a last
-// that binds the outcome of the selection in its place.
-func validateSelectionPlaces(plan string, ch *Check, before []Node) error {
-	if len(ch.Selections) > len(before) {
-		return fmt.Errorf("plan %s: check %%t%d has %d selections, and %d nodes precede it", plan, ch.Result, len(ch.Selections), len(before))
-	}
-
-	start := len(before) - len(ch.Selections)
-	for j, sel := range ch.Selections {
-		node := before[start+j]
-		switch node.(type) {
+// validateSelectionBindings checks that each direct child in direct matches
+// the allowed node kinds and binds the Outcome named by its SelectionRef.
+// allowLogical permits *First and *Last (for checks); checked *Eval is always
+// permitted.
+func validateSelectionBindings(plan string, owner Node, sels []SelectionRef, direct []Node, allowLogical bool) error {
+	ownerID, _ := result(owner)
+	for j, sel := range sels {
+		node := direct[j]
+		allowed := false
+		switch n := node.(type) {
 		case *First, *Last:
-		default:
-			return fmt.Errorf("plan %s: check %%t%d names %%t%d, and the node in its place is %T, no first or last", plan, ch.Result, sel.Outcome, node)
+			allowed = allowLogical
+		case *Eval:
+			allowed = n.Checked
+		}
+		if !allowed {
+			want := "checked eval"
+			if allowLogical {
+				want = "first, last, or checked eval"
+			}
+			return fmt.Errorf("plan %s: %s %%t%d names %%t%d, and the node in its place is %T, no %s", plan, word(owner), ownerID, sel.Outcome, node, want)
 		}
 		if bound, binds := result(node); !binds || bound != sel.Outcome {
-			return fmt.Errorf("plan %s: check %%t%d names %%t%d, and the %s in its place binds %s", plan, ch.Result, sel.Outcome, word(node), outcomeName(bound, binds))
+			return fmt.Errorf("plan %s: %s %%t%d names %%t%d, and the %s in its place binds %s", plan, word(owner), ownerID, sel.Outcome, word(node), outcomeName(bound, binds))
 		}
 	}
 	return nil
@@ -237,16 +247,16 @@ func outcomeName(id OutcomeID, binds bool) string {
 	return fmt.Sprintf("%%t%d", id)
 }
 
-// validateSelectionNode checks a node that is a check's selection, whose
-// outcome is id: a first or a last, as validateSelectionPlaces holds it to,
-// whose sides follow, and which supplies only unmanaged slots, since the check
-// reads its value and releases nothing of it.
-func validateSelectionNode(plan string, id int, node Node, compatible func(target, outcome Type) bool) error {
+// validateSelectionNode checks a node in selection position whose outcome is
+// id: a first or last (supplying only unmanaged slots, until Step 2b lifts
+// that), or a checked eval (which may supply owned or unmanaged slots).
+func validateSelectionNode(plan string, id int, node Node, direct []Node, compatible func(target, outcome Type) bool) error {
 	switch n := node.(type) {
 	case *First:
 		if err := validateFirst(plan, id, n, compatible); err != nil {
 			return err
 		}
+		return validateSelectionUnmanaged(plan, id, node)
 	case *Last:
 		if err := validateDense(plan, "last", n.Result, id); err != nil {
 			return err
@@ -254,8 +264,24 @@ func validateSelectionNode(plan string, id int, node Node, compatible func(targe
 		if err := validateLast(plan, fmt.Sprintf("last %%t%d", id), id+1, n, false, compatible); err != nil {
 			return err
 		}
+		return validateSelectionUnmanaged(plan, id, node)
+	case *Eval:
+		if err := validateEval(plan, id, n, direct); err != nil {
+			return err
+		}
+		if !n.Checked {
+			return fmt.Errorf("plan %s: eval %%t%d in selection position is not a checked read", plan, id)
+		}
+		return nil
+	default:
+		return fmt.Errorf("plan %s: %T in selection position is no first, last, or checked eval", plan, node)
 	}
+}
 
+// validateSelectionUnmanaged rejects a First or Last selection that supplies
+// heap slots, since Step 2a leaves general heap-valued First/Last check
+// selections for Step 2b.
+func validateSelectionUnmanaged(plan string, id int, node Node) error {
 	for _, src := range slotSources(node, 0) {
 		for s, slot := range src.node.slots() {
 			if slot.Ownership != Unmanaged {
@@ -278,10 +304,10 @@ func (p *AssignPlan) validateTested() error {
 	return nil
 }
 
-// validateCheck checks a check whose outcome is id, after nodes, the nodes of
-// its selections: well-formed slots, at least one, what it reads of those
-// nodes, and a checked bit that matches its operands outside them.
-func validateCheck(plan string, id int, ch *Check, nodes []Node) error {
+// validateCheck checks a check whose outcome is id, with direct, its direct
+// selection nodes: well-formed slots, at least one, what it reads of those
+// nodes, and no un-split checked accesses outside them.
+func validateCheck(plan string, id int, ch *Check, direct []Node) error {
 	if err := validateDense(plan, "check", ch.Result, id); err != nil {
 		return err
 	}
@@ -293,48 +319,88 @@ func validateCheck(plan string, id int, ch *Check, nodes []Node) error {
 	if err := validateSlots(plan, node, ch.Slots); err != nil {
 		return err
 	}
-	if err := validateSelectionRefs(plan, ch, nodes); err != nil {
+	if err := validateCheckSelectionRefs(plan, ch, direct); err != nil {
 		return err
 	}
 	selections := make(map[ast.Expression]bool, len(ch.Selections))
 	for _, sel := range ch.Selections {
 		selections[sel.Expr] = true
 	}
-	return validateAccesses(plan, node, ch.Expr, ch.Checked, selections)
+	return validateNoAccesses(plan, node, ch.Expr, selections)
 }
 
-// validateSelectionRefs checks what a check reads of nodes, the nodes of its
-// selections, which validateSelectionPlaces has found in their places: its
-// selections are the ||s and &&s its operands hold below their operators, in
-// source order, a first for an || and a last for an &&, each with one slot or
-// the check's own. Its work runs only where they yielded, and what it builds
-// there is released nowhere a plan records, so a check with selections holds
-// no heap value.
-func validateSelectionRefs(plan string, ch *Check, nodes []Node) error {
-	held := Selections(ch.Expr)
+// validateCheckSelectionRefs checks what a check reads of direct, its direct
+// selection nodes: its selections are the ||s, &&s, and checked reads its
+// operands hold below their operators, in source order. Each matches its node
+// kind (and exact AST occurrence for a checked eval), with one slot or the
+// check's own. When any selection is a first or last, the check still holds
+// only unmanaged slots (general heap-valued First/Last selections wait for
+// Step 2b); checked-eval selections may feed heap-valued checks.
+func validateCheckSelectionRefs(plan string, ch *Check, direct []Node) error {
+	held := CheckSelections(ch.Expr)
 	if len(held) != len(ch.Selections) {
-		return fmt.Errorf("plan %s: check %%t%d has %d selections, and its operands hold %d ||s and &&s below their operators", plan, ch.Result, len(ch.Selections), len(held))
+		return fmt.Errorf("plan %s: check %%t%d has %d selections, and its operands hold %d selections below their operators", plan, ch.Result, len(ch.Selections), len(held))
 	}
 	if len(held) == 0 {
 		return nil
 	}
 
+	inHeld := make(map[ast.Expression]bool, len(held))
+	for _, expr := range held {
+		inHeld[expr] = true
+	}
+
+	seen := make(map[ast.Expression]bool, len(ch.Selections))
 	for j, sel := range ch.Selections {
-		node := nodes[j]
-		if sel.Expr != held[j] {
-			return fmt.Errorf("plan %s: check %%t%d names %%t%d for %s, where its operands hold %s", plan, ch.Result, sel.Outcome, sel.Expr, held[j])
+		node := direct[j]
+		if !inHeld[sel.Expr] {
+			return fmt.Errorf("plan %s: check %%t%d names %%t%d for %s, which its operands do not hold below their operators", plan, ch.Result, sel.Outcome, sel.Expr)
 		}
-		_, isOr := ast.IsLogicalOr(sel.Expr)
-		if _, isFirst := node.(*First); isOr != isFirst {
-			return fmt.Errorf("plan %s: check %%t%d names %s %%t%d for %s", plan, ch.Result, word(node), sel.Outcome, sel.Expr)
+		if seen[sel.Expr] {
+			return fmt.Errorf("plan %s: check %%t%d names %s twice", plan, ch.Result, sel.Expr)
 		}
+		seen[sel.Expr] = true
+
+		switch {
+		case isRead(sel.Expr):
+			ev, isEval := node.(*Eval)
+			if !isEval || !ev.Checked {
+				return fmt.Errorf("plan %s: check %%t%d names %s %%t%d for %s", plan, ch.Result, word(node), sel.Outcome, sel.Expr)
+			}
+			if ev.Expr != sel.Expr {
+				return fmt.Errorf("plan %s: check %%t%d binds %%t%d to %s, where eval %%t%d evaluates %s", plan, ch.Result, sel.Outcome, sel.Expr, ev.Result, ev.Expr)
+			}
+			if TakesSelection(ch, sel) {
+				if ev.Slots[0].Ownership == Owned && len(ch.Slots) > 1 {
+					return fmt.Errorf("plan %s: check %%t%d repeats owned selection %%t%d across %d slots", plan, ch.Result, ev.Result, len(ch.Slots))
+				}
+				if len(ch.Slots) == 1 && (ch.Slots[0].Ownership != ev.Slots[0].Ownership || ch.Slots[0].Owner != ev.Slots[0].Owner) {
+					return fmt.Errorf("plan %s: check %%t%d takes %%t%d as its left operand with mismatched ownership", plan, ch.Result, ev.Result)
+				}
+			}
+		default:
+			_, isOr := ast.IsLogicalOr(sel.Expr)
+			if _, isFirst := node.(*First); isOr != isFirst {
+				return fmt.Errorf("plan %s: check %%t%d names %s %%t%d for %s", plan, ch.Result, word(node), sel.Outcome, sel.Expr)
+			}
+		}
+
 		if count := SlotCount(node); count != 1 && count != len(ch.Slots) {
 			return fmt.Errorf("plan %s: check %%t%d names %%t%d of %d slots, and has %d", plan, ch.Result, sel.Outcome, count, len(ch.Slots))
 		}
 	}
-	for s, slot := range ch.Slots {
-		if slot.Ownership != Unmanaged {
-			return fmt.Errorf("plan %s: check %%t%d has a selection and its slot %d is not unmanaged", plan, ch.Result, s)
+
+	for j, sel := range ch.Selections {
+		if sel.Expr != held[j] {
+			return fmt.Errorf("plan %s: check %%t%d names %%t%d for %s, where its operands hold %s", plan, ch.Result, sel.Outcome, sel.Expr, held[j])
+		}
+	}
+
+	if HasLogicalSelection(ch.Expr) {
+		for s, slot := range ch.Slots {
+			if slot.Ownership != Unmanaged {
+				return fmt.Errorf("plan %s: check %%t%d has a selection and its slot %d is not unmanaged", plan, ch.Result, s)
+			}
 		}
 	}
 	return nil
@@ -461,10 +527,14 @@ func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideR
 	source, before := side[at], side[:at]
 	sourceID := sideID + sideOutcomes(before)
 	name := sideName(i, sourceID, source)
-	if len(before) > selectionCount(source) {
-		return fmt.Errorf("plan %s: %s of %s holds %d nodes, and only an align, an all or a check names a node before it", plan, name, sel, len(side))
+	roots, children, err := validateRegionTree(plan, side[:at+1])
+	if err != nil {
+		return err
 	}
-	if _, err := validateCheckSelections(plan, sideID, before, source, compatible); err != nil {
+	if len(roots) != 1 {
+		return fmt.Errorf("plan %s: %s of %s holds %d nodes, and only an align, an all, a check or an eval names a node before it", plan, name, sel, len(side))
+	}
+	if _, err := validateSelectionNodes(plan, sideID, before, children, compatible); err != nil {
 		return err
 	}
 
@@ -473,7 +543,7 @@ func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideR
 		if role != pairs {
 			return fmt.Errorf("plan %s: %s of %s ends with an align, and only a side that pairs repeats a slot", plan, name, sel)
 		}
-		got, err := validateAlign(plan, sel, word, i, sourceID, source, before, v, compatible)
+		got, err := validateAlign(plan, sel, word, i, sourceID, source, children[source], v, compatible)
 		if err != nil {
 			return err
 		}
@@ -482,10 +552,10 @@ func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideR
 		if role != folds {
 			return fmt.Errorf("plan %s: %s of %s ends with an all, and only a side before a next in the last a gate takes folds", plan, name, sel)
 		}
-		return validateAll(plan, sel, word, i, sourceID, source, before, v, compatible)
+		return validateAll(plan, sel, word, i, sourceID, source, children[source], v, compatible)
 	}
 
-	got, err := validateSideNode(plan, sel, word, i, sourceID, source, before, false, compatible)
+	got, err := validateSideNode(plan, sel, word, i, sourceID, source, children[source], false, compatible)
 	if err != nil {
 		return err
 	}
@@ -547,12 +617,12 @@ func validateSideSlots(plan, name, sel, word string, got []Type, role sideRole, 
 // a selection of the other kind, whose sides follow; a selection binds id
 // where an align or an all names it, and none where it is the side's value.
 // It returns the node's slot types.
-func validateSideNode(plan, sel, word string, i, id int, node Node, before []Node, binds bool, compatible func(target, outcome Type) bool) ([]Type, error) {
+func validateSideNode(plan, sel, word string, i, id int, node Node, direct []Node, binds bool, compatible func(target, outcome Type) bool) ([]Type, error) {
 	switch n := node.(type) {
 	case *Eval:
-		return slotTypes(n.Slots), validateEval(plan, id, n)
+		return slotTypes(n.Slots), validateEval(plan, id, n, direct)
 	case *Check:
-		return slotTypes(n.Slots), validateCheck(plan, id, n, before)
+		return slotTypes(n.Slots), validateCheck(plan, id, n, direct)
 	case *First:
 		if word == "first" {
 			break
@@ -668,7 +738,7 @@ func ValidatePrint(p *PrintPlan) error {
 		return fmt.Errorf("plan %s has no arguments", p.Label)
 	}
 	for i, ev := range p.Evals {
-		if err := validateEval(p.Label, i, ev); err != nil {
+		if err := validateEval(p.Label, i, ev, nil); err != nil {
 			return err
 		}
 		if ev.MayFail() {
@@ -703,8 +773,11 @@ func validateHead(h Head) error {
 	return nil
 }
 
-// validateEval checks an eval whose outcome is i.
-func validateEval(plan string, i int, ev *Eval) error {
+// validateEval checks an eval whose outcome is i, with direct, its direct
+// selection nodes: well-formed slots, valid checked-eval selections, Checked
+// matching whether Expr is itself a checked read, and no un-split checked
+// accesses outside Selections.
+func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	if ev.Result != OutcomeID(i) {
 		return fmt.Errorf("plan %s: eval %d has result ID %d; IDs must be dense in execution order", plan, i, ev.Result)
 	}
@@ -716,7 +789,54 @@ func validateEval(plan string, i int, ev *Eval) error {
 	if err := validateSlots(plan, node, ev.Slots); err != nil {
 		return err
 	}
-	return validateAccesses(plan, node, ev.Expr, ev.Checked, nil)
+	if len(ev.Selections) != len(direct) {
+		return fmt.Errorf("plan %s: eval %%t%d has %d selections, and %d nodes precede it", plan, ev.Result, len(ev.Selections), len(direct))
+	}
+	if err := validateEvalSelectionRefs(plan, ev, direct); err != nil {
+		return err
+	}
+
+	selections := make(map[ast.Expression]bool, len(ev.Selections))
+	for _, sel := range ev.Selections {
+		selections[sel.Expr] = true
+	}
+	if readExpr, isReadExpr := ev.Expr.(*ast.ArrayRangeExpression); isReadExpr {
+		if !ev.Checked {
+			return fmt.Errorf("plan %s: %s holds a checked access and is not marked checked", plan, node)
+		}
+		if err := validateNoAccesses(plan, node, readExpr.Array, selections); err != nil {
+			return err
+		}
+		return validateNoAccesses(plan, node, readExpr.Range, selections)
+	}
+	if ev.Checked {
+		return fmt.Errorf("plan %s: %s is marked checked and is not a checked read", plan, node)
+	}
+	return validateNoAccesses(plan, node, ev.Expr, selections)
+}
+
+// validateEvalSelectionRefs checks that an eval's selections are the checked
+// reads its expression holds below operators, range bounds, or read operands,
+// in source order, each bound to the checked eval evaluating that exact AST
+// occurrence.
+func validateEvalSelectionRefs(plan string, ev *Eval, direct []Node) error {
+	held := EvalSelections(ev.Expr)
+	if len(held) != len(ev.Selections) {
+		return fmt.Errorf("plan %s: eval %%t%d has %d selections, and its expression holds %d checked reads", plan, ev.Result, len(ev.Selections), len(held))
+	}
+	for j, sel := range ev.Selections {
+		if sel.Expr != held[j] {
+			return fmt.Errorf("plan %s: eval %%t%d names %%t%d for %s, where its expression holds %s", plan, ev.Result, sel.Outcome, sel.Expr, held[j])
+		}
+		selEval := direct[j].(*Eval)
+		if selEval.Expr != sel.Expr {
+			return fmt.Errorf("plan %s: eval %%t%d binds %%t%d to %s, where eval %%t%d evaluates %s", plan, ev.Result, sel.Outcome, sel.Expr, selEval.Result, selEval.Expr)
+		}
+		if len(selEval.Slots) != 1 {
+			return fmt.Errorf("plan %s: eval %%t%d names %%t%d of %d slots, and a checked read has 1", plan, ev.Result, sel.Outcome, len(selEval.Slots))
+		}
+	}
+	return nil
 }
 
 // validateSlots checks the slots of node, an eval or a check named as an
@@ -742,23 +862,17 @@ func validateSlots(plan, node string, slots []Slot) error {
 	return nil
 }
 
-// validateAccesses checks plan §14.15: a node, an eval or a check, is marked
-// checked exactly where it holds a checked access outside selections, the
-// operand subtrees of a check's selections, which check their own, so that
-// every one runs under its node's guard. A literal cell resolves a failed
-// access itself, a scope no plan node records.
-func validateAccesses(plan, node string, expr ast.Expression, checked bool, selections map[ast.Expression]bool) error {
+// validateNoAccesses checks plan §14.15 & §14.25: expr holds no checked access
+// outside selections (every checked access must be its own checked eval), and
+// none in a literal cell, a scope no plan node records.
+func validateNoAccesses(plan, node string, expr ast.Expression, selections map[ast.Expression]bool) error {
 	outcome, cell := checkedAccesses(expr, false, selections)
 	if cell > 0 {
 		return fmt.Errorf("plan %s: %s holds a checked access in a literal cell, a scope no plan node records", plan, node)
 	}
-	if outcome > 0 && !checked {
-		return fmt.Errorf("plan %s: %s holds a checked access and is not marked checked", plan, node)
+	if outcome > 0 {
+		return fmt.Errorf("plan %s: %s holds an un-split checked access", plan, node)
 	}
-	if outcome == 0 && checked {
-		return fmt.Errorf("plan %s: %s is marked checked and holds no checked access", plan, node)
-	}
-
 	return nil
 }
 
@@ -972,7 +1086,7 @@ func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 				needDiscardDrop[src.ref] = true
 				continue
 			}
-			if src.node.MayFail() {
+			if _, isCheck := src.node.(*Check); isCheck {
 				needSkipDrop[src.ref] = true
 			}
 			if unneeded(src, partial) {
@@ -983,6 +1097,47 @@ func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 	for owner, n := range taken {
 		if n > 1 {
 			return fmt.Errorf("plan %s: %s's old value is taken by %d targets", p.Label, owner, n)
+		}
+	}
+
+	wantRead, wantExit := p.selectionReleases()
+	needReadDrop := make(map[OutcomeRef]bool, len(wantRead))
+	for _, ref := range wantRead {
+		needReadDrop[ref] = true
+	}
+	droppedRead := make(map[OutcomeRef]bool, len(p.Read))
+	for _, ref := range p.Read {
+		if !needReadDrop[ref] {
+			return fmt.Errorf("plan %s: read-drop of %%t%d slot %d, which is not a non-taken owned selection", p.Label, ref.Outcome, ref.Slot)
+		}
+		if droppedRead[ref] {
+			return fmt.Errorf("plan %s: read selection %%t%d slot %d dropped twice", p.Label, ref.Outcome, ref.Slot)
+		}
+		droppedRead[ref] = true
+	}
+	for ref := range needReadDrop {
+		if !droppedRead[ref] {
+			return fmt.Errorf("plan %s: owned selection %%t%d slot %d is never released after its reader", p.Label, ref.Outcome, ref.Slot)
+		}
+	}
+
+	needExitDrop := make(map[ExitDrop]bool, len(wantExit))
+	for _, d := range wantExit {
+		needExitDrop[d] = true
+	}
+	droppedExit := make(map[ExitDrop]bool, len(p.Exit))
+	for _, d := range p.Exit {
+		if !needExitDrop[d] {
+			return fmt.Errorf("plan %s: exit-drop of %%t%d slot %d after %%t%d, where it is not live on that failing exit", p.Label, d.Outcome.Outcome, d.Outcome.Slot, d.After)
+		}
+		if droppedExit[d] {
+			return fmt.Errorf("plan %s: exit-drop of %%t%d slot %d after %%t%d dropped twice", p.Label, d.Outcome.Outcome, d.Outcome.Slot, d.After)
+		}
+		droppedExit[d] = true
+	}
+	for d := range needExitDrop {
+		if !droppedExit[d] {
+			return fmt.Errorf("plan %s: live owned selection %%t%d slot %d is never released on %%t%d's failure exit", p.Label, d.Outcome.Outcome, d.Outcome.Slot, d.After)
 		}
 	}
 
