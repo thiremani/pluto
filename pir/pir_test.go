@@ -1874,11 +1874,15 @@ func TestValidateGateRejects(t *testing.T) {
 			p.Execute = []Node{&Eval{Result: 0, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}}, &Gate{Cond: 0, Body: p.Gate().Body}}
 		}, "eval %t0 holds a checked access and is not marked checked"},
 		{"GateEvalSecondSlotNeverReleased", func(p *AssignPlan) {
-			p.Execute = []Node{&Eval{Result: 0, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str), ownedSlot(str)}, Checked: true}, &Gate{Cond: 0, Body: p.Gate().Body}}
-			p.Gate().Body[0].(*Eval).Result = 1
-			p.Commit[0].Outcome.Outcome = 1
-			p.Tested = []OutcomeRef{{Outcome: 0, Slot: 0}}
-		}, "owned outcome %t0 slot 1, which is only tested, is never released"},
+			r9 := read("sarr", 9)
+			p.Execute = []Node{
+				&Eval{Result: 0, Expr: r9, Slots: []Slot{ownedSlot(str)}, Checked: true},
+				&Eval{Result: 1, Expr: concat(call("PairStr", intLit(1), intLit(2)), r9), Slots: []Slot{ownedSlot(str), ownedSlot(str)}, Selections: []SelectionRef{{Expr: r9, Outcome: 0}}},
+				&Gate{Cond: 1, Body: p.Gate().Body},
+			}
+			p.Read = []OutcomeRef{{Outcome: 0}}
+			p.Tested = []OutcomeRef{{Outcome: 1, Slot: 0}}
+		}, "owned outcome %t1 slot 1, which is only tested, is never released"},
 		{"GateInsideGate", func(p *AssignPlan) { p.Gate().Body = []Node{&Gate{Cond: 1, Body: p.Gate().Body}} }, "unknown execute node *pir.Gate"},
 		{"EmptyRegion", func(p *AssignPlan) { p.Gate().Body = nil }, "gate admits an empty region"},
 		{"GateTakesAnotherOutcome", func(p *AssignPlan) { p.Gate().Cond = 2 }, "gate takes %t2 where its condition binds %t1"},
@@ -1981,13 +1985,21 @@ func TestValidateLastRejects(t *testing.T) {
 			lastAt(p, 0).Sides[1][0].(*Eval).Result = 2
 		}, "eval %t1 is only tested and cannot fail, so it decides nothing"},
 		{"TestedEvalWithTwoSlots", lastValuePlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[0] = []Node{&Eval{Result: 1, Expr: read("sarr", 1), Slots: []Slot{ownedSlot(str), ownedSlot(str)}, Checked: true}}
-		}, "side %t1 of last %t0 has 2 slots"},
+			r1 := read("sarr", 1)
+			lastAt(p, 0).Sides[0] = []Node{
+				&Eval{Result: 1, Expr: r1, Slots: []Slot{ownedSlot(str)}, Checked: true},
+				&Eval{Result: 2, Expr: concat(call("PairStr", intLit(1), intLit(2)), r1), Slots: []Slot{ownedSlot(str), ownedSlot(str)}, Selections: []SelectionRef{{Expr: r1, Outcome: 1}}},
+			}
+		}, "side %t2 of last %t0 has 2 slots"},
 		{"SideIsNoCheckEvalOrFirst", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides[0] = []Node{&Gate{}} }, "side 1 of last %t0 is *pir.Gate, which is no check, eval or first"},
 		{"FinalEvalUnvalidated", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides[1][0].(*Eval).Checked = false }, "eval %t3 holds a checked access and is not marked checked"},
 		{"FinalEvalWithTwoSlots", lastValuePlan, func(p *AssignPlan) {
-			lastAt(p, 0).Sides[1][0].(*Eval).Slots = []Slot{ownedSlot(str), ownedSlot(str)}
-		}, "side %t3 of last %t0 has 2 slots"},
+			r9 := read("sarr", 9)
+			lastAt(p, 0).Sides[1] = []Node{
+				&Eval{Result: 3, Expr: r9, Slots: []Slot{ownedSlot(str)}, Checked: true},
+				&Eval{Result: 4, Expr: concat(call("PairStr", intLit(1), intLit(2)), r9), Slots: []Slot{ownedSlot(str), ownedSlot(str)}, Selections: []SelectionRef{{Expr: r9, Outcome: 3}}},
+			}
+		}, "side %t4 of last %t0 has 2 slots"},
 		{"FinalEvalOfAnotherType", lastValuePlan, func(p *AssignPlan) { lastAt(p, 0).Sides[1][0].(*Eval).Slots[0].Type = testType("I64") }, "side %t3 of type I64 does not fit last %t0 of type Str"},
 		{"MappedSide", lastValuePlan, func(p *AssignPlan) { p.Commit[0].Outcome.Outcome = 3 }, "commit references %t3, which sits inside last %t0, whose outcome a mapping takes instead"},
 		{"SlotOutOfRange", lastValuePlan, func(p *AssignPlan) { p.Commit[0].Outcome.Slot = 1 }, "commit references %t0 slot 1 out of range"},
@@ -2853,6 +2865,17 @@ func TestValidateSelectionsRejects(t *testing.T) {
 			ch := p.Execute[1].(*Check)
 			ch.Expr, ch.Selections[0].Expr = greater(and, intLit(3)), and
 		}, "check %t3 names first %t0 for ((a > 9) && 4)"},
+		{"EvalSelectionForAnAnd", checkSelectionGatePlan, func(p *AssignPlan) {
+			and := logicalAnd(greater(ident("a"), intLit(9)), intLit(4))
+			ch := p.Execute[1].(*Check)
+			ch.Result, ch.Expr, ch.Selections = 1, greater(and, intLit(3)), []SelectionRef{{Expr: and, Outcome: 0}}
+			p.Execute = []Node{
+				&Eval{Result: 0, Expr: read("arr", 0), Slots: i64Slots(1), Checked: true},
+				ch,
+				&Gate{Cond: 1, Body: []Node{&Eval{Result: 2, Expr: intLit(7), Slots: i64Slots(1)}}},
+			}
+			p.Commit[0].Outcome.Outcome = 2
+		}, "check %t1 names eval %t0 for ((a > 9) && 4)"},
 		{"MapsASelection", checkSelectionTestedPlan, func(p *AssignPlan) {
 			p.Commit[0].Outcome.Outcome = 0
 		}, "commit references unknown outcome %t0"},
@@ -2897,6 +2920,15 @@ func TestValidateSelectionsRejects(t *testing.T) {
 			p.Execute = []Node{ev}
 			p.Commit[0].Outcome.Outcome = 0
 		}, "eval %t0 has 0 selections, and its expression holds 2 checked reads"},
+		{"CheckedReadOfTwoSlots", divideTwoReadsPlan, func(p *AssignPlan) {
+			ev := p.Execute[0].(*Eval)
+			ev.Slots = i64Slots(2)
+			p.Execute = []Node{ev}
+			p.Commit = []Mapping{
+				{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 0}, OnSkip: KeepOnSkip, Transfers: []Transfer{Store}},
+				{Target: local("y", i64), Outcome: OutcomeRef{Outcome: 0, Slot: 1}, OnSkip: KeepOnSkip, Transfers: []Transfer{Store}},
+			}
+		}, "eval %t0 has 2 slots, and a checked read has 1"},
 		{"EvalSelectionIsFirst", checkSelectionGatePlan, func(p *AssignPlan) {
 			or := p.Execute[1].(*Check).Selections[0].Expr
 			p.Execute = []Node{

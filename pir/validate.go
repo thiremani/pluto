@@ -381,7 +381,9 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node) error {
 			}
 		default:
 			_, isOr := ast.IsLogicalOr(sel.Expr)
-			if _, isFirst := node.(*First); isOr != isFirst {
+			_, isFirst := node.(*First)
+			_, isLast := node.(*Last)
+			if (isOr && !isFirst) || (!isOr && !isLast) {
 				return fmt.Errorf("plan %s: check %%t%d names %s %%t%d for %s", plan, ch.Result, word(node), sel.Outcome, sel.Expr)
 			}
 		}
@@ -787,8 +789,8 @@ func validateHead(h Head) error {
 
 // validateEval checks an eval whose outcome is i, with direct, its direct
 // selection nodes: well-formed slots, valid checked-eval selections, Checked
-// matching whether Expr is itself a checked read, and no un-split checked
-// accesses outside Selections.
+// matching whether Expr is itself a checked read, one slot for a checked read,
+// and no un-split checked accesses outside Selections.
 func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	if ev.Result != OutcomeID(i) {
 		return fmt.Errorf("plan %s: eval %d has result ID %d; IDs must be dense in execution order", plan, i, ev.Result)
@@ -815,6 +817,9 @@ func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	if readExpr, isReadExpr := ev.Expr.(*ast.ArrayRangeExpression); isReadExpr {
 		if !ev.Checked {
 			return fmt.Errorf("plan %s: %s holds a checked access and is not marked checked", plan, node)
+		}
+		if len(ev.Slots) != 1 {
+			return fmt.Errorf("plan %s: %s has %d slots, and a checked read has 1", plan, node, len(ev.Slots))
 		}
 		if err := validateNoAccesses(plan, node, readExpr.Array, selections); err != nil {
 			return err
@@ -843,9 +848,6 @@ func validateEvalSelectionRefs(plan string, ev *Eval, direct []Node) error {
 		selEval := direct[j].(*Eval)
 		if selEval.Expr != sel.Expr {
 			return fmt.Errorf("plan %s: eval %%t%d binds %%t%d to %s, where eval %%t%d evaluates %s", plan, ev.Result, sel.Outcome, sel.Expr, selEval.Result, selEval.Expr)
-		}
-		if len(selEval.Slots) != 1 {
-			return fmt.Errorf("plan %s: eval %%t%d names %%t%d of %d slots, and a checked read has 1", plan, ev.Result, sel.Outcome, len(selEval.Slots))
 		}
 	}
 	return nil
