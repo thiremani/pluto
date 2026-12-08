@@ -860,10 +860,6 @@ func firstAt(p *AssignPlan, i int) *First { return p.Execute[i].(*First) }
 // eval.
 func sideEvalAt(p *AssignPlan, i, j int) *Eval { return firstAt(p, i).Sides[j][0].(*Eval) }
 
-// sideCheckAt is side j of the first that is node i of p's execute region, a
-// check.
-func sideCheckAt(p *AssignPlan, i, j int) *Check { return firstAt(p, i).Sides[j][0].(*Check) }
-
 // sideLastAt is side j of the first that is node i of p's execute region, a
 // last.
 func sideLastAt(p *AssignPlan, i, j int) *Last { return firstAt(p, i).Sides[j][0].(*Last) }
