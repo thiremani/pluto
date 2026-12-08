@@ -807,7 +807,9 @@ check that fails before that reader runs, and not at all where a mapping
 takes it. After a node come its own releases (a failed check's, the unneeded
 slots', then what it only tested), then the reads it consumed, innermost
 first, then, where it failed, the earlier reads whose reader it kept from
-running. What the commit decides
+running, as the lowering frees them: the nearest reader's first, and of each
+reader's, the one a comparison takes, then the rest newest first. What the
+commit decides
 prints in a `release` block after `commit`: a discard's value, whose `_`
 mapping is in `commit`, and a replaced target's old value, which can be
 freed only once every mapping of the simultaneous group has landed, since a
@@ -2729,8 +2731,9 @@ going as `logical_ops`' `ChecksFirstDivideSkip`; the stop test keeps each
 with its read in bounds, where the zero divisor still stops. Pinned by
 `TestPlanGoldenChecksFirst`, `TestPlanCheckedConcatFallbackIR`,
 `TestPlanMatrixReadStagingIR`, `TestPlanMixedSlotCheckReadIR`,
-`TestPlanNestedReadReusesSelectionIR` and
-`TestPlanLastReleasesFinalSideWhereItRan`, on hand-built plans by `pir`'s
+`TestPlanNestedReadReusesSelectionIR`,
+`TestPlanLastReleasesFinalSideWhereItRan` and
+`TestPlanExitDropsFollowLoweringIR`, on hand-built plans by `pir`'s
 `TestRenderChecksFirst`, and at run time, with leak checks, by
 `cond/logical_ops`' checks-first blocks, `ChecksFirstDivideSkip` to
 `ChecksFirstCmpPass`. The stop test's `read_beside_a_later_check` and

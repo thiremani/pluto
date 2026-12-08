@@ -1133,23 +1133,23 @@ func (p *AssignPlan) validateReleases(replaced map[string]bool) error {
 		}
 	}
 
-	needExitDrop := make(map[ExitDrop]bool, len(wantExit))
-	for _, d := range wantExit {
-		needExitDrop[d] = true
+	needExitDrop := make(map[OutcomeRef]bool, len(wantExit))
+	for _, ref := range wantExit {
+		needExitDrop[ref] = true
 	}
-	droppedExit := make(map[ExitDrop]bool, len(p.Exit))
-	for _, d := range p.Exit {
-		if !needExitDrop[d] {
-			return fmt.Errorf("plan %s: exit-drop of %%t%d slot %d after %%t%d, where it is not live on that failing exit", p.Label, d.Outcome.Outcome, d.Outcome.Slot, d.After)
+	droppedExit := make(map[OutcomeRef]bool, len(p.Exit))
+	for _, ref := range p.Exit {
+		if !needExitDrop[ref] {
+			return fmt.Errorf("plan %s: exit-drop of %%t%d slot %d, which no later selection's failure exit leaves live", p.Label, ref.Outcome, ref.Slot)
 		}
-		if droppedExit[d] {
-			return fmt.Errorf("plan %s: exit-drop of %%t%d slot %d after %%t%d dropped twice", p.Label, d.Outcome.Outcome, d.Outcome.Slot, d.After)
+		if droppedExit[ref] {
+			return fmt.Errorf("plan %s: exit-drop of %%t%d slot %d dropped twice", p.Label, ref.Outcome, ref.Slot)
 		}
-		droppedExit[d] = true
+		droppedExit[ref] = true
 	}
-	for d := range needExitDrop {
-		if !droppedExit[d] {
-			return fmt.Errorf("plan %s: live owned selection %%t%d slot %d is never released on %%t%d's failure exit", p.Label, d.Outcome.Outcome, d.Outcome.Slot, d.After)
+	for ref := range needExitDrop {
+		if !droppedExit[ref] {
+			return fmt.Errorf("plan %s: live owned selection %%t%d slot %d is never released on a later selection's failure exit", p.Label, ref.Outcome, ref.Slot)
 		}
 	}
 

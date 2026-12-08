@@ -1079,19 +1079,14 @@ func TestElaborate(t *testing.T) {
 		{"a two-read check takes its left read, drops it on right OOB, and drops its right read after comparing", twoReadCheckFallbackPlan(),
 			[][]Transfer{{Move, Copy}}, Releases{
 				Read:     []OutcomeRef{{Outcome: 2}},
-				Exit:     []ExitDrop{{Outcome: OutcomeRef{Outcome: 1}, After: 2}},
+				Exit:     []OutcomeRef{{Outcome: 1}},
 				Skipped:  []OutcomeRef{{Outcome: 3}},
 				Replaced: []string{"s"},
 			}},
 		{"nested owned selections drop live earlier reads on every failing exit in the subtree", mixedNestedReadsPlan(),
 			[][]Transfer{{Move}}, Releases{
-				Read: []OutcomeRef{{Outcome: 1}, {Outcome: 0}, {Outcome: 3}},
-				Exit: []ExitDrop{
-					{Outcome: OutcomeRef{Outcome: 1}, After: 2},
-					{Outcome: OutcomeRef{Outcome: 0}, After: 1},
-					{Outcome: OutcomeRef{Outcome: 0}, After: 2},
-					{Outcome: OutcomeRef{Outcome: 0}, After: 3},
-				},
+				Read:     []OutcomeRef{{Outcome: 1}, {Outcome: 0}, {Outcome: 3}},
+				Exit:     []OutcomeRef{{Outcome: 1}, {Outcome: 0}},
 				Replaced: []string{"s"},
 			}},
 		{"a borrow under a last takes nothing: its checks may fail", &AssignPlan{
@@ -2945,13 +2940,13 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		}, "read selection %t1 slot 0 dropped twice"},
 		{"MissingExitDrop", twoReadCheckFallbackPlan, func(p *AssignPlan) {
 			p.Exit = nil
-		}, "live owned selection %t1 slot 0 is never released on %t2's failure exit"},
+		}, "live owned selection %t1 slot 0 is never released on a later selection's failure exit"},
 		{"ExtraExitDrop", checkedConcatFallbackPlan, func(p *AssignPlan) {
-			p.Exit = []ExitDrop{{Outcome: OutcomeRef{Outcome: 1}, After: 2}}
-		}, "exit-drop of %t1 slot 0 after %t2, where it is not live on that failing exit"},
+			p.Exit = []OutcomeRef{{Outcome: 1}}
+		}, "exit-drop of %t1 slot 0, which no later selection's failure exit leaves live"},
 		{"DuplicateExitDrop", twoReadCheckFallbackPlan, func(p *AssignPlan) {
 			p.Exit = append(p.Exit, p.Exit[0])
-		}, "exit-drop of %t1 slot 0 after %t2 dropped twice"},
+		}, "exit-drop of %t1 slot 0 dropped twice"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

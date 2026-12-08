@@ -602,20 +602,13 @@ type Mapping struct {
 	OnSkip    SkipPolicy
 }
 
-// ExitDrop records an owned selection released on the failure exit of a later
-// failing check After before the selection's reader runs (plan §12).
-type ExitDrop struct {
-	Outcome OutcomeRef
-	After   OutcomeID
-}
-
 // Releases are what a plan frees, derived by Elaborate (plan §8, §12). Inline
 // drops (Read, Exit, Tested, Skipped, Unneeded) run where their values die on
 // each path; commit-decided drops (Discarded, Replaced) run in the release
 // block after commit.
 type Releases struct {
 	Read      []OutcomeRef // an owned selection its reader only reads, released right after the reader runs
-	Exit      []ExitDrop   // an owned selection released on the failure exit of a later failing check before its reader runs
+	Exit      []OutcomeRef // an owned selection a later selection of its reader may fail beside, released on each such failure's exit
 	Tested    []OutcomeRef // an owned outcome nothing takes, which an eval or a check that is only tested built, released once it ran
 	Skipped   []OutcomeRef // what a check built before it failed, which its binding never took, released only where it failed
 	Unneeded  []OutcomeRef // a slot an eval or a check built with its others, which its context did not need, released where the node ran and the slot did not
@@ -768,16 +761,18 @@ func regionChildren(region []Node) (roots []Node, children map[Node][]Node, bad 
 
 // selectionReleases derives the Read and Exit drops for owned selections across
 // every region of the plan, in deterministic execution order.
-func (p *AssignPlan) selectionReleases() (read []OutcomeRef, exit []ExitDrop) {
+func (p *AssignPlan) selectionReleases() (read, exit []OutcomeRef) {
 	appendRegionSelectionDrops(p.Execute, &read, &exit)
 	return read, exit
 }
 
 // appendRegionSelectionDrops walks region (and any nested gate or selection
-// side regions) and records Read drops for non-taken owned selections and Exit
-// drops for live owned selections when a later failing selection fails before
-// their reader runs.
-func appendRegionSelectionDrops(region []Node, read *[]OutcomeRef, exit *[]ExitDrop) {
+// side regions) and records a Read drop for each non-taken owned selection and
+// an Exit drop for each owned selection that a later selection of its reader
+// may fail beside, keeping the reader from running. A selection's own MayFail
+// covers its subtree: only evals with selections and checks read selections,
+// and both may fail.
+func appendRegionSelectionDrops(region []Node, read, exit *[]OutcomeRef) {
 	_, children, _, _ := regionChildren(region)
 	for _, node := range region {
 		for _, side := range sidesOf(node) {
@@ -787,43 +782,87 @@ func appendRegionSelectionDrops(region []Node, read *[]OutcomeRef, exit *[]ExitD
 			appendRegionSelectionDrops(gate.Body, read, exit)
 		}
 		direct := children[node]
-		if len(direct) == 0 {
-			continue
+		lastFailing := -1
+		for j, selNode := range direct {
+			if out, isOutcome := selNode.(Outcome); isOutcome && out.MayFail() {
+				lastFailing = j
+			}
 		}
 		sels := SelectionsOf(node)
-		var live []OutcomeRef
 		for j, selNode := range direct {
-			if len(live) > 0 {
-				appendSubtreeExitDrops(selNode, children, live, exit)
-			}
-			if ev, isEval := selNode.(*Eval); isEval {
-				for s, slot := range ev.Slots {
-					if slot.Ownership != Owned {
-						continue
-					}
-					ref := OutcomeRef{Outcome: ev.Result, Slot: s}
-					live = append(live, ref)
-					if !TakesSelection(node, sels[j]) {
-						*read = append(*read, ref)
-					}
+			for _, ref := range ownedSlots(selNode) {
+				if !TakesSelection(node, sels[j]) {
+					*read = append(*read, ref)
+				}
+				if j < lastFailing {
+					*exit = append(*exit, ref)
 				}
 			}
 		}
 	}
 }
 
-// appendSubtreeExitDrops records an ExitDrop for each ref in live after every
-// failing node in selNode's same-region selection subtree, in execution order.
-func appendSubtreeExitDrops(selNode Node, children map[Node][]Node, live []OutcomeRef, exit *[]ExitDrop) {
-	for _, child := range children[selNode] {
-		appendSubtreeExitDrops(child, children, live, exit)
+// ownedSlots returns the owned slots of a selection: an eval's, since a first
+// or a last a selection names holds no heap value.
+func ownedSlots(sel Node) []OutcomeRef {
+	ev, isEval := sel.(*Eval)
+	if !isEval {
+		return nil
 	}
-	if out, isOutcome := selNode.(Outcome); isOutcome && out.MayFail() {
-		id, _ := result(selNode)
-		for _, ref := range live {
-			*exit = append(*exit, ExitDrop{Outcome: ref, After: id})
+	var refs []OutcomeRef
+	for s, slot := range ev.Slots {
+		if slot.Ownership == Owned {
+			refs = append(refs, OutcomeRef{Outcome: ev.Result, Slot: s})
 		}
 	}
+	return refs
+}
+
+// exitReleases returns the Exit drops node's failure runs, in the order the
+// lowering frees them: for each reader the failure keeps from running,
+// innermost first, the owned selections it read before the failing one, the
+// one it takes first and the rest newest first. children and readers give the
+// region's selection tree.
+func (p *AssignPlan) exitReleases(node Node, children map[Node][]Node, readers map[Node]Node) []OutcomeRef {
+	var refs []OutcomeRef
+	for sel, reader := node, readers[node]; reader != nil; sel, reader = reader, readers[reader] {
+		direct := children[reader]
+		earlier := direct[:slices.Index(direct, sel)]
+		sels := SelectionsOf(reader)
+		for j, selNode := range earlier {
+			if TakesSelection(reader, sels[j]) {
+				refs = p.appendExitDrops(refs, selNode)
+			}
+		}
+		for j := len(earlier) - 1; j >= 0; j-- {
+			if !TakesSelection(reader, sels[j]) {
+				refs = p.appendExitDrops(refs, earlier[j])
+			}
+		}
+	}
+	return refs
+}
+
+// appendExitDrops appends the owned slots of sel that p's Exit drops list.
+func (p *AssignPlan) appendExitDrops(refs []OutcomeRef, sel Node) []OutcomeRef {
+	for _, ref := range ownedSlots(sel) {
+		if slices.Contains(p.Exit, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
+// selectionReaders maps each selection of a region's selection tree to the
+// node that reads it.
+func selectionReaders(children map[Node][]Node) map[Node]Node {
+	readers := make(map[Node]Node)
+	for reader, direct := range children {
+		for _, sel := range direct {
+			readers[sel] = reader
+		}
+	}
+	return readers
 }
 
 // source is one node a mapping can take its value from, and the slot it

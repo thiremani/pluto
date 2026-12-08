@@ -3573,6 +3573,85 @@ mx, my`)
 	require.Contains(t, ir, "skip_free_if", "failed slot must be released inline")
 }
 
+// Plan §12: where a read fails, the reads before it that its reader leaves
+// unread are freed in the order the expanded plan prints their drops after it,
+// a comparison's taken left operand first and the rest newest first.
+func TestPlanExitDropsFollowLoweringIR(t *testing.T) {
+	ctx := llvm.NewContext()
+	defer ctx.Dispose()
+
+	cases := []struct {
+		stmt string
+		want []string
+	}{
+		{`s = a[0] ⊕ a[1] ⊕ a[9]`, []string{"%t1", "%t0"}},
+		{`s = a[0] > (a[1] ⊕ a[2] ⊕ a[9])`, []string{"%t0", "%t2", "%t1"}},
+	}
+	for i, tc := range cases {
+		sc := compileScript(t, ctx, fmt.Sprintf("planExitDrops%d", i), "", `a = ["x" "y" "z"]
+s = "old" ⊕ "!"
+`+tc.stmt+`
+s`)
+		plans := assignPlans(sc.Compiler.Plans[0])
+		plan := plans[len(plans)-1]
+		require.Equal(t, tc.stmt, plan.Source)
+		rendered := plan.Render(true)
+		_, afterRead, found := strings.Cut(rendered, "a[9] [on-oob=skip]\n")
+		require.True(t, found, "no read of a[9] in\n%s", rendered)
+		var printed []string
+		for _, line := range strings.Split(afterRead, "\n") {
+			ref, isDrop := strings.CutPrefix(strings.TrimSpace(line), "drop ")
+			if !isDrop {
+				break
+			}
+			printed = append(printed, strings.TrimSuffix(ref, " [on-skip]"))
+		}
+		require.Equal(t, tc.want, printed, "drops printed after a[9] in\n%s", rendered)
+
+		ir := sc.Compiler.GenerateIR()
+		reads := regexp.MustCompile(`(%t\d+) = eval owned Str a\[\d\]`).FindAllStringSubmatch(rendered, -1)
+		loads := regexp.MustCompile(`(%_load\d*) = load ptr, ptr %arr_get\.mem`).FindAllStringSubmatch(ir, -1)
+		require.Len(t, loads, len(reads), "one load per read in\n%s", ir)
+		readOf := make(map[string]string, len(loads))
+		for k, load := range loads {
+			readOf[load[1]] = reads[k][1]
+		}
+		bits := regexp.MustCompile(`(%idx_in_bounds\d*) = icmp`).FindAllStringSubmatch(ir, -1)
+		lastReadFails := irFalsePath(t, ir, bits[len(bits)-1][1])
+		var freed []string
+		for _, free := range regexp.MustCompile(`call void @free\(ptr (%[\w.]+)\)`).FindAllStringSubmatch(lastReadFails, -1) {
+			freed = append(freed, readOf[free[1]])
+		}
+		require.Equal(t, tc.want, freed, "frees where a[9] fails in\n%s", ir)
+	}
+}
+
+// irFalsePath returns the instructions run where cond is false: from the false
+// edge of the first branch on cond in ir, following each unconditional branch
+// and each later branch on cond by its false edge, through the first block
+// that branches on anything else.
+func irFalsePath(t *testing.T, ir, cond string) string {
+	t.Helper()
+	onCond := `br i1 ` + regexp.QuoteMeta(cond) + `, label %[\w.]+, label %([\w.]+)`
+	jump := regexp.MustCompile(`br label %([\w.]+)`)
+	condJump := regexp.MustCompile(onCond)
+
+	var path strings.Builder
+	label := irCapture(t, ir, onCond)
+	for {
+		block := irBlock(ir, label)
+		path.WriteString(block)
+		next := jump.FindStringSubmatch(block)
+		if next == nil {
+			next = condJump.FindStringSubmatch(block)
+		}
+		if next == nil {
+			return path.String()
+		}
+		label = next[1]
+	}
+}
+
 // irCapture returns what the one group of pattern captures at its first match
 // in text.
 func irCapture(t *testing.T, text, pattern string) string {
