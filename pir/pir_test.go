@@ -2911,12 +2911,12 @@ func TestValidateSelectionsRejects(t *testing.T) {
 			p.Commit[0].Outcome.Outcome = 3
 		}, "eval %t3 names %t0, and the node in its place is *pir.First, no checked eval"},
 		{"CheckSelectionsWrongOrder", checkSelectionGatePlan, func(p *AssignPlan) {
-			// The || named before the read its operands hold first.
+			// Non-failing || placed before failing checked read in Check.Selections.
 			or := p.Execute[1].(*Check).Selections[0].Expr
 			ra := read("arr", 0)
 			ch := p.Execute[1].(*Check)
 			ch.Result = 4
-			ch.Expr = greater(plus(ra, or), intLit(3))
+			ch.Expr = greater(plus(or, ra), intLit(3))
 			ch.Selections = []SelectionRef{{Expr: or, Outcome: 0}, {Expr: ra, Outcome: 3}}
 			p.Execute = []Node{
 				p.Execute[0],
@@ -2925,7 +2925,7 @@ func TestValidateSelectionsRejects(t *testing.T) {
 				&Gate{Cond: 4, Body: []Node{&Eval{Result: 5, Expr: intLit(7), Slots: i64Slots(1)}}},
 			}
 			p.Commit[0].Outcome.Outcome = 5
-		}, "check %t4 names %t0 for ((a > 9) || 4), where its operands hold arr[0]"},
+		}, "check %t4 names %t0 for ((a > 9) || 4), where failing-first order requires arr[0]"},
 		{"CheckBareLeftOwnershipMismatch", firstCheckPlan, func(p *AssignPlan) {
 			firstAt(p, 0).Sides[0][1].(*Check).Slots[0] = unmanagedSlot(str)
 		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},

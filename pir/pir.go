@@ -67,6 +67,13 @@ type Eval struct {
 // read of its own, or one whose selections can fail.
 func (ev *Eval) MayFail() bool { return ev.Checked || len(ev.Selections) > 0 }
 
+// EvalMayFail reports whether an eval of expr can fail, as MayFail says of a
+// valid one, whose Checked and Selections the validator holds to expr: expr is
+// a checked read or holds one.
+func EvalMayFail(expr ast.Expression) bool {
+	return isRead(expr) || len(EvalSelections(expr)) > 0
+}
+
 // First is an || (plan §4), in value position or over a gate's conditions:
 // each slot takes the first side that yields it, a side after the first
 // running for the needed slots still empty. A side is a region whose last
@@ -147,10 +154,10 @@ func sourceIndex(side []Node) int {
 // A mapping takes the outcome as a value; where none does, it is only tested.
 //
 // Each ||, &&, or checked read in an operand, below its operators, is one of
-// the check's selections. They run just before the check in its region, in
-// source order, each only for the slots the ones before it yielded, and the
-// check's operands read their values where they spell them, so a slot yields
-// only where every one of them yielded it.
+// the check's selections: failing checks run first in source order, then
+// non-failing || selections in source order, each only for the slots the ones
+// before it yielded, and the check's operands read their values where they
+// spell them, so a slot yields only where every one of them yielded it.
 type Check struct {
 	Result     OutcomeID
 	Expr       *ast.InfixExpression

@@ -234,3 +234,6 @@ called pair 3 1
 MixedSlotPass: k1! s1!
 called pair 3 2
 MixedSlotFail: k1! s1!
+ChecksFirstCmpSilent: 7
+called 3
+ChecksFirstCmpPass: 4

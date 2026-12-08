@@ -383,6 +383,23 @@ func (c *Compiler) planNodeEligible(expr ast.Expression) bool {
 	return true
 }
 
+// exprMayFail reports whether the node buildNode plans expr as can fail to
+// yield, as its pir.Outcome.MayFail will say, so check selections can be
+// ordered failing-first before outcome IDs are assigned.
+func (c *Compiler) exprMayFail(expr ast.Expression) bool {
+	if _, isOr := ast.IsLogicalOr(expr); isOr {
+		sides := ast.LogicalSides(expr, token.SYM_COND_OR)
+		return c.exprMayFail(sides[len(sides)-1])
+	}
+	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
+		return true
+	}
+	if c.scalarComparison(expr) {
+		return true
+	}
+	return pir.EvalMayFail(expr)
+}
+
 // planSkipPolicy is what a target holds where its mapping did not commit
 // (plan §9): the value it had, or zero when the statement introduces it. A
 // discard keeps nothing.
@@ -615,10 +632,24 @@ func sideOutcomes(side []pir.Node) pir.OutcomeID {
 }
 
 // buildCheck plans the comparison cmp as the nodes of a region from id on:
-// its selections in source order, each binding its subtree's root outcome,
-// then one check whose outcome is its left operand, slot by slot.
+// failing selections first in source order, then non-failing || selections in
+// source order, each binding its subtree's root outcome, then one check whose
+// outcome is its left operand, slot by slot.
 func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.Node {
-	nodes, refs, next := c.buildSelections(pir.CheckSelections(cmp), id)
+	held := pir.CheckSelections(cmp)
+	ordered := make([]ast.Expression, 0, len(held))
+	for _, sel := range held {
+		if c.exprMayFail(sel) {
+			ordered = append(ordered, sel)
+		}
+	}
+	for _, sel := range held {
+		if !c.exprMayFail(sel) {
+			ordered = append(ordered, sel)
+		}
+	}
+
+	nodes, refs, next := c.buildSelections(ordered, id)
 	types := c.ExprCache[key(c.FuncNameMangled, cmp)].OutTypes
 	check := &pir.Check{Result: next, Expr: cmp, Slots: make([]pir.Slot, len(types)), Selections: refs}
 	for slot, t := range types {

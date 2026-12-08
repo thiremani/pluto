@@ -3246,7 +3246,7 @@ s = MkStr(x)
 
 // Plan §3, §12: Step 2a checks-first lowering and last-use releases across
 // arithmetic reads, heap-valued checked-eval selections, nested index/matrix
-// reads, range bounds, and mixed-slot checks.
+// reads, range bounds, mixed-slot checks, and failing-first selection ordering.
 func TestPlanGoldenChecksFirst(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
@@ -3407,6 +3407,29 @@ x, s, v, r, mx, my, c, cell`)
         drop old mx
         drop old my
 `, bySource[`mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])`].Render(true))
+
+	// Failing && selection runs before non-failing || selection (plan §12),
+	// so Loud(2) is suppressed when (1 > 2) && 1 fails.
+	require.Equal(t, `assign c
+    source
+        c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0
+
+    execute
+        %t0 =
+            last I64
+                %t1 = check I64 1 > 2
+            next
+                %t2 = eval I64 1
+        %t3 =
+            first I64
+                %t4 = check I64 1 > 9
+            fallback
+                %t5 = eval I64 Loud(2)
+        %t6 = check I64 (%t3 + %t0) > 0
+
+    commit
+        c = %t6 [on-skip=keep]
+`, bySource[`c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0`].Render(true))
 
 	require.Equal(t, `assign cell
     source

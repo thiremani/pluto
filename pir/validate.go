@@ -331,7 +331,8 @@ func validateCheck(plan string, id int, ch *Check, direct []Node) error {
 
 // validateCheckSelectionRefs checks what a check reads of direct, its direct
 // selection nodes: its selections are the ||s, &&s, and checked reads its
-// operands hold below their operators, in source order. Each matches its node
+// operands hold below their operators, failing selections first in source
+// order then non-failing || selections in source order. Each matches its node
 // kind (and exact AST occurrence for a checked eval), with one slot or the
 // check's own. When any selection is a first or last, the check still holds
 // only unmanaged slots (general heap-valued First/Last selections wait for
@@ -350,16 +351,16 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node) error {
 		inHeld[expr] = true
 	}
 
-	seen := make(map[ast.Expression]bool, len(ch.Selections))
+	nodeByExpr := make(map[ast.Expression]Node, len(ch.Selections))
 	for j, sel := range ch.Selections {
 		node := direct[j]
 		if !inHeld[sel.Expr] {
 			return fmt.Errorf("plan %s: check %%t%d names %%t%d for %s, which its operands do not hold below their operators", plan, ch.Result, sel.Outcome, sel.Expr)
 		}
-		if seen[sel.Expr] {
+		if _, dup := nodeByExpr[sel.Expr]; dup {
 			return fmt.Errorf("plan %s: check %%t%d names %s twice", plan, ch.Result, sel.Expr)
 		}
-		seen[sel.Expr] = true
+		nodeByExpr[sel.Expr] = node
 
 		switch {
 		case isRead(sel.Expr):
@@ -390,9 +391,20 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node) error {
 		}
 	}
 
+	var wantOrder []ast.Expression
+	for _, expr := range held {
+		if nodeByExpr[expr].(Outcome).MayFail() {
+			wantOrder = append(wantOrder, expr)
+		}
+	}
+	for _, expr := range held {
+		if !nodeByExpr[expr].(Outcome).MayFail() {
+			wantOrder = append(wantOrder, expr)
+		}
+	}
 	for j, sel := range ch.Selections {
-		if sel.Expr != held[j] {
-			return fmt.Errorf("plan %s: check %%t%d names %%t%d for %s, where its operands hold %s", plan, ch.Result, sel.Outcome, sel.Expr, held[j])
+		if sel.Expr != wantOrder[j] {
+			return fmt.Errorf("plan %s: check %%t%d names %%t%d for %s, where failing-first order requires %s", plan, ch.Result, sel.Outcome, sel.Expr, wantOrder[j])
 		}
 	}
 

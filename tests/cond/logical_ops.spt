@@ -1020,3 +1020,12 @@ cfM1, cfM2 = Pair(1, 2) > Pair(5, 0) && (LoudPairStr(3, 1) > cfSArr[0])
 "MixedSlotPass: -cfM1 -cfM2"
 cfM1, cfM2 = Pair(1, 2) > Pair(5, 0) && (LoudPairStr(3, 2) > cfSArr[1])
 "MixedSlotFail: -cfM1 -cfM2"
+
+# Checks-first ordering on Check.Selections without array reads: the failing &&
+# runs before the non-failing ||, suppressing Loud(2) silently.
+cfCmp = 7
+cfCmp = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0
+"ChecksFirstCmpSilent: -cfCmp"
+cfCmp2 = 7
+cfCmp2 = (((1 > 9) || Loud(3)) + ((2 > 1) && 1)) > 0
+"ChecksFirstCmpPass: -cfCmp2"
