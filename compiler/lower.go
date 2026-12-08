@@ -65,31 +65,21 @@ func (m slotMask) uniformBit() (llvm.Value, bool) {
 
 // loweredValue is a node's result: its slot values paired with the width-typed
 // mask of slots that yielded. A missing yield mask (yielded.bits == nil) means
-// every needed slot yielded; needed and built live on loweredSource.
+// every needed slot yielded; built lives on loweredSource.
 type loweredValue struct {
 	out     []*Symbol
 	yielded slotMask
 }
 
 // loweredSource is one eval or check that can supply a node's outcome, or the
-// node an align repeats, taken whole, after it ran: its slots (out may hold a
-// single value shared across slots, e.g. an aligned scalar or a comparison with
-// a scalar left operand), in memory where it ran on a path of its own, and
-// masks. needed: each logical result slot of the source its context requested
-// (bits == nil where unconditional on its path). built: each logical result
-// slot the node constructed (all slots share the node's ran flag when
-// pir.BuildsTogether holds; equals needed otherwise; for checks with selections
-// this is the pre-selection need, which is safe while their slots are
-// unmanaged). yielded: each slot that yielded the outcome, width matching the
-// selection it feeds (unchecked evals report bits == nil until lowerStaged
-// intersects with need). transfer: which of a mapping's transfers its value
-// takes, those of the plan's suppliers before it counted. An align's suppliers
-// take one: none is owned or takes over its owner's value, and the validator
-// holds a mapping's sources to storing or none storing.
+// node an align repeats, after it ran: its slots, in memory where it ran on a
+// path of its own (out may hold one value its slots share), the slots it built
+// and those that yielded, and which of a mapping's transfers its value takes,
+// the plan's suppliers before it counted. An align's suppliers take one: none
+// is owned or takes over its owner's value.
 type loweredSource struct {
 	id       pir.OutcomeID
 	out      []*Symbol
-	needed   slotMask
 	built    slotMask
 	yielded  slotMask
 	transfer int
@@ -152,7 +142,7 @@ func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
 		return
 	}
 
-	admitted := c.foldMask(c.lowerTested(cond, slotMask{width: pir.SlotCount(cond)}, plan.Tested))
+	admitted := c.foldMask(c.lowerTested(cond, slotMask{width: pir.SlotCount(cond)}))
 	fresh := c.backBranchedTargets(plan)
 	c.withCondBranch(admitted, "gate", func() {
 		nodes := c.lowerValues(plan)
@@ -166,22 +156,21 @@ func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
 // returns the mask of slots that yielded, already narrowed to need. Each eval
 // or check releases what it built where it built it. A first or a last runs
 // its sides on paths of their own, so its bits sit in memory, cleared before.
-func (c *Compiler) lowerTested(node pir.Node, need slotMask, tested []pir.OutcomeRef) slotMask {
+func (c *Compiler) lowerTested(node pir.Node, need slotMask) slotMask {
 	need.checkWidth(pir.SlotCount(node))
 
 	switch n := node.(type) {
 	case *pir.First:
 		yielded := c.clearedFlags("first_tested.mem", len(n.Types))
-		c.lowerTestedFirst(n.Sides, need, tested, yielded)
+		c.lowerTestedFirst(n.Sides, need, yielded)
 		return c.loadMask(yielded, len(n.Types), "first_tested")
 	case *pir.Last:
 		yielded := c.clearedFlags("last_yielded.mem", len(n.Types))
-		c.lowerTestedLast(n.Sides, need, tested, yielded)
+		c.lowerTestedLast(n.Sides, need, yielded)
 		return c.loadMask(yielded, len(n.Types), "last_yielded")
 	}
 
 	src := c.lowerSource(node.(pir.Supplier), need)
-	c.dropBuiltSlots(tested, src, "check_free")
 	if _, isEval := node.(*pir.Eval); isEval {
 		return c.narrowMask(need, src.yielded)
 	}
@@ -194,29 +183,29 @@ func (c *Compiler) lowerTested(node pir.Node, need slotMask, tested []pir.Outcom
 // slots, an all runs its multi-slot node whole and folds all slots into one
 // bit gating need, and a one-slot side in a multi-slot last runs whole and
 // spreads its yield to need.
-func (c *Compiler) lowerTestedSide(side []pir.Node, need slotMask, tested []pir.OutcomeRef) slotMask {
+func (c *Compiler) lowerTestedSide(side []pir.Node, need slotMask) slotMask {
 	switch n := side[len(side)-1].(type) {
 	case *pir.Align:
 		need.checkWidth(len(n.Types))
-		own := c.lowerTested(side[len(side)-2], slotMask{width: 1}, tested)
+		own := c.lowerTested(side[len(side)-2], slotMask{width: 1})
 		return c.spreadScalarYield(need, own, "align_yielded")
 	case *pir.All:
 		child := side[len(side)-2]
-		allHeld := c.foldMask(c.lowerTested(child, slotMask{width: pir.SlotCount(child)}, tested))
+		allHeld := c.foldMask(c.lowerTested(child, slotMask{width: pir.SlotCount(child)}))
 		return c.andMaskWithBit(need, allHeld, "all_yielded")
 	}
 	val := side[len(side)-1]
 	if pir.SlotCount(val) == 1 && need.width > 1 {
-		own := c.lowerTested(val, slotMask{width: 1}, tested)
+		own := c.lowerTested(val, slotMask{width: 1})
 		return c.spreadScalarYield(need, own, "need")
 	}
-	return c.lowerTested(val, need, tested)
+	return c.lowerTested(val, need)
 }
 
 // lowerTestedFirst runs the first of sides under need into yielded and, for
 // the needed slots it left empty, the sides after it.
-func (c *Compiler) lowerTestedFirst(sides [][]pir.Node, need slotMask, tested []pir.OutcomeRef, yielded []llvm.Value) {
-	held := c.lowerTestedSide(sides[0], need, tested)
+func (c *Compiler) lowerTestedFirst(sides [][]pir.Node, need slotMask, yielded []llvm.Value) {
+	held := c.lowerTestedSide(sides[0], need)
 	c.storeYields(yielded, need, held)
 	if len(sides) == 1 {
 		return
@@ -224,21 +213,21 @@ func (c *Compiler) lowerTestedFirst(sides [][]pir.Node, need slotMask, tested []
 
 	missing := c.narrowMask(need, c.notMask(held, "first_failed"))
 	c.withNeed(missing, "first_fallback", func(inner slotMask) {
-		c.lowerTestedFirst(sides[1:], inner, tested, yielded)
+		c.lowerTestedFirst(sides[1:], inner, yielded)
 	})
 }
 
 // lowerTestedLast runs the first of sides under need and, for the needed
 // slots it yielded, the sides after it; the final side sets yielded.
-func (c *Compiler) lowerTestedLast(sides [][]pir.Node, need slotMask, tested []pir.OutcomeRef, yielded []llvm.Value) {
-	held := c.lowerTestedSide(sides[0], need, tested)
+func (c *Compiler) lowerTestedLast(sides [][]pir.Node, need slotMask, yielded []llvm.Value) {
+	held := c.lowerTestedSide(sides[0], need)
 	if len(sides) == 1 {
 		c.storeYields(yielded, need, held)
 		return
 	}
 
 	c.withNeed(held, "last_next", func(inner slotMask) {
-		c.lowerTestedLast(sides[1:], inner, tested, yielded)
+		c.lowerTestedLast(sides[1:], inner, yielded)
 	})
 }
 
@@ -380,38 +369,43 @@ func (c *Compiler) lowerValues(plan *pir.AssignPlan) []loweredNode {
 			src := c.lowerSource(n, slotMask{width: pir.SlotCount(n)})
 			nodes = append(nodes, loweredNode{id: src.id, sources: []loweredSource{src}, groups: landingGroups(n)})
 		case *pir.First:
-			nodes = append(nodes, c.lowerSelection(n.Result, n, firstFlags, plan.Tested))
+			nodes = append(nodes, c.lowerSelection(n.Result, n, firstFlags))
 		case *pir.Last:
-			nodes = append(nodes, c.lowerSelection(n.Result, n, lastFlags, plan.Tested))
+			nodes = append(nodes, c.lowerSelection(n.Result, n, lastFlags))
 		}
 	}
 	return nodes
 }
 
-// lowerSource runs an eval or a check under need (width matching sup's slots)
-// and returns its outcome with the masks saying which slots were needed, were
-// built, and yielded.
+// lowerSource runs an eval or a check under need (width matching sup's
+// slots), releases right after it what it built that dies there (its Skipped,
+// Unneeded and Tested slots), and returns its outcome with the masks saying
+// which slots were built and which yielded.
 func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	n := pir.SlotCount(sup)
 	built := need
 	if pir.BuildsTogether(sup) {
 		built = slotMask{width: n}
 	}
-	src := loweredSource{needed: need, built: built}
+	src := loweredSource{built: built}
 	if check, isCheck := sup.(*pir.Check); isCheck {
 		res := c.lowerCheck(check, need)
 		src.id, src.out, src.yielded = check.Result, res.out, res.yielded
-		return src
+	} else {
+		ev := sup.(*pir.Eval)
+		res := c.lowerEval(ev, need)
+		src.id, src.out, src.yielded = ev.Result, res.out, res.yielded
 	}
 
-	ev := sup.(*pir.Eval)
-	res := c.lowerEval(ev, need)
-	src.id, src.out, src.yielded = ev.Result, res.out, res.yielded
+	plan := c.currentStmtCtx().plan
+	c.dropInlineSkipped(plan.Skipped, src, need)
+	c.dropInlineUnneeded(plan.Unneeded, src, need)
+	c.dropBuiltSlots(plan.Tested, src, "check_free")
 	return src
 }
 
-// commitValues lands every node's mappings, then runs the releases that
-// follow them.
+// commitValues lands every node's mappings, then runs the release block
+// (discards and replaced old values).
 func (c *Compiler) commitValues(plan *pir.AssignPlan, nodes []loweredNode, replaced map[string]*Symbol) {
 	for _, n := range nodes {
 		for _, group := range n.groups {
@@ -419,9 +413,6 @@ func (c *Compiler) commitValues(plan *pir.AssignPlan, nodes []loweredNode, repla
 		}
 	}
 
-	for _, n := range nodes {
-		c.dropUnneeded(plan, n)
-	}
 	for _, n := range nodes {
 		c.dropDiscarded(plan, n, 0)
 	}
@@ -473,7 +464,7 @@ func (c *Compiler) lowerCheckSelections(ch *pir.Check, need slotMask) (map[ast.E
 		if pir.SlotCount(selNode) == 1 && need.width > 1 {
 			selNeed = c.anyOf(need)
 		}
-		res := c.lowerWhole(selNode, selNeed, plan.Tested)
+		res := c.lowerWhole(selNode, selNeed)
 		selectionValues[sel.Expr] = res.out
 		if res.yielded.width == 1 && need.width > 1 {
 			need = c.spreadScalarYield(need, res.yielded, "need")
@@ -493,12 +484,12 @@ var wholeFlags = flagNames{ran: "whole_ran", yielded: "whole_yielded"}
 // yielded it, and the mask of slots that yielded (nil bits where every needed
 // slot did). Its flags are cleared before it runs, so they read false where it
 // did not.
-func (c *Compiler) lowerWhole(node pir.Node, need slotMask, tested []pir.OutcomeRef) loweredValue {
+func (c *Compiler) lowerWhole(node pir.Node, need slotMask) loweredValue {
 	n := pir.SlotCount(node)
 	flags := c.appendSideFlags(nil, node, false, n, wholeFlags)
 	sources := make([]loweredSource, len(flags))
 	c.withNeed(need, "whole", func(inner slotMask) {
-		c.lowerSupplying(node, inner, tested, "", sources, flags)
+		c.lowerSupplying(node, inner, "", sources, flags)
 	})
 	c.loadSources(sources, flags, n, wholeFlags)
 	values := c.selectedValues(sources, n)
@@ -781,7 +772,7 @@ func (c *Compiler) derefSlots(syms []*Symbol) []*Symbol {
 // for an align and one otherwise.
 type sideFlags struct {
 	ran      llvm.Value
-	needed   []llvm.Value
+	built    []llvm.Value
 	yielded  []llvm.Value
 	align    []llvm.Value
 	supplies int
@@ -802,18 +793,18 @@ var (
 // lowerSelection runs a first or a last whose outcome id a mapping takes
 // (plan §4) and gives each source that can supply it. A source's flags start
 // false, so they read false wherever the source did not run.
-func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNames, tested []pir.OutcomeRef) loweredNode {
+func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNames) loweredNode {
 	n := pir.SlotCount(node)
 	flags := c.appendSideFlags(nil, node, false, n, names)
 	sources := make([]loweredSource, len(flags))
-	c.lowerSupplying(node, slotMask{width: n}, tested, "", sources, flags)
+	c.lowerSupplying(node, slotMask{width: n}, "", sources, flags)
 	c.loadSources(sources, flags, n, names)
 	return loweredNode{id: id, sources: sources, groups: landingGroups(node)}
 }
 
 // loadSources reads into sources the flags a selection of n slots set for
-// them, once it ran: which slots were needed, which slots it built, and which
-// slots it yielded, through the align it sits behind.
+// them, once it ran: which slots each built and which it yielded, through the
+// align it sits behind.
 func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int, names flagNames) {
 	transfer := 0
 	for i := range sources {
@@ -823,37 +814,26 @@ func (c *Compiler) loadSources(sources []loweredSource, flags []sideFlags, n int
 	}
 }
 
-// loadSourceFlags populates one source's needed, built, and yielded masks from
-// its cleared entry-block flags after its selection's branches rejoin.
+// loadSourceFlags populates one source's built and yielded masks from its
+// cleared entry-block flags after its selection's branches rejoin.
 func (c *Compiler) loadSourceFlags(src *loweredSource, flag sideFlags, n int, names flagNames) {
-	if flag.align != nil {
-		alignNeeded := c.loadMask(flag.align, n, "align_needed")
-		entered := c.anyOf(alignNeeded)
-		src.needed = entered
-		// entered tracks whether the aligned side was entered, not whether an
+	switch {
+	case flag.align != nil:
+		// built tracks whether the aligned side was entered, not whether an
 		// inner short-circuiting supplier (e.g. a && b) actually built its
 		// value; safe today because planSideEligible excludes repeated owned
 		// values.
-		src.built = entered
-		own := c.loadMask(flag.yielded, 1, names.yielded)
-		src.yielded = c.spreadScalarYield(alignNeeded, own, "align_yielded")
-		return
+		src.built = c.anyOf(c.loadMask(flag.align, n, "align_needed"))
+	case flag.built != nil:
+		src.built = c.loadMask(flag.built, n, names.ran+"_slot")
+	default:
+		var ran llvm.Value
+		if !flag.ran.IsNil() {
+			ran = c.createLoad(flag.ran, Int{Width: 1}, names.ran)
+		}
+		src.built = repeatBit(ran, n)
 	}
-
-	var ran llvm.Value
-	if !flag.ran.IsNil() {
-		ran = c.createLoad(flag.ran, Int{Width: 1}, names.ran)
-	}
-	whole := repeatBit(ran, n)
-	src.needed = whole
-	if flag.needed != nil {
-		src.needed = c.loadMask(flag.needed, n, names.ran+"_slot")
-	}
-	src.built = src.needed
-	if !ran.IsNil() {
-		src.built = whole
-	}
-	src.yielded = c.loadMask(flag.yielded, n, names.yielded)
+	src.yielded = c.loadSourceYield(flag, n, names.yielded)
 }
 
 // loadSourceYield loads a source's yield mask of width n from flags: an
@@ -884,12 +864,15 @@ func (c *Compiler) appendSideFlags(flags []sideFlags, node pir.Node, inLast bool
 
 	if n > 1 {
 		var ran llvm.Value
+		var built []llvm.Value
 		if pir.BuildsTogether(node.(pir.Supplier)) {
 			ran = c.clearedFlag(names.ran + ".mem")
+		} else {
+			built = c.clearedFlags(names.ran+"_slot.mem", n)
 		}
 		return append(flags, sideFlags{
 			ran:      ran,
-			needed:   c.clearedFlags(names.ran+"_slot.mem", n),
+			built:    built,
 			yielded:  c.clearedFlags(names.yielded+".mem", n),
 			supplies: 1,
 		})
@@ -955,13 +938,13 @@ func nodeSourceCount(node pir.Node) int {
 // sources in the order they run. A source stages its value in memory named
 // slot, which the commit reads where it yielded; a first or a last names its
 // own sides'.
-func (c *Compiler) lowerSupplying(node pir.Node, need slotMask, tested []pir.OutcomeRef, slot string, sources []loweredSource, flags []sideFlags) {
+func (c *Compiler) lowerSupplying(node pir.Node, need slotMask, slot string, sources []loweredSource, flags []sideFlags) {
 	need.checkWidth(pir.SlotCount(node))
 	switch n := node.(type) {
 	case *pir.First:
-		c.lowerSides(n.Sides, need, tested, sources, flags)
+		c.lowerSides(n.Sides, need, sources, flags)
 	case *pir.Last:
-		c.lowerLastSides(n.Sides, need, tested, sources, flags)
+		c.lowerLastSides(n.Sides, need, sources, flags)
 	default:
 		sources[0] = c.lowerStaged(node.(pir.Supplier), need, slot, flags[0])
 	}
@@ -972,16 +955,16 @@ func (c *Compiler) lowerSupplying(node pir.Node, need slotMask, tested []pir.Out
 // taken as one value, staged in memory named slot, which its own sources chose
 // where they ran; the align records need and leaves provisional un-narrowed
 // yield bits for sideYielded before loadSources populates the final masks.
-func (c *Compiler) lowerSide(side []pir.Node, need slotMask, tested []pir.OutcomeRef, slot string, sources []loweredSource, flags []sideFlags) {
+func (c *Compiler) lowerSide(side []pir.Node, need slotMask, slot string, sources []loweredSource, flags []sideFlags) {
 	align, isAlign := side[len(side)-1].(*pir.Align)
 	if !isAlign {
-		c.lowerSupplying(side[len(side)-1], need, tested, slot, sources, flags)
+		c.lowerSupplying(side[len(side)-1], need, slot, sources, flags)
 		return
 	}
 
 	c.storeMask(flags[0].align, need)
-	res := c.lowerWhole(side[len(side)-2], slotMask{width: 1}, tested)
-	// needed, built, and the post-rejoin yielded mask are populated by loadSources.
+	res := c.lowerWhole(side[len(side)-2], slotMask{width: 1})
+	// built and the post-rejoin yielded mask are populated by loadSources.
 	sources[0] = loweredSource{
 		id:      align.Source,
 		out:     c.stageSlots(res.out, slot),
@@ -1003,16 +986,16 @@ func (c *Compiler) storeMask(flags []llvm.Value, m slotMask) {
 
 // lowerSides runs the first of a first's sides under need and, for the needed
 // slots it left empty, the sides after it.
-func (c *Compiler) lowerSides(sides [][]pir.Node, need slotMask, tested []pir.OutcomeRef, sources []loweredSource, flags []sideFlags) {
+func (c *Compiler) lowerSides(sides [][]pir.Node, need slotMask, sources []loweredSource, flags []sideFlags) {
 	k := sideSourceCount(sides[0])
-	c.lowerSide(sides[0], need, tested, "first_side.mem", sources[:k], flags[:k])
+	c.lowerSide(sides[0], need, "first_side.mem", sources[:k], flags[:k])
 	if len(sides) == 1 {
 		return
 	}
 
 	failed := c.notMask(c.sideYielded(sides[0], sources[:k], flags[:k]), "first_failed")
 	c.withNeed(c.narrowMask(need, failed), "first_fallback", func(inner slotMask) {
-		c.lowerSides(sides[1:], inner, tested, sources[k:], flags[k:])
+		c.lowerSides(sides[1:], inner, sources[k:], flags[k:])
 	})
 }
 
@@ -1037,22 +1020,22 @@ func (c *Compiler) sideYielded(side []pir.Node, sources []loweredSource, flags [
 // lowerLastSides runs the first of a last's sides under need and, for the
 // needed slots it yielded, the sides after it (plan §4). A side before the
 // final one is only tested, and the final one supplies the last's value.
-func (c *Compiler) lowerLastSides(sides [][]pir.Node, need slotMask, tested []pir.OutcomeRef, sources []loweredSource, flags []sideFlags) {
+func (c *Compiler) lowerLastSides(sides [][]pir.Node, need slotMask, sources []loweredSource, flags []sideFlags) {
 	if len(sides) == 1 {
-		c.lowerSide(sides[0], need, tested, "last_side.mem", sources, flags)
+		c.lowerSide(sides[0], need, "last_side.mem", sources, flags)
 		return
 	}
 
-	held := c.lowerTestedSide(sides[0], need, tested)
+	held := c.lowerTestedSide(sides[0], need)
 	c.withNeed(held, "last_next", func(inner slotMask) {
-		c.lowerLastSides(sides[1:], inner, tested, sources, flags)
+		c.lowerLastSides(sides[1:], inner, sources, flags)
 	})
 }
 
 // lowerStaged runs an eval or a check inside a first or a last under need,
 // stages its value in memory named slot, and sets the flags it has: that it
-// ran, that each slot did where need held, and whether each slot yielded,
-// which only a needed one can.
+// ran, which slots it built, and whether each slot yielded, which only a
+// needed one can.
 func (c *Compiler) lowerStaged(sup pir.Supplier, need slotMask, slot string, flags sideFlags) loweredSource {
 	i1 := Int{Width: 1}
 	src := c.lowerSource(sup, need)
@@ -1061,15 +1044,18 @@ func (c *Compiler) lowerStaged(sup pir.Supplier, need slotMask, slot string, fla
 	if !flags.ran.IsNil() {
 		c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 1, false), flags.ran, i1)
 	}
-	if flags.needed == nil {
-		if src.yielded.bits != nil {
-			c.createStore(src.yielded.at(0), flags.yielded[0], i1)
-		}
-		return src
+	if flags.built != nil {
+		c.storeMask(flags.built, src.built)
 	}
-
-	c.storeMask(flags.needed, need)
-	c.storeMask(flags.yielded, c.narrowMask(need, src.yielded))
+	if flags.yielded != nil {
+		if len(flags.yielded) == 1 {
+			if src.yielded.bits != nil {
+				c.createStore(src.yielded.at(0), flags.yielded[0], i1)
+			}
+		} else {
+			c.storeMask(flags.yielded, c.narrowMask(need, src.yielded))
+		}
+	}
 	return src
 }
 
@@ -1116,14 +1102,13 @@ func (c *Compiler) loadMask(flags []llvm.Value, width int, name string) slotMask
 	if flags == nil {
 		return slotMask{width: width}
 	}
-	if len(flags) != width {
-		panic(fmt.Sprintf("internal: slot mask width %d does not match %d", len(flags), width))
-	}
-	bits := make([]llvm.Value, width)
+	bits := make([]llvm.Value, len(flags))
 	for i, flag := range flags {
 		bits[i] = c.createLoad(flag, Int{Width: 1}, name)
 	}
-	return slotMask{width: width, bits: bits}
+	m := slotMask{width: len(flags), bits: bits}
+	m.checkWidth(width)
+	return m
 }
 
 // groupYielded is the bit that says whether the slots of group yielded: some
@@ -1264,18 +1249,17 @@ func (c *Compiler) selectedValue(n loweredNode, m pir.Mapping) *Symbol {
 }
 
 // landSources commits the slots of group of a node's outcome from the first of
-// its sources, from index i on, whose slots yielded, and releases what each
-// one before it built for them.
+// its sources, from index i on, whose slots yielded. A source that failed
+// released what it built right after it ran.
 func (c *Compiler) landSources(plan *pir.AssignPlan, n loweredNode, group []int, i int) {
 	src := n.sources[i]
+	var onMiss func()
+	if i+1 < len(n.sources) {
+		onMiss = func() { c.landSources(plan, n, group, i+1) }
+	}
 	c.withCondBranch(src.yielded.at(group[0]), "assign_write", func() {
 		c.commitSource(plan, n, group, i)
-	}, func() {
-		c.dropNeededSlots(plan.Skipped, src, group, "temp_free")
-		if i+1 < len(n.sources) {
-			c.landSources(plan, n, group, i+1)
-		}
-	})
+	}, onMiss)
 }
 
 // commitSource lands the mappings of the slots of group of n's outcome with
@@ -1290,19 +1274,36 @@ func (c *Compiler) commitSource(plan *pir.AssignPlan, n loweredNode, group []int
 	}
 }
 
-// dropUnneeded releases each slot of n's sources that a node built even though
-// its context did not need it: where the slot was built and not needed.
-func (c *Compiler) dropUnneeded(plan *pir.AssignPlan, n loweredNode) {
-	for _, src := range n.sources {
-		for _, ref := range plan.Unneeded {
-			if ref.Outcome != src.id {
-				continue
-			}
-			idle := c.builder.CreateNot(src.needed.at(ref.Slot), "slot_idle")
-			c.withCondBranch(c.andConds(src.built.at(ref.Slot), idle, "unneeded"), "unneeded", func() {
-				c.freeSymbolValue(src.out[ref.Slot], "unneeded_free")
-			}, nil)
+// dropInlineSkipped releases each owned slot of src that skipped names where
+// the slot was needed and failed, right after src ran (before any fallback or
+// sibling).
+func (c *Compiler) dropInlineSkipped(skipped []pir.OutcomeRef, src loweredSource, need slotMask) {
+	for _, ref := range skipped {
+		if ref.Outcome != src.id {
+			continue
 		}
+		failed := c.builder.CreateNot(src.yielded.at(ref.Slot), "check_failed")
+		cond := c.andConds(need.at(ref.Slot), failed, "skip_drop")
+		c.withCondBranch(cond, "skip_free", func() {
+			c.freeSymbolValue(slotAt(src.out, ref.Slot), "temp_free")
+		}, nil)
+	}
+}
+
+// dropInlineUnneeded releases each owned slot of src that unneeded names where
+// the node built all slots together and the context did not need this slot.
+func (c *Compiler) dropInlineUnneeded(unneeded []pir.OutcomeRef, src loweredSource, need slotMask) {
+	for _, ref := range unneeded {
+		if ref.Outcome != src.id {
+			continue
+		}
+		if need.at(ref.Slot).IsNil() {
+			continue
+		}
+		idle := c.builder.CreateNot(need.at(ref.Slot), "slot_idle")
+		c.withCondBranch(idle, "unneeded", func() {
+			c.freeSymbolValue(slotAt(src.out, ref.Slot), "unneeded_free")
+		}, nil)
 	}
 }
 
@@ -1335,18 +1336,6 @@ func discardsAny(plan *pir.AssignPlan, sources []loweredSource) bool {
 		}
 	}
 	return false
-}
-
-// dropNeededSlots releases the slots of src that refs names among those behind
-// the slots of group, where they were needed.
-func (c *Compiler) dropNeededSlots(refs []pir.OutcomeRef, src loweredSource, group []int, loadName string) {
-	own := sourceSlots(src, group)
-	if !namesSlots(refs, src.id, own) {
-		return
-	}
-	c.withCondBranch(src.needed.at(own[0]), "ran", func() {
-		c.dropSourceSlots(refs, src, own, loadName)
-	}, nil)
 }
 
 // dropBuiltSlots releases the slots of src that refs names, each where it was

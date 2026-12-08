@@ -564,7 +564,9 @@ d1, d2`)
     commit
         d1 = %t0 [move]
         d2 = %t1 [copy]
-        drop d2 [old]
+
+    release
+        drop old d2
 `, plans[2].Render(true))
 }
 
@@ -593,7 +595,9 @@ x, y`)
 
     commit
         x = %t0 [move]
-        drop x [old]
+
+    release
+        drop old x
 `, plans[1].Render(true))
 	require.Equal(t, `assign _
     source
@@ -604,6 +608,8 @@ x, y`)
 
     commit
         _ = %t0
+
+    release
         drop %t0
 `, plans[2].Render(true))
 	require.Equal(t, `assign _
@@ -627,7 +633,9 @@ x, y`)
     commit
         x = %t0 [move]
         y = %t1 [move]
-        drop y [old]
+
+    release
+        drop old y
 `, plans[5].Render(true))
 }
 
@@ -711,7 +719,9 @@ arr1, arr2`)
 
     commit
         arr2 = %t0 [move]
-        drop arr2 [old]
+
+    release
+        drop old arr2
 `, plans[2].Render(true))
 	require.Equal(t, `assign arr1
     source
@@ -722,7 +732,9 @@ arr1, arr2`)
 
     commit
         arr1 = %t0 [move]
-        drop arr1 [old]
+
+    release
+        drop old arr1
 `, plans[3].Render(true))
 }
 
@@ -851,7 +863,9 @@ copy, other, text`)
 
     commit
         other = %t0 [copy]
-        drop other [old]
+
+    release
+        drop old other
 `, plans[3].Render(true))
 	require.True(t, plans[3].Commit[0].Target.TypeOwnsHeap)
 	require.True(t, plans[3].Commit[0].Target.HoldsHeap)
@@ -972,8 +986,10 @@ d, l, r, n, copied.age, tag`)
         l = %t0#0 [move]
         _ = %t0#1
         n = %t1
+
+    release
         drop %t0#1
-        drop l [old]
+        drop old l
 `, plans[3].Render(true))
 	require.Equal(t, `assign copied, tag
     source
@@ -1075,7 +1091,9 @@ n, o, k, p, q, one, acc`)
 
         commit
             output out = %t0 [move]
-            drop out [old]
+
+        release
+            drop old out
 `, plans[10].Render(true))
 	// A borrowed input survives the call, so the output gets its own copy.
 	require.Equal(t, `    assign kept
@@ -1087,7 +1105,9 @@ n, o, k, p, q, one, acc`)
 
         commit
             output kept = %t0 [copy]
-            drop kept [old]
+
+        release
+            drop old kept
 `, plans[11].Render(true))
 	// A static string entering an output whose type owns heap is copied.
 	require.Equal(t, `    assign out
@@ -1099,7 +1119,9 @@ n, o, k, p, q, one, acc`)
 
         commit
             output out = %t0 [copy]
-            drop out [old]
+
+        release
+            drop old out
 `, plans[12].Render(true))
 	// Row 14a: a rejected gate leaves an output holding what it held.
 	require.Equal(t, `    assign out
@@ -1113,7 +1135,9 @@ n, o, k, p, q, one, acc`)
 
         commit
             output out = %t1 [move] [on-skip=keep]
-            drop out [old]
+
+        release
+            drop old out
 `, plans[13].Render(true))
 }
 
@@ -1218,12 +1242,12 @@ x, fresh, t, u, hc, bc`)
 
     execute
         %t0 = check owned Str MkStr(n) > "a"
+        drop %t0
         gate %t0
             %t1 = eval I64 7
 
     commit
         hc = %t1 [on-skip=zero]
-        drop %t0
 `, plans[9].Render(true))
 	// A binding the check read stays its owner's.
 	require.Equal(t, `assign bc
@@ -1251,6 +1275,8 @@ x, fresh, t, u, hc, bc`)
 
     commit
         _ = %t1
+
+    release
         drop %t1
 `, plans[11].Render(true))
 }
@@ -1325,15 +1351,15 @@ x, three, t, u, lb`)
                 %t1 = check I64 n > 0
             next
                 %t2 = check owned Str MkStr(n) > "a"
+                drop %t2
             next
                 %t3 = check owned Str MkStr(x) > "a"
+                drop %t3
         gate %t0
             %t4 = eval I64 7
 
     commit
         three = %t4 [on-skip=zero]
-        drop %t2
-        drop %t3
 `, plans[2].Render(true))
 	// A value last moves what its final side built, and what its check built
 	// is only tested.
@@ -1345,13 +1371,15 @@ x, three, t, u, lb`)
         %t0 =
             last Str
                 %t1 = check owned Str MkStr(n) > "a"
+                drop %t1
             next
                 %t2 = eval owned Str MkStr(x)
 
     commit
         t = %t0 [move] [on-skip=keep]
-        drop %t1
-        drop t [old]
+
+    release
+        drop old t
 `, plans[5].Render(true))
 	// A last may skip its own mapping, so neither borrow takes the other's
 	// old value: where a gate moves both strings of a swap, this copies both.
@@ -1370,8 +1398,10 @@ x, three, t, u, lb`)
     commit
         t = %t0 [copy] [on-skip=keep]
         u = %t3 [copy]
-        drop t [old]
-        drop u [old]
+
+    release
+        drop old t
+        drop old u
 `, plans[6].Render(true))
 	// A chain in value position is one last, and a read in its final side
 	// skips it where the read fails.
@@ -1422,6 +1452,8 @@ x, three, t, u, lb`)
 
     commit
         _ = %t0
+
+    release
         drop %t2
 `, plans[10].Render(true))
 	// A last that ends in a comparison yields that check's left operand, and
@@ -1436,10 +1468,10 @@ x, three, t, u, lb`)
                 %t1 = check I64 n > 0
             next
                 %t2 = check owned Str MkStr(n) > "a"
+                drop %t2 [on-skip]
 
     commit
         lb = %t0 [move] [on-skip=zero]
-        drop %t2 [on-skip]
 `, plans[11].Render(true))
 }
 
@@ -1498,11 +1530,13 @@ x, g, s`)
 
     execute
         %t0 = check owned Str MkStr(a) > "zzz"
+        drop %t0 [on-skip]
 
     commit
         s = %t0 [move] [on-skip=keep]
-        drop %t0 [on-skip]
-        drop s [old]
+
+    release
+        drop old s
 `, plans[6].Render(true))
 }
 
@@ -1674,11 +1708,13 @@ keep, fresh, s, h1, h2, r`)
 
     execute
         %t0 = eval owned Str s ⊕ sarr[9] [on-oob=skip]
+        drop %t0 [on-skip]
 
     commit
         s = %t0 [move] [on-skip=keep]
-        drop %t0 [on-skip]
-        drop s [old]
+
+    release
+        drop old s
 `, plans[6].Render(true))
 	// Row 5d: a discard keeps nothing, and its outcome is released either way.
 	require.Equal(t, `assign _
@@ -1690,6 +1726,8 @@ keep, fresh, s, h1, h2, r`)
 
     commit
         _ = %t0
+
+    release
         drop %t0
 `, plans[7].Render(true))
 	// A swap beside a read still moves: both of its mappings always commit.
@@ -1715,13 +1753,15 @@ keep, fresh, s, h1, h2, r`)
     execute
         %t0 = eval borrowed Str h2
         %t1 = eval owned Str sarr[9] [on-oob=skip]
+        drop %t1 [on-skip]
 
     commit
         h1 = %t0 [copy]
         h2 = %t1 [move] [on-skip=keep]
-        drop %t1 [on-skip]
-        drop h1 [old]
-        drop h2 [old]
+
+    release
+        drop old h1
+        drop old h2
 `, plans[12].Render(true))
 	// An output is never fresh, so it keeps the value it holds.
 	require.Equal(t, `    assign res
@@ -1797,13 +1837,15 @@ a, s, c, g, p, q, r, w`)
         %t0 =
             first Str
                 %t1 = eval owned Str sarr[9] [on-oob=fallback]
+                drop %t1 [on-fallback]
             fallback
                 %t2 = eval borrowed Str h
 
     commit
         s = %t0 [move %t1] [copy %t2]
-        drop %t1 [on-fallback]
-        drop s [old]
+
+    release
+        drop old s
 `, plans[6].Render(true))
 	// A chain is one first, however it is grouped.
 	require.Equal(t, `assign c
@@ -1852,6 +1894,8 @@ a, s, c, g, p, q, r, w`)
 
     commit
         _ = %t0
+
+    release
         drop %t1
         drop %t2
 `, plans[10].Render(true))
@@ -2058,12 +2102,12 @@ s, t, h, g`)
         %t0 =
             first Str
                 %t1 = check owned Str sarr[9] > "a" [on-oob=fallback]
+                drop %t1 [on-fallback]
             fallback
                 %t2 = eval borrowed Str h
 
     commit
         s = %t0 [move %t1] [copy %t2]
-        drop %t1 [on-fallback]
 `, plans[12].Render(true))
 	// A mapping takes a last side's value from its final side, so the
 	// transfers name %t2 and %t3; the check before it is only tested, and
@@ -2077,6 +2121,7 @@ s, t, h, g`)
             first Str
                 last Str
                     %t1 = check owned Str MkStr(a) > "a"
+                    drop %t1
                 next
                     %t2 = eval owned Str MkStr(b)
             fallback
@@ -2084,7 +2129,6 @@ s, t, h, g`)
 
     commit
         t = %t0 [move %t2] [copy %t3]
-        drop %t1
 `, plans[13].Render(true))
 	// The value after a first takes the ID after every node inside it, a
 	// nested last's own sides included.
@@ -2121,16 +2165,16 @@ s, t, h, g`)
                     %t1 = check I64 a > 0
                 next
                     %t2 = eval owned Str sarr[9] [on-oob=fallback]
+                    drop %t2 [on-fallback]
             fallback
                 last Str
                     %t3 = check I64 b > 0
                 next
                     %t4 = eval owned Str sarr[1] [on-oob=skip]
+                    drop %t4 [on-skip]
 
     commit
         g = %t0 [move] [on-skip=zero]
-        drop %t2 [on-fallback]
-        drop %t4 [on-skip]
 `, plans[15].Render(true))
 }
 
@@ -2255,15 +2299,15 @@ x, v, t, u, y`)
         %t0 =
             first Str
                 %t1 = check owned Str sarr[9] > "a" [on-oob=fallback]
+                drop %t1
             fallback
                 %t2 = check owned Str MkStr(b) > "a"
+                drop %t2
         gate %t0
             %t3 = eval I64 7
 
     commit
         x = %t3 [on-skip=keep]
-        drop %t1
-        drop %t2
 `, plans[10].Render(true))
 	// A first that is a last's final side supplies its value from either
 	// side. What a side built is released where it failed: where the fallback
@@ -2279,14 +2323,16 @@ x, v, t, u, y`)
             next
                 first Str
                     %t2 = check owned Str sarr[9] > "a" [on-oob=fallback]
+                    drop %t2 [on-fallback]
                 fallback
                     %t3 = check owned Str sarr[1] > "zz" [on-oob=skip]
+                    drop %t3 [on-skip]
 
     commit
         t = %t0 [move] [on-skip=keep]
-        drop %t2 [on-fallback]
-        drop %t3 [on-skip]
-        drop t [old]
+
+    release
+        drop old t
 `, plans[12].Render(true))
 	// A first in a last in a first: no fallback follows %t3 inside its own
 	// first, and the outer one resolves its failure. The mapping names each
@@ -2303,15 +2349,15 @@ x, v, t, u, y`)
                 next
                     first Str
                         %t2 = check owned Str sarr[9] > "a" [on-oob=fallback]
+                        drop %t2 [on-fallback]
                     fallback
                         %t3 = check owned Str sarr[8] > "b" [on-oob=fallback]
+                        drop %t3 [on-fallback]
             fallback
                 %t4 = eval borrowed Str h
 
     commit
         u = %t0 [move %t2] [move %t3] [copy %t4]
-        drop %t2 [on-fallback]
-        drop %t3 [on-fallback]
 `, plans[13].Render(true))
 	// An eval is only tested where no mapping takes from it, as a check is.
 	require.Equal(t, `assign y
@@ -2323,15 +2369,15 @@ x, v, t, u, y`)
             last I64
                 first Str
                     %t1 = eval owned Str sarr[9] [on-oob=fallback]
+                    drop %t1
                 fallback
                     %t2 = check owned Str MkStr(b) > "a"
+                    drop %t2
             next
                 %t3 = eval I64 7
 
     commit
         y = %t0 [on-skip=zero]
-        drop %t1
-        drop %t2
 `, plans[14].Render(true))
 }
 
@@ -2358,13 +2404,15 @@ s, c, v`)
 
     execute
         %t0 = eval owned Str sarr[9] [on-oob=skip]
+        drop %t0
         gate %t0
             %t1 = eval Str "new"
 
     commit
         s = %t1 [copy] [on-skip=keep]
-        drop %t0
-        drop s [old]
+
+    release
+        drop old s
 `, plans[3].Render(true))
 	require.Equal(t, `assign c
     source
@@ -2374,6 +2422,7 @@ s, c, v`)
         %t0 =
             last I64
                 %t1 = eval owned Str sarr[n] [on-oob=skip]
+                drop %t1
             next
                 %t2 = check I64 n > 0
         gate %t0
@@ -2381,7 +2430,6 @@ s, c, v`)
 
     commit
         c = %t3 [on-skip=zero]
-        drop %t1
 `, plans[4].Render(true))
 	require.Equal(t, `assign v
     source
@@ -2391,12 +2439,12 @@ s, c, v`)
         %t0 =
             last I64
                 %t1 = eval owned Str sarr[n] [on-oob=skip]
+                drop %t1
             next
                 %t2 = eval I64 7
 
     commit
         v = %t0 [on-skip=zero]
-        drop %t1
 `, plans[5].Render(true))
 }
 
@@ -2549,13 +2597,13 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
 
     execute
         %t0 = check owned Str, owned Str PairStr(3, 1) > PairStr(2, 0)
+        drop %t0#0
+        drop %t0#1
         gate %t0
             %t1 = eval Str "match"
 
     commit
         c = %t1 [on-skip=zero]
-        drop %t0#0
-        drop %t0#1
 `, plans[10].Render(true))
 	require.Equal(t, `assign j
     source
@@ -2584,16 +2632,16 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
         %t0 =
             first Str, Str
                 %t1 = check owned Str, owned Str PairStr(3, 1) > PairStr(1, 5)
+                drop %t1#0 [on-fallback]
+                drop %t1#1 [on-fallback]
             fallback
                 %t2 = eval owned Str, owned Str PairStr(9, 9)
+                drop %t2#0 [unneeded]
+                drop %t2#1 [unneeded]
 
     commit
         hoA = %t0#0 [move]
         hoB = %t0#1 [move]
-        drop %t1#0 [on-fallback]
-        drop %t1#1 [on-fallback]
-        drop %t2#0 [unneeded]
-        drop %t2#1 [unneeded]
 `, plans[13].Render(true))
 	require.Equal(t, `assign sx, sy
     source
@@ -2704,6 +2752,7 @@ u, v, g, x, k, w, r`)
             first I64
                 last I64
                     %t1 = check owned Str MkStr(1) > "a"
+                    drop %t1
                 next
                     %t2 = eval I64 5
             fallback
@@ -2712,7 +2761,6 @@ u, v, g, x, k, w, r`)
 
     commit
         x = %t4 [on-skip=keep]
-        drop %t1
 `, plans[6].Render(true))
 	require.Equal(t, `assign k
     source
@@ -2803,8 +2851,8 @@ p, q`)
 }
 
 // A fallback's call builds both slots, so a slot no one needed is released
-// where the call ran and that slot's work did not (plan §8): each release's
-// bit ANDs the call's own with the negation of its slot's.
+// inline right after the call inside its fallback block (plan §8, §12): each
+// release branches on the negation of that slot's need bit.
 func TestPlanReleasesUnneededSlotWhereItsNodeRanAlone(t *testing.T) {
 	ir, _ := compileScriptAndCodeIR(t, "planUnneeded", `p, q = PairStr(x, y)
     p = MkStr(x) ⊕ "!"
@@ -2815,16 +2863,20 @@ s = MkStr(x)
 `, `hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
 hoA, hoB`)
 
-	releases := regexp.MustCompile(`(%unneeded\d*) = and i1 (%first_side_ran\d*), (%slot_idle\d*)`).FindAllStringSubmatch(ir, -1)
-	require.Len(t, releases, 2, "each slot of the fallback must have a release of its own")
-	require.Equal(t, releases[0][2], releases[1][2], "both releases must read the bit that says the call ran")
-	var slotBits []string
-	for _, release := range releases {
-		slotBits = append(slotBits, irCapture(t, ir, regexp.QuoteMeta(release[3])+` = xor i1 (%first_side_ran_slot\d*), true`))
-		admitted := irBlock(ir, irCapture(t, ir, `br i1 `+regexp.QuoteMeta(release[1])+`, label %(unneeded_if\d*),`))
-		require.Contains(t, admitted, "call void @free(ptr %unneeded_free")
-	}
-	require.NotEqual(t, slotBits[0], slotBits[1], "each release must read its own slot's bit")
+	fallback := irBlock(ir, "first_fallback_if")
+	require.Contains(t, fallback, "PairStr", "the fallback call must run inside first_fallback_if")
+	slot0Idle := irCapture(t, fallback, `(%slot_idle\d*) = xor i1 %first_failed\d*, true`)
+	slot0Need := irCapture(t, fallback, regexp.QuoteMeta(slot0Idle)+` = xor i1 (%first_failed\d*), true`)
+	slot0FreeBlock := irBlock(ir, irCapture(t, fallback, `br i1 `+regexp.QuoteMeta(slot0Idle)+`, label %(unneeded_if\d*),`))
+	slot0Cont := irCapture(t, fallback, `br i1 `+regexp.QuoteMeta(slot0Idle)+`, label %unneeded_if\d*, label %(unneeded_cont\d*)`)
+	require.Contains(t, slot0FreeBlock, "call void @free(ptr ")
+
+	afterSlot0 := irBlock(ir, slot0Cont)
+	slot1Idle := irCapture(t, afterSlot0, `(%slot_idle\d*) = xor i1 %first_failed\d*, true`)
+	slot1Need := irCapture(t, afterSlot0, regexp.QuoteMeta(slot1Idle)+` = xor i1 (%first_failed\d*), true`)
+	slot1FreeBlock := irBlock(ir, irCapture(t, afterSlot0, `br i1 `+regexp.QuoteMeta(slot1Idle)+`, label %(unneeded_if\d*),`))
+	require.Contains(t, slot1FreeBlock, "call void @free(ptr ")
+	require.NotEqual(t, slot0Need, slot1Need, "each slot must check its own need bit")
 }
 
 // A gate reads whether its check yielded and takes nothing, so what the check
@@ -2843,55 +2895,76 @@ hc`)
 	require.Less(t, released, region, "the check's string must be released before the region runs")
 }
 
-// A last's final side runs only where the checks before it held, so what it
-// built is released in the block a branch on the bit that says it ran admits
-// (plan §8), whether it feeds a `_`, failed a read after building, or failed
-// its comparison: where it never ran, its memory holds nothing to release.
-// A final side that is an || runs each of its own sides only there too, so
-// each has the bit, and what a side built sits in memory of its own.
-func TestPlanLastReleasesFinalSideWhereItRan(t *testing.T) {
-	cases := []struct {
-		name      string
-		statement string
-		ran       string
-		staged    string
-		slot      string
-	}{
-		{"Discarded", `_ = n > 9 && MkStr(n)`, "%last_ran", "%discard", "%last_side.mem"},
-		{"FailedRead", `s = n > 9 && (sarr[9] ⊕ "!")`, "%last_ran", "%temp_free", "%last_side.mem"},
-		{"FailedCheck", `s = n > 9 && MkStr(n) > "a"`, "%last_ran", "%temp_free", "%last_side.mem"},
-		{"FinalFirstSide", `s = n > 9 && (MkStr(n) > "zzz" || MkStr(n) > "a")`, "%last_ran", "%temp_free", "%first_side.mem"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ir, _ := compileScriptAndCodeIR(t, "planLastRelease"+tc.name, `s = MkStr(x)
+func compileLastReleaseIR(t *testing.T, name, stmt string) string {
+	t.Helper()
+	ir, _ := compileScriptAndCodeIR(t, "planLastRelease"+name, `s = MkStr(x)
     s = "s-x"
 `, `n = 3
 sarr = ["x" "y"]
 s = "kept"
-`+tc.statement+`
+`+stmt+`
 n, s, sarr`)
-
-			cleared := strings.Index(ir, "store i1 false, ptr "+tc.ran+".mem")
-			parted := strings.Index(ir, "last_next_if:")
-			require.NotEqual(t, -1, cleared, "the flag must start false, so that it reads false where the final side never ran")
-			require.NotEqual(t, -1, parted, "expected the block the check before the final side admits")
-			require.Less(t, cleared, parted, "the flag must be cleared before the sides part")
-			require.Contains(t, ir, "store i1 true, ptr "+tc.ran+".mem", "the final side must set the flag")
-			require.Contains(t, ir, tc.ran+" = load i1, ptr "+tc.ran+".mem", "the branch must read the flag the final side sets")
-			require.Contains(t, ir, "br i1 "+tc.ran+", label %ran_if, label %ran_cont")
-			admitted := irBlock(ir, "ran_if")
-			require.Contains(t, admitted, tc.staged+" = load ptr, ptr "+tc.slot)
-			require.Contains(t, admitted, "call void @free(ptr "+tc.staged+")")
-		})
-	}
+	return ir
 }
 
-// A final side that is an || runs its second side only where the first one
-// failed, so that side has a bit and memory of its own: the block the
-// fallback admits sets the bit beside the value it stages, and only the block
-// a branch on that bit admits loads the value and releases it (plan §8).
-// Where the && stopped before the ||, neither side staged anything.
+// A last's final side runs only where the checks before it held (plan §8, §12):
+//   - A discarded final side releases in the release block behind %last_ran.
+//   - A failed checked read releases what its eval built inline, right after
+//     the eval ran under its bounds guard.
+//   - A failed check releases inline right after comparing inside last_next_if.
+//   - Each side of a final || releases inline right after its own comparison.
+func TestPlanLastReleasesFinalSideWhereItRan(t *testing.T) {
+	t.Run("Discarded", func(t *testing.T) {
+		ir := compileLastReleaseIR(t, "Discarded", `_ = n > 9 && MkStr(n)`)
+		cleared := strings.Index(ir, "store i1 false, ptr %last_ran.mem")
+		parted := strings.Index(ir, "last_next_if:")
+		require.NotEqual(t, -1, cleared, "the flag must start false")
+		require.NotEqual(t, -1, parted, "expected last_next_if")
+		require.Less(t, cleared, parted, "the flag must be cleared before the sides part")
+		require.Contains(t, ir, "store i1 true, ptr %last_ran.mem")
+		require.Contains(t, ir, "%last_ran = load i1, ptr %last_ran.mem")
+		require.Contains(t, ir, "br i1 %last_ran, label %ran_if, label %ran_cont")
+		admitted := irBlock(ir, "ran_if")
+		require.Contains(t, admitted, "%discard = load ptr, ptr %last_side.mem")
+		require.Contains(t, admitted, "call void @free(ptr %discard)")
+	})
+
+	t.Run("FailedRead", func(t *testing.T) {
+		ir := compileLastReleaseIR(t, "FailedRead", `s = n > 9 && (sarr[9] ⊕ "!")`)
+		built := irBlock(ir, "arr_get_cont")
+		failedBit := irCapture(t, built, `(%check_failed\d*) = xor i1 %assign_bounds_ok\d*, true`)
+		freeBlock := irBlock(ir, irCapture(t, built, `br i1 `+regexp.QuoteMeta(failedBit)+`, label %(skip_free_if\d*),`))
+		require.Contains(t, freeBlock, "call void @free(ptr %str_concat_result")
+		require.NotContains(t, ir, "ran_if:", "a failed read releases inline, not at commit")
+	})
+
+	t.Run("FailedCheck", func(t *testing.T) {
+		ir := compileLastReleaseIR(t, "FailedCheck", `s = n > 9 && MkStr(n) > "a"`)
+		nextBlock := irBlock(ir, "last_next_if")
+		failedBit := irCapture(t, nextBlock, `(%check_failed\d*) = xor i1 %\w+, true`)
+		freeBlock := irBlock(ir, irCapture(t, nextBlock, `br i1 `+regexp.QuoteMeta(failedBit)+`, label %(skip_free_if\d*),`))
+		require.Contains(t, freeBlock, "call void @free(ptr ")
+		require.NotContains(t, ir, "ran_if:", "failed check releases inline, not at commit")
+	})
+
+	t.Run("FinalFirstSide", func(t *testing.T) {
+		ir := compileLastReleaseIR(t, "FinalFirstSide", `s = n > 9 && (MkStr(n) > "zzz" || MkStr(n) > "a")`)
+		side0 := irBlock(ir, "last_next_if")
+		side0Free := irCapture(t, side0, `br i1 %check_failed\d*, label %(skip_free_if\d*),`)
+		require.Contains(t, irBlock(ir, side0Free), "call void @free(ptr ")
+
+		side1 := irBlock(ir, "first_fallback_if")
+		side1Free := irCapture(t, side1, `br i1 %check_failed\d*, label %(skip_free_if\d*),`)
+		require.Contains(t, irBlock(ir, side1Free), "call void @free(ptr ")
+		require.NotEqual(t, side0Free, side1Free)
+		require.NotContains(t, ir, "ran_if:", "both checks release inline, not at commit")
+	})
+}
+
+// A final side that is an || releases its first side's failed comparison inline
+// before entering its fallback, and its second side's failed comparison inline
+// inside its fallback block (plan §12). Where the && stopped before the ||,
+// neither side runs or frees anything.
 func TestPlanLastReleasesEachSideOfFinalFirstWhereItRan(t *testing.T) {
 	ir, _ := compileScriptAndCodeIR(t, "planFinalFirstRelease", `s = MkStr(x)
     s = "s-x"
@@ -2900,29 +2973,26 @@ s = "kept"
 s = n > 9 && (MkStr(n) > "zzz" || MkStr(n) > "a")
 n, s`)
 
-	fallback := irBlock(ir, "first_fallback_if")
-	flag := irCapture(t, fallback, `store i1 true, ptr (%last_ran\.mem\w+),`)
-	slot := irCapture(t, fallback, `store ptr %\w+, ptr (%first_side\.mem\w+),`)
-	cleared := strings.Index(ir, "store i1 false, ptr "+flag+",")
-	parted := strings.Index(ir, "last_next_if:")
-	require.NotEqual(t, -1, cleared, "the second side's bit must start false, so that it reads false where the side never ran")
-	require.NotEqual(t, -1, parted, "expected the block the check before the || admits")
-	require.Less(t, cleared, parted, "the second side's bit must be cleared before the sides part")
+	side0 := irBlock(ir, "last_next_if")
+	side0Call := irCapture(t, side0, `(%call_final\d*) = load ptr, ptr`)
+	side0FreeLabel := irCapture(t, side0, `br i1 %check_failed\d*, label %(skip_free_if\d*),`)
+	require.Contains(t, irBlock(ir, side0FreeLabel), "call void @free(ptr "+side0Call+")")
+	// Side 0's skip_free_if block must precede first_fallback_if in control flow:
+	// skip_free_cont branches directly to first_fallback_if.
+	side0Cont := irCapture(t, side0, `br i1 %check_failed\d*, label %`+regexp.QuoteMeta(side0FreeLabel)+`, label %(skip_free_cont\d*)`)
+	require.Contains(t, irBlock(ir, side0Cont), "label %first_fallback_if")
 
-	ran := irCapture(t, ir, `(%\w+) = load i1, ptr `+regexp.QuoteMeta(flag)+`,`)
-	admitted := irBlock(ir, irCapture(t, ir, `br i1 `+regexp.QuoteMeta(ran)+`, label %(\w+),`))
-	staged := irCapture(t, admitted, `(%\w+) = load ptr, ptr `+regexp.QuoteMeta(slot)+`,`)
-	require.Contains(t, admitted, "call void @free(ptr "+staged+")")
-
-	released := regexp.MustCompile(`(%temp_free\w*) = load ptr, ptr `+regexp.QuoteMeta(slot)+`,`).FindAllString(ir, -1)
-	require.Len(t, released, 1, "the second side's value must be released only where its own bit admits")
+	side1 := irBlock(ir, "first_fallback_if")
+	side1Call := irCapture(t, side1, `(%call_final\d*) = load ptr, ptr`)
+	side1FreeLabel := irCapture(t, side1, `br i1 %check_failed\d*, label %(skip_free_if\d*),`)
+	require.Contains(t, irBlock(ir, side1FreeLabel), "call void @free(ptr "+side1Call+")")
+	require.NotContains(t, ir, "ran_if:")
 }
 
-// A last that is a side of a first stages its value on a path of its own, so
-// the bit that says its final side ran is cleared before the sides part and
-// read where the mappings land: a side that never ran staged nothing to
-// release, and one that ran and then failed must release what it built
-// (plan §8).
+// In `s = sarr[9] || MkStr(a) > "a" && MkStr(b) > "zzz"`, a failed read
+// releases what it built before the fallback runs; on fallback, the tested
+// check MkStr(a) is freed before MkStr(b) runs, and MkStr(b) is freed inline
+// inside last_next_if if its comparison fails (plan §12).
 func TestPlanFirstReleasesLastSideWhereItRan(t *testing.T) {
 	ir, _ := compileScriptAndCodeIR(t, "planFirstLastRelease", `s = MkStr(x)
     s = "s-x"
@@ -2933,20 +3003,25 @@ s = "kept"
 s = sarr[9] || MkStr(a) > "a" && MkStr(b) > "zzz"
 a, b, s`)
 
-	cleared := strings.Index(ir, "store i1 false, ptr %first_side_ran.mem")
-	parted := strings.Index(ir, "first_fallback_if:")
-	require.NotEqual(t, -1, cleared, "expected the side's ran bit to be cleared")
-	require.NotEqual(t, -1, parted, "expected the fallback side's own block")
-	require.Less(t, cleared, parted, "the bit must be cleared before the sides part")
+	// sarr[9]'s eval releases what it built where the read failed.
+	readFree := irCapture(t, irBlock(ir, "arr_get_cont"), `br i1 %check_failed\d*, label %(skip_free_if\d*),`)
+	require.Contains(t, irBlock(ir, readFree), "call void @free(ptr ")
 
-	require.Contains(t, irBlock(ir, "last_next_if"), "store i1 true, ptr %first_side_ran.mem",
-		"the final side must set the first's own bit where it stages its value")
-	require.Contains(t, irBlock(ir, "first_fallback_cont"), "%first_side_ran = load i1, ptr %first_side_ran.mem",
-		"the bit must be read where every path reaches it")
-	require.Contains(t, ir, "br i1 %first_side_ran, label %ran_if")
-	admitted := irBlock(ir, "ran_if")
-	require.Contains(t, admitted, "= load ptr, ptr %last_side.mem")
-	require.Contains(t, admitted, "call void @free(ptr %temp_free")
+	// Inside first_fallback_if, tested MkStr(a) is freed before branching to last_next_if.
+	fallback := irBlock(ir, "first_fallback_if")
+	testedCall := irCapture(t, fallback, `(%call_final\d*) = load ptr, ptr`)
+	freePos := strings.Index(fallback, "call void @free(ptr "+testedCall+")")
+	nextBranch := strings.Index(fallback, "label %last_next_if")
+	require.NotEqual(t, -1, freePos, "tested MkStr(a) must be freed in first_fallback_if")
+	require.NotEqual(t, -1, nextBranch, "expected branch to last_next_if")
+	require.Less(t, freePos, nextBranch, "tested MkStr(a) must be freed before last_next_if runs")
+
+	// Inside last_next_if, MkStr(b) is freed inline on comparison failure.
+	lastNext := irBlock(ir, "last_next_if")
+	finalCall := irCapture(t, lastNext, `(%call_final\d*) = load ptr, ptr`)
+	freeLabel := irCapture(t, lastNext, `br i1 %check_failed\d*, label %(skip_free_if\d*),`)
+	require.Contains(t, irBlock(ir, freeLabel), "call void @free(ptr "+finalCall+")")
+	require.NotContains(t, ir, "ran_if:")
 }
 
 // A mapping that stores an unmanaged value lands as one store of the value
@@ -3019,14 +3094,14 @@ b, c`)
 		c.lowerEval(oneSlotEval, twoSlotNeed)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
-		c.lowerTested(oneSlotCheck, twoSlotNeed, nil)
+		c.lowerTested(oneSlotCheck, twoSlotNeed)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 3", func() {
-		c.lowerTestedSide(threeSlotAlignSide, twoSlotNeed, nil)
+		c.lowerTestedSide(threeSlotAlignSide, twoSlotNeed)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 3", func() {
 		flags := c.appendSideSourceFlags(nil, threeSlotAlignSide, false, 2, firstFlags)
-		c.lowerSide(threeSlotAlignSide, twoSlotNeed, nil, "first_side.mem", make([]loweredSource, len(flags)), flags)
+		c.lowerSide(threeSlotAlignSide, twoSlotNeed, "first_side.mem", make([]loweredSource, len(flags)), flags)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 1 does not match 2", func() {
 		c.narrowMask(twoSlotNeed, repeatBit(trueBit, 1))

@@ -1357,13 +1357,15 @@ func TestRenderFirst(t *testing.T) {
         %t0 =
             first Str
                 %t1 = eval owned Str sarr[9] [on-oob=fallback]
+                drop %t1 [on-fallback]
             fallback
                 %t2 = eval borrowed Str h
 
     commit
         s = %t0 [move %t1] [copy %t2]
-        drop %t1 [on-fallback]
-        drop s [old]
+
+    release
+        drop old s
 `
 	if got := p.Render(true); got != want {
 		t.Fatalf("expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1383,19 +1385,19 @@ func TestRenderFirst(t *testing.T) {
         %t1 =
             first Str
                 %t2 = eval owned Str sarr[9] [on-oob=fallback]
+                drop %t2 [on-fallback]
             fallback
                 %t3 = eval owned Str sarr[8] [on-oob=fallback]
+                drop %t3 [on-fallback]
             fallback
                 %t4 = eval owned Str sarr[7] [on-oob=skip]
+                drop %t4 [on-skip]
         %t5 = eval I64 7
 
     commit
         n = %t0
         z = %t1 [move] [on-skip=zero]
         m = %t5
-        drop %t2 [on-fallback]
-        drop %t3 [on-fallback]
-        drop %t4 [on-skip]
 `
 	if got := chain.Render(true); got != want {
 		t.Fatalf("chain render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1418,6 +1420,7 @@ func TestRenderFirst(t *testing.T) {
             first Str
                 last Str
                     %t1 = check owned Str MkStr(a) > "a"
+                    drop %t1
                 next
                     %t2 = eval owned Str MkStr(b)
             fallback
@@ -1425,8 +1428,9 @@ func TestRenderFirst(t *testing.T) {
 
     commit
         t = %t0 [move %t2] [copy %t3]
-        drop %t1
-        drop t [old]
+
+    release
+        drop old t
 `
 	if got := nested.Render(true); got != want {
 		t.Fatalf("nested last render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1449,21 +1453,23 @@ func TestRenderFirst(t *testing.T) {
             first Str
                 last Str
                     %t1 = check owned Str sarr[9] > "a" [on-oob=fallback]
+                    drop %t1
                 next
                     %t2 = eval owned Str sarr[8] [on-oob=fallback]
+                    drop %t2 [on-fallback]
             fallback
                 last Str
                     %t3 = check owned Str sarr[7] > "b" [on-oob=skip]
+                    drop %t3
                 next
                     %t4 = eval owned Str sarr[6] [on-oob=skip]
+                    drop %t4 [on-skip]
 
     commit
         s = %t0 [move] [on-skip=keep]
-        drop %t1
-        drop %t3
-        drop %t2 [on-fallback]
-        drop %t4 [on-skip]
-        drop s [old]
+
+    release
+        drop old s
 `
 	if got := lasts.Render(true); got != want {
 		t.Fatalf("render of a last for each side mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1552,6 +1558,7 @@ func TestRenderNestedFirst(t *testing.T) {
         %t0 =
             first Str
                 %t1 = check owned Str sarr[9] > "a" [on-oob=fallback]
+                drop %t1
             fallback
                 %t2 = check borrowed(t) Str t > "b"
         gate %t0
@@ -1559,8 +1566,9 @@ func TestRenderNestedFirst(t *testing.T) {
 
     commit
         s = %t3 [copy] [on-skip=keep]
-        drop %t1
-        drop s [old]
+
+    release
+        drop old s
 `
 	if got := gated.Render(true); got != want {
 		t.Fatalf("gate render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1579,14 +1587,16 @@ func TestRenderNestedFirst(t *testing.T) {
             next
                 first Str
                     %t2 = check owned Str sarr[9] > "a" [on-oob=fallback]
+                    drop %t2 [on-fallback]
                 fallback
                     %t3 = check owned Str sarr[8] > "b" [on-oob=skip]
+                    drop %t3 [on-skip]
 
     commit
         s = %t0 [move] [on-skip=keep]
-        drop %t2 [on-fallback]
-        drop %t3 [on-skip]
-        drop s [old]
+
+    release
+        drop old s
 `
 	if got := final.Render(true); got != want {
 		t.Fatalf("final first render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1606,16 +1616,18 @@ func TestRenderNestedFirst(t *testing.T) {
                 next
                     first Str
                         %t2 = check owned Str sarr[9] > "a" [on-oob=fallback]
+                        drop %t2 [on-fallback]
                     fallback
                         %t3 = check owned Str sarr[8] > "b" [on-oob=fallback]
+                        drop %t3 [on-fallback]
             fallback
                 %t4 = eval borrowed Str h
 
     commit
         s = %t0 [move %t2] [move %t3] [copy %t4]
-        drop %t2 [on-fallback]
-        drop %t3 [on-fallback]
-        drop s [old]
+
+    release
+        drop old s
 `
 	if got := nested.Render(true); got != want {
 		t.Fatalf("nested render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1632,15 +1644,15 @@ func TestRenderNestedFirst(t *testing.T) {
             last I64
                 first Str
                     %t1 = eval owned Str sarr[9] [on-oob=fallback]
+                    drop %t1
                 fallback
                     %t2 = check owned Str MkStr(b) > "a"
+                    drop %t2
             next
                 %t3 = eval I64 7
 
     commit
         x = %t0 [on-skip=keep]
-        drop %t1
-        drop %t2
 `
 	if got := tested.Render(true); got != want {
 		t.Fatalf("tested first render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1703,7 +1715,7 @@ func TestValidateGateRejects(t *testing.T) {
 
 // Plan §12: a check binds its outcome like an eval, and the gate that takes
 // it sits beneath with its region one level in. Each binding says what it
-// holds where the gate rejects, and what the check built is released first.
+// holds where the gate rejects, and what the check built is released inline.
 func TestRenderGate(t *testing.T) {
 	p := gatePlan()
 	Elaborate(p)
@@ -1728,14 +1740,16 @@ func TestRenderGate(t *testing.T) {
 
     execute
         %t0 = check owned Str sarr[1] > "m" [on-oob=skip]
+        drop %t0
         gate %t0
             %t1 = eval owned Str sarr[9] [on-oob=skip]
+            drop %t1 [on-skip]
 
     commit
         s = %t1 [move] [on-skip=keep]
-        drop %t0
-        drop %t1 [on-skip]
-        drop s [old]
+
+    release
+        drop old s
 `
 	if got := p.Render(true); got != want {
 		t.Fatalf("expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1799,7 +1813,7 @@ func TestValidateLastRejects(t *testing.T) {
 
 // Plan §12: a last prints as a first does, its sides in order under next. A
 // gate takes the last's own outcome, and a mapping takes it by one transfer,
-// the final side's. Each side that was only tested is dropped by name.
+// the final side's. Each side that was only tested is dropped inline.
 func TestRenderLast(t *testing.T) {
 	gated := lastGatePlan()
 	Elaborate(gated)
@@ -1833,14 +1847,16 @@ func TestRenderLast(t *testing.T) {
         %t0 =
             last Str
                 %t1 = check owned Str sarr[1] > "m" [on-oob=skip]
+                drop %t1
             next
                 %t2 = eval owned Str sarr[9] [on-oob=skip]
+                drop %t2 [on-skip]
 
     commit
         s = %t0 [move] [on-skip=keep]
-        drop %t1
-        drop %t2 [on-skip]
-        drop s [old]
+
+    release
+        drop old s
 `
 	if got := value.Render(true); got != want {
 		t.Fatalf("expanded value render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1872,7 +1888,7 @@ func TestValidateCheckRejects(t *testing.T) {
 }
 
 // Plan §12: a check a mapping takes prints as a gate's does, and what it built
-// is dropped where it skipped.
+// is dropped inline where it skipped.
 func TestRenderCheck(t *testing.T) {
 	p := checkPlan()
 	Elaborate(p)
@@ -1895,11 +1911,13 @@ func TestRenderCheck(t *testing.T) {
 
     execute
         %t0 = check owned Str MkStr(n) > "a"
+        drop %t0 [on-skip]
 
     commit
         s = %t0 [move] [on-skip=keep]
-        drop %t0 [on-skip]
-        drop s [old]
+
+    release
+        drop old s
 `
 	if got := p.Render(true); got != want {
 		t.Fatalf("expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -2049,7 +2067,9 @@ func TestRenderMultiOutput(t *testing.T) {
     commit
         a = %t0#0
         b = %t0#1 [move]
-        drop b [old]
+
+    release
+        drop old b
 `
 	if got := p.Render(true); got != wantExpanded {
 		t.Fatalf("multi-output expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, wantExpanded)
@@ -2087,7 +2107,9 @@ func TestRenderFunctionOutput(t *testing.T) {
 
         commit
             output res = %t0 [move]
-            drop res [old]
+
+        release
+            drop old res
 `
 	if got := p.Render(true); got != wantExpanded {
 		t.Fatalf("function output expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, wantExpanded)
@@ -2182,8 +2204,10 @@ func TestRenderExpandedOwnership(t *testing.T) {
     commit
         x = %t0 [move]
         _ = %t1
+
+    release
         drop %t1
-        drop x [old]
+        drop old x
 `
 	replace := replacePlan()
 	Elaborate(replace)
@@ -2237,17 +2261,19 @@ func TestRenderSkip(t *testing.T) {
 
     execute
         %t0 = eval owned Str sarr[9] [on-oob=skip]
+        drop %t0 [on-skip]
         %t1 = eval owned Str sarr[0] [on-oob=skip]
+        drop %t1 [on-skip]
         %t2 = eval owned Str sarr[1] [on-oob=skip]
 
     commit
         kept = %t0 [move] [on-skip=keep]
         fresh = %t1 [move] [on-skip=zero]
         _ = %t2
-        drop %t0 [on-skip]
-        drop %t1 [on-skip]
+
+    release
         drop %t2
-        drop kept [old]
+        drop old kept
 `
 	if got := p.Render(true); got != want {
 		t.Fatalf("expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -2564,16 +2590,16 @@ func TestRenderSlots(t *testing.T) {
         %t0 =
             first Str, Str
                 %t1 = check owned Str, owned Str PairStr(3, 1) > PairStr(1, 5)
+                drop %t1#0 [on-fallback]
+                drop %t1#1 [on-fallback]
             fallback
                 %t2 = eval owned Str, owned Str PairStr(9, 9)
+                drop %t2#0 [unneeded]
+                drop %t2#1 [unneeded]
 
     commit
         hoA = %t0#0 [move]
         hoB = %t0#1 [move]
-        drop %t1#0 [on-fallback]
-        drop %t1#1 [on-fallback]
-        drop %t2#0 [unneeded]
-        drop %t2#1 [unneeded]
 `
 	if got := unneeded.Render(true); got != want {
 		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -2687,6 +2713,7 @@ func TestRenderSelections(t *testing.T) {
             first I64
                 last I64
                     %t1 = check owned Str MkStr(1) > "a"
+                    drop %t1
                 next
                     %t2 = eval I64 5
             fallback
@@ -2695,7 +2722,6 @@ func TestRenderSelections(t *testing.T) {
 
     commit
         x = %t4 [on-skip=keep]
-        drop %t1
 `
 	if got := checkSelectionTested.Render(true); got != want {
 		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)

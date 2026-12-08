@@ -16,7 +16,7 @@ import (
 func (p *AssignPlan) Render(expanded bool) string {
 	var b strings.Builder
 	writeHead(&b, p.Head)
-	writeNodes(&b, executeIndent, p.Execute, resolvedBySkip, expanded)
+	p.writeNodes(&b, executeIndent, p.Execute, resolvedBySkip, expanded)
 
 	b.WriteString("\n    commit\n")
 	for _, m := range p.Commit {
@@ -30,7 +30,7 @@ func (p *AssignPlan) Render(expanded bool) string {
 		b.WriteString("\n")
 	}
 	if expanded {
-		p.writeReleases(&b)
+		p.writeReleaseBlock(&b)
 	}
 
 	return placed(b.String(), p.Func)
@@ -88,15 +88,16 @@ const (
 )
 
 // writeNodes writes a region's nodes at indent; by is what resolves a failure
-// in the region. An align and an all build nothing, so they print no
-// ownership word, and an all prints no type, having no value.
-func writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool) {
+// in the region. In expanded mode, each inline drop prints right after the
+// node where it runs (plan §12). An align and an all build nothing, so they
+// print no ownership word, and an all prints no type, having no value.
+func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool) {
 	for _, node := range nodes {
 		switch n := node.(type) {
 		case *Eval:
 			writeEval(b, indent, n, by, expanded)
 		case *First, *Last:
-			writeSelection(b, indent, selectionOf(n), by, expanded)
+			p.writeSelection(b, indent, selectionOf(n), by, expanded)
 		case *Check:
 			fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(n.Result, "check", n.Slots, checkOperand(n), n.Checked, by, expanded))
 		case *Align:
@@ -105,7 +106,35 @@ func writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, ex
 			fmt.Fprintf(b, "%s%%t%d = all %%t%d\n", indent, n.Result, n.Source)
 		case *Gate:
 			fmt.Fprintf(b, "%sgate %%t%d\n", indent, n.Cond)
-			writeNodes(b, indent+level, n.Body, by, expanded)
+			p.writeNodes(b, indent+level, n.Body, by, expanded)
+		}
+		if expanded {
+			p.writeNodeDrops(b, indent, node, by)
+		}
+	}
+}
+
+// writeNodeDrops prints the derived inline drops that run right after node in
+// its region, as the lowering runs them: what node's own work releases, its
+// failed, unneeded and only-tested slots.
+func (p *AssignPlan) writeNodeDrops(b *strings.Builder, indent string, node Node, by resolver) {
+	id, binds := result(node)
+	if !binds {
+		return
+	}
+	for _, ref := range p.Skipped {
+		if ref.Outcome == id {
+			fmt.Fprintf(b, "%sdrop %s [on-%s]\n", indent, p.refString(ref), by)
+		}
+	}
+	for _, ref := range p.Unneeded {
+		if ref.Outcome == id {
+			fmt.Fprintf(b, "%sdrop %s [unneeded]\n", indent, p.refString(ref))
+		}
+	}
+	for _, ref := range p.Tested {
+		if ref.Outcome == id {
+			fmt.Fprintf(b, "%sdrop %s\n", indent, p.refString(ref))
 		}
 	}
 }
@@ -211,7 +240,7 @@ func (sel selection) sideResolver(i int, by resolver) resolver {
 // every side after the first. A selection that binds no outcome prints its head where the
 // outcome line would have gone, so its sides stay one level in from it. by is
 // what resolves a failure of the selection.
-func writeSelection(b *strings.Builder, indent string, sel selection, by resolver, expanded bool) {
+func (p *AssignPlan) writeSelection(b *strings.Builder, indent string, sel selection, by resolver, expanded bool) {
 	head := indent
 	if sel.id != NoOutcome {
 		fmt.Fprintf(b, "%s%%t%d =\n", indent, sel.id)
@@ -223,7 +252,7 @@ func writeSelection(b *strings.Builder, indent string, sel selection, by resolve
 		if i > 0 {
 			fmt.Fprintf(b, "%s%s\n", head, sel.clause)
 		}
-		writeNodes(b, head+level, side, sel.sideResolver(i, by), expanded)
+		p.writeNodes(b, head+level, side, sel.sideResolver(i, by), expanded)
 	}
 }
 
@@ -429,59 +458,17 @@ func (policy SkipPolicy) String() string {
 	return fmt.Sprintf("skip-policy(%d)", int(policy))
 }
 
-// writeReleases names each release by the value it frees: what a node that is
-// only tested built, what a failed eval or check built, tagged with what its
-// failure does, a slot built where it was not needed, an outcome mapped to
-// `_`, or a target's old value.
-func (p *AssignPlan) writeReleases(b *strings.Builder) {
-	for _, ref := range p.Tested {
-		fmt.Fprintf(b, "        drop %s\n", p.refString(ref))
+// writeReleaseBlock writes the commit-decided releases after commit (plan §12):
+// discarded owned outcomes and replaced targets' old values.
+func (p *AssignPlan) writeReleaseBlock(b *strings.Builder) {
+	if len(p.Discarded) == 0 && len(p.Replaced) == 0 {
+		return
 	}
-	for _, ref := range p.Skipped {
-		fmt.Fprintf(b, "        drop %s [on-%s]\n", p.refString(ref), p.failure(ref.Outcome))
-	}
-	for _, ref := range p.Unneeded {
-		fmt.Fprintf(b, "        drop %s [unneeded]\n", p.refString(ref))
-	}
+	b.WriteString("\n    release\n")
 	for _, ref := range p.Discarded {
 		fmt.Fprintf(b, "        drop %s\n", p.refString(ref))
 	}
 	for _, name := range p.Replaced {
-		fmt.Fprintf(b, "        drop %s [old]\n", name)
+		fmt.Fprintf(b, "        drop old %s\n", name)
 	}
-}
-
-// failure is what the failure of the node whose outcome is id does, which its
-// place says as it says what a failed access does: the nearest fallback that
-// follows a side holding the node runs, and with none the failure reaches the
-// commit and skips the outcome.
-func (p *AssignPlan) failure(id OutcomeID) resolver {
-	for _, node := range p.Values() {
-		if by, found := resolverOf(node, id, resolvedBySkip); found {
-			return by
-		}
-	}
-	return resolvedBySkip
-}
-
-// resolverOf finds the node that binds id, node itself or one inside its
-// sides, and returns what resolves its failure; by resolves a failure of node,
-// and of every node of a side.
-func resolverOf(node Node, id OutcomeID, by resolver) (resolver, bool) {
-	if bound, binds := result(node); binds && bound == id {
-		return by, true
-	}
-	if sidesOf(node) == nil {
-		return by, false
-	}
-
-	sel := selectionOf(node)
-	for i, side := range sel.sides {
-		for _, sideNode := range side {
-			if sideBy, found := resolverOf(sideNode, id, sel.sideResolver(i, by)); found {
-				return sideBy, true
-			}
-		}
-	}
-	return by, false
 }
