@@ -92,7 +92,7 @@ sets `q`.
 These spellings stop despite a check, because today the divide or call runs before
 the check does:
 
-- A read runs after the comparisons beside it: `x = (7 ÷ n + v[9]) > 0` and
+- A read runs after the comparison beside it:
   `x = (v[9] + 1) + ((7 ÷ n) > 0)`.
 - A fallback's right side runs before a later check:
   `x = ((a > 9) || Div(7, n)) + (n != 0)`.

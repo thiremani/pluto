@@ -553,14 +553,17 @@ keeps text order (`v = io()`, then `x = v + (v > 0)`).
 **Status (decided; PIR Steps 6–8):** today's lowering follows this order for
 comparisons: after a failed comparison, the calls and divides in that slot's
 later checks and other work don't run. An out-of-bounds read is a condition
-wherever one is tested, but not yet a check that runs first: it is tested where
-it is read, so `Loud(1) + arr[oob]` calls `Loud`. An `||` runs
+wherever one is tested, and where PIR plans its statement it is a check that
+runs first, so `x = Loud(1) + arr[oob]` calls no `Loud`. Elsewhere, as in a
+value whose top is an operator over a condition, it is tested where it is
+read. An `&&` runs whole among the checks, its final side included, so
+`(((1 > 0) && Loud(5)) + arr[oob]) > 0` calls `Loud`. An `||` runs
 where it stands among the checks, so `((1 > 9) || Loud(2)) + (1 > 2)` calls
 `Loud`. A comparison with no range runs before the loop of a ranged check beside
 it. A zero divisor stops the program unless a check of its own scope and slot has
-failed by then, so `(7 ÷ n + arr[oob]) > 0` stops. PIR Step 6 makes non-ranged
-statements and prints check first, and ranged statements and collector cells
-follow when they migrate in Steps 7 and 8.
+failed by then, so `(arr[oob] + 1) + ((7 ÷ n) > 0)` stops. PIR Step 6 makes
+non-ranged statements and prints check first, and ranged statements and
+collector cells follow when they migrate in Steps 7 and 8.
 
 ## Why this model
 
