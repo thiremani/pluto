@@ -3464,14 +3464,13 @@ s
 s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)
 s`)
 
-	// Bounds check sits before arr_get_if; OOB never calls arr_str_get,
-	// never allocates an empty string, and never calls str_concat.
-	arrGetIf := irBlock(ir, "arr_get_if")
-	require.Contains(t, arrGetIf, "call ptr @arr_str_get(")
-	arrGetCont := irBlock(ir, "arr_get_cont")
-	require.Contains(t, arrGetCont, "br i1 %idx_in_bounds, label %sel_if, label %sel_cont")
-	require.NotContains(t, arrGetCont, "strdup")
-	require.NotContains(t, arrGetCont, "str_concat")
+	// Only arr_get_if fetches the element. Out of bounds, the path from the
+	// bounds check to the fallback's branch calls nothing: no arr_str_get, no
+	// empty string, no str_concat, no free.
+	require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_get(")
+	oob := irFalsePath(t, ir, "%idx_in_bounds")
+	require.NotContains(t, oob, "call ")
+	require.Contains(t, oob, "br i1 %first_failed, label %first_fallback_if,")
 
 	// Concatenation, comparison, inline skip_free, and inline sel_free all run
 	// inside sel_if (in-bounds path only), strictly before first_fallback_if.
@@ -3489,8 +3488,6 @@ s`)
 	require.Contains(t, afterSkipFree, "call void @free(ptr ")
 	require.Contains(t, afterSkipFree, "br label %sel_cont")
 
-	selCont := irBlock(ir, "sel_cont")
-	require.Contains(t, selCont, "label %first_fallback_if")
 	fallback := irBlock(ir, "first_fallback_if")
 	require.Contains(t, fallback, "MkStr")
 	require.NotContains(t, ir, "ran_if:")
