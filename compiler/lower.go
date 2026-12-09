@@ -489,10 +489,10 @@ func (c *Compiler) lowerSelectedSource(plan *pir.AssignPlan, sup pir.Supplier, s
 }
 
 // lowerWithSelections recursively evaluates st.sels from idx on under need,
-// entering a guarded region after each selection so non-taken owned selections
-// are released at last use (and on intervening failed-check exits) and a taken
-// bare-left owned selection (takenSym) is released if any later selection
-// fails before st.sup runs.
+// entering a guarded region after each selection, and runs the plan's Read and
+// Exit drops. A read-drop runs where its selection's region closes, which every
+// later failure's exit passes through, so only the selection the reader takes
+// (takenSym) is released on each later failure's exit, before st.sup runs.
 func (c *Compiler) lowerWithSelections(st *selectionLowering, idx int, need slotMask, takenSym *Symbol) {
 	if idx == len(st.sels) {
 		c.lowerSelectedBody(st, need)
@@ -514,8 +514,9 @@ func (c *Compiler) lowerWithSelections(st *selectionLowering, idx int, need slot
 		res = c.lowerWhole(selNode, selNeed)
 	}
 
-	ownedSel := isOwnedSelection(selNode)
-	taken := pir.TakesSelection(st.sup, sel)
+	ref := pir.OutcomeRef{Outcome: sel.Outcome}
+	readDrop := slices.Contains(st.plan.Read, ref)
+	exitDrop := !readDrop && slices.Contains(st.plan.Exit, ref)
 	var onFail func()
 	if takenSym != nil {
 		onFail = func() { c.freeSymbolValue(takenSym, "sel_exit_free") }
@@ -523,30 +524,29 @@ func (c *Compiler) lowerWithSelections(st *selectionLowering, idx int, need slot
 
 	if res.yielded.width == 1 {
 		c.withCondBranch(res.yielded.at(0), "sel", func() {
-			c.continueSelection(st, idx, need, sel, res.out, ownedSel, taken, takenSym)
+			c.continueSelection(st, idx, need, sel, res.out, readDrop, exitDrop, takenSym)
 		}, onFail)
 		return
 	}
 
 	nextNeed := c.narrowMask(need, res.yielded)
 	c.withNeedElse(nextNeed, "sel", func(inner slotMask) {
-		c.continueSelection(st, idx, inner, sel, res.out, ownedSel, taken, takenSym)
+		c.continueSelection(st, idx, inner, sel, res.out, readDrop, exitDrop, takenSym)
 	}, onFail)
 }
 
 // continueSelection runs strictly inside the surviving branch after selection
 // idx succeeded: loads the selection's value, binds it in st.values, recurses
-// to remaining selections / st.sup, and releases a non-taken owned selection
-// immediately upon exit.
-func (c *Compiler) continueSelection(st *selectionLowering, idx int, need slotMask, sel pir.SelectionRef, out []*Symbol, ownedSel, taken bool, takenSym *Symbol) {
+// to remaining selections / st.sup, and runs its read-drop upon exit.
+func (c *Compiler) continueSelection(st *selectionLowering, idx int, need slotMask, sel pir.SelectionRef, out []*Symbol, readDrop, exitDrop bool, takenSym *Symbol) {
 	derefed := c.derefSlots(out)
 	st.values[sel.Expr] = derefed
 	nextTaken := takenSym
-	if ownedSel && taken {
+	if exitDrop {
 		nextTaken = derefed[0]
 	}
 	c.lowerWithSelections(st, idx+1, need, nextTaken)
-	if ownedSel && !taken {
+	if readDrop {
 		c.freeSymbolValue(derefed[0], "sel_free")
 	}
 }
@@ -618,12 +618,6 @@ func (c *Compiler) recordSelectedBuilt(builtFlags []llvm.Value, sup pir.Supplier
 		return
 	}
 	c.storeMask(builtFlags, need)
-}
-
-// isOwnedSelection reports a checked-eval selection whose slot owns heap state.
-func isOwnedSelection(node pir.Node) bool {
-	ev, isEval := node.(*pir.Eval)
-	return isEval && len(ev.Slots) == 1 && ev.Slots[0].Ownership == pir.Owned
 }
 
 // commitValues lands every node's mappings, then runs the release block
