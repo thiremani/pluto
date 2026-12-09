@@ -1547,59 +1547,27 @@ func discardsAny(plan *pir.AssignPlan, sources []loweredSource) bool {
 // whole-node run), and one per slot where built varies by slot (a slotwise
 // operator).
 func (c *Compiler) dropBuiltSlots(refs []pir.OutcomeRef, src loweredSource, loadName string) {
-	own := sourceSlots(src, nil)
-	if !namesSlots(refs, src.id, own) {
+	var named []int
+	for _, ref := range refs {
+		if ref.Outcome == src.id {
+			named = append(named, ref.Slot)
+		}
+	}
+	if len(named) == 0 {
 		return
 	}
 	if bit, uniform := src.built.uniformBit(); uniform {
 		c.withCondBranch(bit, "ran", func() {
-			c.dropSourceSlots(refs, src, own, loadName)
+			for _, slot := range named {
+				c.freeSymbolValue(src.out[slot], loadName)
+			}
 		}, nil)
 		return
 	}
-	for _, slot := range own {
-		if !namesSlots(refs, src.id, []int{slot}) {
-			continue
-		}
+	for _, slot := range named {
 		c.withCondBranch(src.built.at(slot), "ran", func() {
-			c.dropSourceSlots(refs, src, []int{slot}, loadName)
+			c.freeSymbolValue(src.out[slot], loadName)
 		}, nil)
-	}
-}
-
-// sourceSlots lists the slots of src's own outcome behind the selection slots
-// of group, every one where group is nil: slot by slot, or the one slot an
-// align repeats.
-func sourceSlots(src loweredSource, group []int) []int {
-	if len(src.out) == 1 {
-		return []int{0}
-	}
-	if group != nil {
-		return group
-	}
-	all := make([]int, len(src.out))
-	for i := range all {
-		all[i] = i
-	}
-	return all
-}
-
-// namesSlots reports whether refs names one of the slots of outcome id.
-func namesSlots(refs []pir.OutcomeRef, id pir.OutcomeID, slots []int) bool {
-	for _, ref := range refs {
-		if ref.Outcome == id && slices.Contains(slots, ref.Slot) {
-			return true
-		}
-	}
-	return false
-}
-
-// dropSourceSlots releases the slots of src that refs names among slots.
-func (c *Compiler) dropSourceSlots(refs []pir.OutcomeRef, src loweredSource, slots []int, loadName string) {
-	for _, ref := range refs {
-		if ref.Outcome == src.id && slices.Contains(slots, ref.Slot) {
-			c.freeSymbolValue(src.out[ref.Slot], loadName)
-		}
 	}
 }
 
