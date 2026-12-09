@@ -93,10 +93,10 @@ const (
 // print no ownership word, and an all prints no type, having no value.
 func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool) {
 	var children map[Node][]Node
-	var readers map[Node]Node
+	var sites map[Node]selectionSite
 	if expanded {
 		_, children, _, _ = regionChildren(nodes)
-		readers = selectionReaders(children)
+		sites = p.selectionSites(children)
 	}
 	for _, node := range nodes {
 		switch n := node.(type) {
@@ -115,18 +115,19 @@ func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node,
 			p.writeNodes(b, indent+level, n.Body, by, expanded)
 		}
 		if expanded {
-			p.writeNodeDrops(b, indent, node, children, readers, by)
+			p.writeNodeDrops(b, indent, node, children, sites, by)
 		}
 	}
 }
 
 // writeNodeDrops prints the derived inline drops that run right after node in
-// its region, whose selection tree children and readers give, as the lowering
+// its region, whose selection tree children and sites give, as the lowering
 // runs them: what node's own work releases (failed-check, unneeded-slot and
 // tested drops), then the last-use drops of its non-taken owned selections,
-// innermost first, then, where node may fail, the failure-exit drops of the
-// earlier owned selections its failure leaves unread.
-func (p *AssignPlan) writeNodeDrops(b *strings.Builder, indent string, node Node, children map[Node][]Node, readers map[Node]Node, by resolver) {
+// innermost first, then, where node may fail, for each reader its failure
+// keeps from running, innermost first, the failure-exit drops of the earlier
+// owned selections that reader leaves unread.
+func (p *AssignPlan) writeNodeDrops(b *strings.Builder, indent string, node Node, children map[Node][]Node, sites map[Node]selectionSite, by resolver) {
 	id, binds := result(node)
 	if !binds {
 		return
@@ -158,8 +159,10 @@ func (p *AssignPlan) writeNodeDrops(b *strings.Builder, indent string, node Node
 	if out, isOutcome := node.(Outcome); !isOutcome || !out.MayFail() {
 		return
 	}
-	for _, ref := range p.exitReleases(node, children, readers) {
-		fmt.Fprintf(b, "%sdrop %s [on-%s]\n", indent, p.refString(ref), by)
+	for site, isSelection := sites[node]; isSelection; site, isSelection = sites[site.reader] {
+		for _, ref := range site.exits {
+			fmt.Fprintf(b, "%sdrop %s [on-%s]\n", indent, p.refString(ref), by)
+		}
 	}
 }
 

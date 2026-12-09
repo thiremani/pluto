@@ -818,51 +818,52 @@ func ownedSlots(sel Node) []OutcomeRef {
 	return refs
 }
 
-// exitReleases returns the Exit drops node's failure runs, in the order the
-// lowering frees them: for each reader the failure keeps from running,
-// innermost first, the owned selections it read before the failing one, the
-// one it takes first and the rest newest first. children and readers give the
-// region's selection tree.
-func (p *AssignPlan) exitReleases(node Node, children map[Node][]Node, readers map[Node]Node) []OutcomeRef {
-	var refs []OutcomeRef
-	for sel, reader := node, readers[node]; reader != nil; sel, reader = reader, readers[reader] {
-		direct := children[reader]
-		earlier := direct[:slices.Index(direct, sel)]
-		sels := SelectionsOf(reader)
-		for j, selNode := range earlier {
-			if TakesSelection(reader, sels[j]) {
-				refs = p.appendExitDrops(refs, selNode)
-			}
-		}
-		for j := len(earlier) - 1; j >= 0; j-- {
-			if !TakesSelection(reader, sels[j]) {
-				refs = p.appendExitDrops(refs, earlier[j])
-			}
-		}
-	}
-	return refs
+// selectionSite is where a selection sits in its region's selection tree:
+// the node that reads it, and the exit drops a failure at or under it runs
+// for that reader, of the reader's earlier owned selections, in the order the
+// lowering frees them, the one the reader takes first, then the rest newest
+// first.
+type selectionSite struct {
+	reader Node
+	exits  []OutcomeRef
 }
 
-// appendExitDrops appends the owned slots of sel that p's Exit drops list.
-func (p *AssignPlan) appendExitDrops(refs []OutcomeRef, sel Node) []OutcomeRef {
-	for _, ref := range ownedSlots(sel) {
-		if slices.Contains(p.Exit, ref) {
-			refs = append(refs, ref)
-		}
+// selectionSites maps each selection of the selection tree children gives to
+// its site, whose exits are the ones p's Exit records.
+func (p *AssignPlan) selectionSites(children map[Node][]Node) map[Node]selectionSite {
+	listed := make(map[OutcomeRef]bool, len(p.Exit))
+	for _, ref := range p.Exit {
+		listed[ref] = true
 	}
-	return refs
-}
 
-// selectionReaders maps each selection of a region's selection tree to the
-// node that reads it.
-func selectionReaders(children map[Node][]Node) map[Node]Node {
-	readers := make(map[Node]Node)
+	sites := make(map[Node]selectionSite)
 	for reader, direct := range children {
-		for _, sel := range direct {
-			readers[sel] = reader
+		sels := SelectionsOf(reader)
+		var taken, exits []OutcomeRef
+		var rest [][]OutcomeRef
+		for j, sel := range direct {
+			sites[sel] = selectionSite{reader: reader, exits: exits}
+			var owned []OutcomeRef
+			for _, ref := range ownedSlots(sel) {
+				if listed[ref] {
+					owned = append(owned, ref)
+				}
+			}
+			if len(owned) == 0 {
+				continue
+			}
+			if TakesSelection(reader, sels[j]) {
+				taken = append(taken, owned...)
+			} else {
+				rest = append(rest, owned)
+			}
+			exits = slices.Clone(taken)
+			for k := len(rest) - 1; k >= 0; k-- {
+				exits = append(exits, rest[k]...)
+			}
 		}
 	}
-	return readers
+	return sites
 }
 
 // source is one node a mapping can take its value from, and the slot it
