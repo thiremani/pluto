@@ -1548,7 +1548,7 @@ func TestRenderFirst(t *testing.T) {
         s = %t0 [move %t1] [copy %t2]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := p.Render(true); got != want {
 		t.Fatalf("expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1610,7 +1610,7 @@ func TestRenderFirst(t *testing.T) {
         t = %t0 [move %t2] [copy %t3]
 
     release
-        drop old t
+        drop t [old]
 `
 	if got := nested.Render(true); got != want {
 		t.Fatalf("nested last render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1649,7 +1649,7 @@ func TestRenderFirst(t *testing.T) {
         s = %t0 [move] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := lasts.Render(true); got != want {
 		t.Fatalf("render of a last for each side mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1749,7 +1749,7 @@ func TestRenderNestedFirst(t *testing.T) {
         s = %t4 [copy] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := gated.Render(true); got != want {
 		t.Fatalf("gate render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1779,7 +1779,7 @@ func TestRenderNestedFirst(t *testing.T) {
         s = %t0 [move] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := final.Render(true); got != want {
 		t.Fatalf("final first render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1812,7 +1812,7 @@ func TestRenderNestedFirst(t *testing.T) {
         s = %t0 [move %t3] [move %t5] [copy %t6]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := nested.Render(true); got != want {
 		t.Fatalf("nested render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -1956,7 +1956,7 @@ func TestRenderGate(t *testing.T) {
         s = %t2 [move] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := p.Render(true); got != want {
 		t.Fatalf("expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -2073,7 +2073,7 @@ func TestRenderLast(t *testing.T) {
         s = %t0 [move] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := value.Render(true); got != want {
 		t.Fatalf("expanded value render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -2134,7 +2134,7 @@ func TestRenderCheck(t *testing.T) {
         s = %t0 [move] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := p.Render(true); got != want {
 		t.Fatalf("expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -2286,7 +2286,7 @@ func TestRenderMultiOutput(t *testing.T) {
         b = %t0#1 [move]
 
     release
-        drop old b
+        drop b [old]
 `
 	if got := p.Render(true); got != wantExpanded {
 		t.Fatalf("multi-output expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, wantExpanded)
@@ -2326,7 +2326,7 @@ func TestRenderFunctionOutput(t *testing.T) {
             output res = %t0 [move]
 
         release
-            drop old res
+            drop res [old]
 `
 	if got := p.Render(true); got != wantExpanded {
 		t.Fatalf("function output expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, wantExpanded)
@@ -2424,7 +2424,7 @@ func TestRenderExpandedOwnership(t *testing.T) {
 
     release
         drop %t1
-        drop old x
+        drop x [old]
 `
 	replace := replacePlan()
 	Elaborate(replace)
@@ -2488,7 +2488,7 @@ func TestRenderSkip(t *testing.T) {
 
     release
         drop %t2
-        drop old kept
+        drop kept [old]
 `
 	if got := p.Render(true); got != want {
 		t.Fatalf("expanded render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -3093,7 +3093,7 @@ func TestRenderChecksFirst(t *testing.T) {
         s = %t0 [move %t2] [copy %t3]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := concatFallback.Render(true); got != want {
 		t.Fatalf("checked concat fallback mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -3121,7 +3121,7 @@ func TestRenderChecksFirst(t *testing.T) {
         s = %t0 [move %t3] [copy %t4]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := twoRead.Render(true); got != want {
 		t.Fatalf("two-read check fallback mismatch:\ngot:\n%s\nwant:\n%s", got, want)
@@ -3169,7 +3169,7 @@ func TestRenderChecksFirst(t *testing.T) {
         s = %t4 [move] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `
 	if got := mixed.Render(true); got != want {
 		t.Fatalf("mixed nested reads mismatch:\ngot:\n%s\nwant:\n%s", got, want)

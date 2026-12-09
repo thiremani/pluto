@@ -566,7 +566,7 @@ d1, d2`)
         d2 = %t1 [copy]
 
     release
-        drop old d2
+        drop d2 [old]
 `, plans[2].Render(true))
 }
 
@@ -597,7 +597,7 @@ x, y`)
         x = %t0 [move]
 
     release
-        drop old x
+        drop x [old]
 `, plans[1].Render(true))
 	require.Equal(t, `assign _
     source
@@ -635,7 +635,7 @@ x, y`)
         y = %t1 [move]
 
     release
-        drop old y
+        drop y [old]
 `, plans[5].Render(true))
 }
 
@@ -721,7 +721,7 @@ arr1, arr2`)
         arr2 = %t0 [move]
 
     release
-        drop old arr2
+        drop arr2 [old]
 `, plans[2].Render(true))
 	require.Equal(t, `assign arr1
     source
@@ -734,7 +734,7 @@ arr1, arr2`)
         arr1 = %t0 [move]
 
     release
-        drop old arr1
+        drop arr1 [old]
 `, plans[3].Render(true))
 }
 
@@ -865,7 +865,7 @@ copy, other, text`)
         other = %t0 [copy]
 
     release
-        drop old other
+        drop other [old]
 `, plans[3].Render(true))
 	require.True(t, plans[3].Commit[0].Target.TypeOwnsHeap)
 	require.True(t, plans[3].Commit[0].Target.HoldsHeap)
@@ -989,7 +989,7 @@ d, l, r, n, copied.age, tag`)
 
     release
         drop %t0#1
-        drop old l
+        drop l [old]
 `, plans[3].Render(true))
 	require.Equal(t, `assign copied, tag
     source
@@ -1093,7 +1093,7 @@ n, o, k, p, q, one, acc`)
             output out = %t0 [move]
 
         release
-            drop old out
+            drop out [old]
 `, plans[10].Render(true))
 	// A borrowed input survives the call, so the output gets its own copy.
 	require.Equal(t, `    assign kept
@@ -1107,7 +1107,7 @@ n, o, k, p, q, one, acc`)
             output kept = %t0 [copy]
 
         release
-            drop old kept
+            drop kept [old]
 `, plans[11].Render(true))
 	// A static string entering an output whose type owns heap is copied.
 	require.Equal(t, `    assign out
@@ -1121,7 +1121,7 @@ n, o, k, p, q, one, acc`)
             output out = %t0 [copy]
 
         release
-            drop old out
+            drop out [old]
 `, plans[12].Render(true))
 	// Row 14a: a rejected gate leaves an output holding what it held.
 	require.Equal(t, `    assign out
@@ -1137,7 +1137,7 @@ n, o, k, p, q, one, acc`)
             output out = %t1 [move] [on-skip=keep]
 
         release
-            drop old out
+            drop out [old]
 `, plans[13].Render(true))
 }
 
@@ -1381,7 +1381,7 @@ x, three, t, u, lb`)
         t = %t0 [move] [on-skip=keep]
 
     release
-        drop old t
+        drop t [old]
 `, plans[5].Render(true))
 	// A last may skip its own mapping, so neither borrow takes the other's
 	// old value: where a gate moves both strings of a swap, this copies both.
@@ -1402,8 +1402,8 @@ x, three, t, u, lb`)
         u = %t3 [copy]
 
     release
-        drop old t
-        drop old u
+        drop t [old]
+        drop u [old]
 `, plans[6].Render(true))
 	// A chain in value position is one last, and a read in its final side
 	// skips it where the read fails.
@@ -1538,7 +1538,7 @@ x, g, s`)
         s = %t0 [move] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `, plans[6].Render(true))
 }
 
@@ -1720,7 +1720,7 @@ keep, fresh, s, h1, h2, r`)
         s = %t1 [move] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `, plans[6].Render(true))
 	// Row 5d: a discard keeps nothing, and its outcome is released where built.
 	require.Equal(t, `assign _
@@ -1767,8 +1767,8 @@ keep, fresh, s, h1, h2, r`)
         h2 = %t1 [move] [on-skip=keep]
 
     release
-        drop old h1
-        drop old h2
+        drop h1 [old]
+        drop h2 [old]
 `, plans[12].Render(true))
 	// An output is never fresh, so it keeps the value it holds.
 	require.Equal(t, `    assign res
@@ -1851,7 +1851,7 @@ a, s, c, g, p, q, r, w`)
         s = %t0 [move %t1] [copy %t2]
 
     release
-        drop old s
+        drop s [old]
 `, plans[6].Render(true))
 	// A chain is one first, however it is grouped.
 	require.Equal(t, `assign c
@@ -2339,7 +2339,7 @@ x, v, t, u, y`)
         t = %t0 [move] [on-skip=keep]
 
     release
-        drop old t
+        drop t [old]
 `, plans[12].Render(true))
 	// A first in a last in a first: no fallback follows %t5 inside its own
 	// first, and the outer one resolves its failure. The mapping names each
@@ -2421,7 +2421,7 @@ s, c, v`)
         s = %t1 [copy] [on-skip=keep]
 
     release
-        drop old s
+        drop s [old]
 `, plans[3].Render(true))
 	require.Equal(t, `assign c
     source
@@ -3332,7 +3332,7 @@ x, s, v, r, mx, my, c, cell`)
         s = %t0 [move]
 
     release
-        drop old s
+        drop s [old]
 `, bySource[`s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)`].Render(true))
 
 	require.Equal(t, `assign s
@@ -3355,7 +3355,7 @@ x, s, v, r, mx, my, c, cell`)
         s = %t0 [move]
 
     release
-        drop old s
+        drop s [old]
 `, bySource[`s = (sarr[i] > sarr[j]) || MkStr(m)`].Render(true))
 
 	require.Equal(t, `assign v
@@ -3404,8 +3404,8 @@ x, s, v, r, mx, my, c, cell`)
         my = %t0#1 [move] [on-skip=keep]
 
     release
-        drop old mx
-        drop old my
+        drop mx [old]
+        drop my [old]
 `, bySource[`mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])`].Render(true))
 
 	// Failing && selection runs before non-failing || selection (plan §12),
@@ -3444,7 +3444,7 @@ x, s, v, r, mx, my, c, cell`)
         cell = %t1 [move] [on-skip=keep]
 
     release
-        drop old cell
+        drop cell [old]
 `, bySource[`cell = mat[i][j]`].Render(true))
 }
 

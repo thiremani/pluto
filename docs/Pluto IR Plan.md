@@ -723,7 +723,7 @@ side is spelled as the node it is — an `eval`, a `check`, or a `last`, an
 is a side of the other binds none and its head line sits where the outcome
 line would have gone, its own sides staying one level in from it (decided
 2026-11-20 for a `last` in a `first`, 2026-11-26 for a `first` in a `last`);
-square brackets otherwise carry declarative policies, not
+square brackets otherwise carry declarative annotations, not
 executable code. The expanded view puts each eval slot's ownership before
 its type — the word `owned` or `borrowed`, and nothing for an unmanaged slot,
 which carries no obligation: `%t0 = eval I64, owned Str Pair(x)`,
@@ -746,7 +746,7 @@ or that a later node only read, `drop %t0 [on-skip]` for what an owned
 outcome built before it skipped, `drop %t1 [on-fallback]` for what a node
 built before a fallback resolved its failure, and `drop %t2#0 [unneeded]`
 for a slot its context did not need; then, in a `release` block after the
-commit, `drop %t1` for a discarded outcome and `drop old x` for a replaced
+commit, `drop %t1` for a discarded outcome and `drop x [old]` for a replaced
 target's old value. Each `[on-skip]` or `[on-fallback]` release names the
 value it frees, which exists on one path only: a skipped outcome's target
 kept its old value, and an outcome that yielded was moved into its target.
@@ -813,10 +813,11 @@ commit decides
 prints in a `release` block after `commit`: a discard's value, whose `_`
 mapping is in `commit`, and a replaced target's old value, which can be
 freed only once every mapping of the simultaneous group has landed, since a
-swap may move it into another target. That last one is spelled `drop old x`,
-naming the value it frees: after the commit, `x` names its new value, and a
-tag in brackets, like `[on-skip]`, says on which path a release runs, not
-what it frees.
+swap may move it into another target. That last one is spelled
+`drop x [old]`: it frees the value `x` held during `execute`, only where
+the mapping that replaces `x` committed. After the commit `x` names its
+new value, so `[old]` says which value is freed, as `[on-skip]` says on
+which path a release runs.
 
 The failure paths take §3's checks-first order, which Step 6's eighth slice
 brought to checked accesses, short of the `&&`s Step 6's first bullet lists:
@@ -854,7 +855,7 @@ assign s
         s = %t0 [move %t2] [copy %t3]
 
     release
-        drop old s
+        drop s [old]
 ```
 
 Two paths reach `h` and only one of them owns a string: `%t2` runs on both
@@ -1949,7 +1950,7 @@ and at run time by `array/oob_fallback`.
   split: the placeholder the eighth slice removed would have left a read
   borrowed in bounds and owning an empty string out of bounds. The
   acceptance tests count copies
-  with `s = (sarr[i] > "a") || h`: its plan's only `drop` is `drop old s`,
+  with `s = (sarr[i] > "a") || h`: its plan's only `drop` is `drop s [old]`,
   its IR allocates nothing but the copy into `s` on any path, and a leak
   check runs its three paths. That statement cannot catch a promoted element
   borrow, since `sarr` is not replaced and its mapping has two sources,
