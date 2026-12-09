@@ -828,14 +828,18 @@ type selectionSite struct {
 	exits  []OutcomeRef
 }
 
-// selectionSites maps each selection of the selection tree children gives to
-// its site, whose exits are the ones p's Exit records.
-func (p *AssignPlan) selectionSites(children map[Node][]Node) map[Node]selectionSite {
-	listed := make(map[OutcomeRef]bool, len(p.Exit))
+// exitSet returns p's Exit drops as a set.
+func (p *AssignPlan) exitSet() map[OutcomeRef]bool {
+	set := make(map[OutcomeRef]bool, len(p.Exit))
 	for _, ref := range p.Exit {
-		listed[ref] = true
+		set[ref] = true
 	}
+	return set
+}
 
+// selectionSites maps each selection of the selection tree children gives to
+// its site, whose exits are the ones exitSet, a plan's Exit drops, holds.
+func selectionSites(children map[Node][]Node, exitSet map[OutcomeRef]bool) map[Node]selectionSite {
 	sites := make(map[Node]selectionSite)
 	for reader, direct := range children {
 		sels := SelectionsOf(reader)
@@ -845,7 +849,7 @@ func (p *AssignPlan) selectionSites(children map[Node][]Node) map[Node]selection
 			sites[sel] = selectionSite{reader: reader, exits: exits}
 			var owned []OutcomeRef
 			for _, ref := range ownedSlots(sel) {
-				if listed[ref] {
+				if exitSet[ref] {
 					owned = append(owned, ref)
 				}
 			}

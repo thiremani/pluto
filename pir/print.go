@@ -16,7 +16,11 @@ import (
 func (p *AssignPlan) Render(expanded bool) string {
 	var b strings.Builder
 	writeHead(&b, p.Head)
-	p.writeNodes(&b, executeIndent, p.Execute, resolvedBySkip, expanded)
+	var exitSet map[OutcomeRef]bool
+	if expanded {
+		exitSet = p.exitSet()
+	}
+	p.writeNodes(&b, executeIndent, p.Execute, resolvedBySkip, expanded, exitSet)
 
 	b.WriteString("\n    commit\n")
 	for _, m := range p.Commit {
@@ -89,21 +93,22 @@ const (
 
 // writeNodes writes a region's nodes at indent; by is what resolves a failure
 // in the region. In expanded mode, each inline drop prints right after the
-// node where it runs (plan §12). An align and an all build nothing, so they
-// print no ownership word, and an all prints no type, having no value.
-func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool) {
+// node where it runs (plan §12), and exitSet holds p's Exit drops. An align
+// and an all build nothing, so they print no ownership word, and an all
+// prints no type, having no value.
+func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool, exitSet map[OutcomeRef]bool) {
 	var children map[Node][]Node
 	var sites map[Node]selectionSite
 	if expanded {
 		_, children, _, _ = regionChildren(nodes)
-		sites = p.selectionSites(children)
+		sites = selectionSites(children, exitSet)
 	}
 	for _, node := range nodes {
 		switch n := node.(type) {
 		case *Eval:
 			writeEval(b, indent, n, by, expanded)
 		case *First, *Last:
-			p.writeSelection(b, indent, selectionOf(n), by, expanded)
+			p.writeSelection(b, indent, selectionOf(n), by, expanded, exitSet)
 		case *Check:
 			fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(n.Result, "check", n.Slots, spelledOperand(n.Expr, n.Selections), false, by, expanded))
 		case *Align:
@@ -112,7 +117,7 @@ func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node,
 			fmt.Fprintf(b, "%s%%t%d = all %%t%d\n", indent, n.Result, n.Source)
 		case *Gate:
 			fmt.Fprintf(b, "%sgate %%t%d\n", indent, n.Cond)
-			p.writeNodes(b, indent+level, n.Body, by, expanded)
+			p.writeNodes(b, indent+level, n.Body, by, expanded, exitSet)
 		}
 		if expanded {
 			p.writeNodeDrops(b, indent, node, children, sites, by)
@@ -270,7 +275,7 @@ func (sel selection) sideResolver(i int, by resolver) resolver {
 // every side after the first. A selection that binds no outcome prints its head where the
 // outcome line would have gone, so its sides stay one level in from it. by is
 // what resolves a failure of the selection.
-func (p *AssignPlan) writeSelection(b *strings.Builder, indent string, sel selection, by resolver, expanded bool) {
+func (p *AssignPlan) writeSelection(b *strings.Builder, indent string, sel selection, by resolver, expanded bool, exitSet map[OutcomeRef]bool) {
 	head := indent
 	if sel.id != NoOutcome {
 		fmt.Fprintf(b, "%s%%t%d =\n", indent, sel.id)
@@ -282,7 +287,7 @@ func (p *AssignPlan) writeSelection(b *strings.Builder, indent string, sel selec
 		if i > 0 {
 			fmt.Fprintf(b, "%s%s\n", head, sel.clause)
 		}
-		p.writeNodes(b, head+level, side, sel.sideResolver(i, by), expanded)
+		p.writeNodes(b, head+level, side, sel.sideResolver(i, by), expanded, exitSet)
 	}
 }
 
