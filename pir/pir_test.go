@@ -2976,6 +2976,18 @@ func TestValidateSelectionsRejects(t *testing.T) {
 				{Target: local("y", f64), Outcome: OutcomeRef{Outcome: 2, Slot: 1}, OnSkip: KeepOnSkip, Transfers: []Transfer{Store}},
 			}
 		}, "check %t2 slot 1 of type F64 does not fit its left operand %t1 of type I64"},
+		{"CheckBroadcastSlotOwnershipMismatch", nestedReadCheckPlan, func(p *AssignPlan) {
+			i64 := testType("I64")
+			ch := p.Execute[2].(*Check)
+			ch.Expr = greater(ch.Expr.Left, tuple("Pair", 0, 1))
+			ch.Slots = []Slot{unmanagedSlot(i64), ownedSlot(i64)}
+			p.Commit = []Mapping{
+				{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 2}, OnSkip: KeepOnSkip, Transfers: []Transfer{Store}},
+				{Target: heapLocal("y", i64), Outcome: OutcomeRef{Outcome: 2, Slot: 1}, OnSkip: KeepOnSkip, Transfers: []Transfer{Move}},
+			}
+			p.Skipped = []OutcomeRef{{Outcome: 2, Slot: 1}}
+			p.Replaced = []string{"y"}
+		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},
 		{"MissingReadDrop", checkedConcatFallbackPlan, func(p *AssignPlan) {
 			p.Read = nil
 		}, "owned selection %t1 slot 0 is never released after its reader"},
