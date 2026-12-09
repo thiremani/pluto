@@ -86,7 +86,7 @@ func (p *AssignPlan) validateValues(next int, compatible func(target, outcome Ty
 				return 0, err
 			}
 		case *Check:
-			if err := validateCheck(p.Label, next, n, children[n]); err != nil {
+			if err := validateCheck(p.Label, next, n, children[n], compatible); err != nil {
 				return 0, err
 			}
 		case *First:
@@ -140,7 +140,7 @@ func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (i
 
 	switch c := cond.(type) {
 	case *Check:
-		if err := validateCheck(p.Label, id, c, children[c]); err != nil {
+		if err := validateCheck(p.Label, id, c, children[c], compatible); err != nil {
 			return 0, err
 		}
 	case *Eval:
@@ -307,7 +307,7 @@ func (p *AssignPlan) validateTested() error {
 // validateCheck checks a check whose outcome is id, with direct, its direct
 // selection nodes: well-formed slots, at least one, what it reads of those
 // nodes, and no un-split checked accesses outside them.
-func validateCheck(plan string, id int, ch *Check, direct []Node) error {
+func validateCheck(plan string, id int, ch *Check, direct []Node, compatible func(target, outcome Type) bool) error {
 	if err := validateDense(plan, "check", ch.Result, id); err != nil {
 		return err
 	}
@@ -319,7 +319,7 @@ func validateCheck(plan string, id int, ch *Check, direct []Node) error {
 	if err := validateSlots(plan, node, ch.Slots); err != nil {
 		return err
 	}
-	if err := validateCheckSelectionRefs(plan, ch, direct); err != nil {
+	if err := validateCheckSelectionRefs(plan, ch, direct, compatible); err != nil {
 		return err
 	}
 	selections := make(map[ast.Expression]bool, len(ch.Selections))
@@ -337,7 +337,7 @@ func validateCheck(plan string, id int, ch *Check, direct []Node) error {
 // check's own. When any selection is a first or last, the check still holds
 // only unmanaged slots (general heap-valued First/Last selections wait for
 // Step 2b); checked-eval selections may feed heap-valued checks.
-func validateCheckSelectionRefs(plan string, ch *Check, direct []Node) error {
+func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatible func(target, outcome Type) bool) error {
 	held := CheckSelections(ch.Expr)
 	if len(held) != len(ch.Selections) {
 		return fmt.Errorf("plan %s: check %%t%d has %d selections, and its operands hold %d selections below their operators", plan, ch.Result, len(ch.Selections), len(held))
@@ -372,11 +372,8 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node) error {
 				return fmt.Errorf("plan %s: check %%t%d binds %%t%d to %s, where eval %%t%d evaluates %s", plan, ch.Result, sel.Outcome, sel.Expr, ev.Result, ev.Expr)
 			}
 			if TakesSelection(ch, sel) {
-				if ev.Slots[0].Ownership == Owned && len(ch.Slots) > 1 {
-					return fmt.Errorf("plan %s: check %%t%d repeats owned selection %%t%d across %d slots", plan, ch.Result, ev.Result, len(ch.Slots))
-				}
-				if len(ch.Slots) == 1 && (ch.Slots[0].Ownership != ev.Slots[0].Ownership || ch.Slots[0].Owner != ev.Slots[0].Owner) {
-					return fmt.Errorf("plan %s: check %%t%d takes %%t%d as its left operand with mismatched ownership", plan, ch.Result, ev.Result)
+				if err := validateTakenRead(plan, ch, ev, compatible); err != nil {
+					return err
 				}
 			}
 		default:
@@ -415,6 +412,25 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node) error {
 			if slot.Ownership != Unmanaged {
 				return fmt.Errorf("plan %s: check %%t%d has a selection and its slot %d is not unmanaged", plan, ch.Result, s)
 			}
+		}
+	}
+	return nil
+}
+
+// validateTakenRead checks the slots of ch, a check that takes ev, its bare
+// left operand: an owned read fills one slot, and every slot has the read's
+// ownership and a type the read's fits.
+func validateTakenRead(plan string, ch *Check, ev *Eval, compatible func(target, outcome Type) bool) error {
+	read := ev.Slots[0]
+	if read.Ownership == Owned && len(ch.Slots) > 1 {
+		return fmt.Errorf("plan %s: check %%t%d repeats owned selection %%t%d across %d slots", plan, ch.Result, ev.Result, len(ch.Slots))
+	}
+	for s, slot := range ch.Slots {
+		if slot.Ownership != read.Ownership || slot.Owner != read.Owner {
+			return fmt.Errorf("plan %s: check %%t%d takes %%t%d as its left operand with mismatched ownership", plan, ch.Result, ev.Result)
+		}
+		if !compatible(slot.Type, read.Type) {
+			return fmt.Errorf("plan %s: check %%t%d slot %d of type %s does not fit its left operand %%t%d of type %s", plan, ch.Result, s, slot.Type, ev.Result, read.Type)
 		}
 	}
 	return nil
@@ -636,7 +652,7 @@ func validateSideNode(plan, sel, word string, i, id int, node Node, direct []Nod
 	case *Eval:
 		return slotTypes(n.Slots), validateEval(plan, id, n, direct)
 	case *Check:
-		return slotTypes(n.Slots), validateCheck(plan, id, n, direct)
+		return slotTypes(n.Slots), validateCheck(plan, id, n, direct, compatible)
 	case *First:
 		if word == "first" {
 			break

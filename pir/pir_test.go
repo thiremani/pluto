@@ -2951,12 +2951,31 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		}, "check %t4 names %t0 for ((a > 9) || 4), where failing-first order requires arr[0]"},
 		{"CheckBareLeftOwnershipMismatch", firstCheckPlan, func(p *AssignPlan) {
 			firstAt(p, 0).Sides[0][1].(*Check).Slots[0] = unmanagedSlot(str)
+			p.Commit[0].Transfers = []Transfer{Copy, Copy}
+			p.Skipped = nil
+		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},
+		{"CheckBareLeftOwnerMismatch", firstCheckPlan, func(p *AssignPlan) {
+			side := firstAt(p, 0).Sides[0]
+			side[0].(*Eval).Slots = []Slot{borrowedSlot(str, "sarr")}
+			side[1].(*Check).Slots = []Slot{borrowedSlot(str, "other")}
+			p.Commit[0].Transfers = []Transfer{Copy, Copy}
+			p.Skipped = nil
 		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},
 		{"CheckRepeatsOwnedReadAcrossSlots", twoReadCheckFallbackPlan, func(p *AssignPlan) {
 			side := firstAt(p, 0).Sides[0]
 			ch := side[2].(*Check)
 			ch.Slots = []Slot{ownedSlot(str), ownedSlot(str)}
 		}, "check %t3 repeats owned selection %t1 across 2 slots"},
+		{"CheckBroadcastSlotTypeMismatch", nestedReadCheckPlan, func(p *AssignPlan) {
+			i64, f64 := testType("I64"), testType("F64")
+			ch := p.Execute[2].(*Check)
+			ch.Expr = greater(ch.Expr.Left, tuple("Pair", 0, 1))
+			ch.Slots = []Slot{unmanagedSlot(i64), unmanagedSlot(f64)}
+			p.Commit = []Mapping{
+				{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 2}, OnSkip: KeepOnSkip, Transfers: []Transfer{Store}},
+				{Target: local("y", f64), Outcome: OutcomeRef{Outcome: 2, Slot: 1}, OnSkip: KeepOnSkip, Transfers: []Transfer{Store}},
+			}
+		}, "check %t2 slot 1 of type F64 does not fit its left operand %t1 of type I64"},
 		{"MissingReadDrop", checkedConcatFallbackPlan, func(p *AssignPlan) {
 			p.Read = nil
 		}, "owned selection %t1 slot 0 is never released after its reader"},
