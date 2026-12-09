@@ -398,7 +398,7 @@ func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 }
 
 // lowerLeafSource lowers an eval or a check with no selections under need and
-// emits its inline Tested, Skipped, and Unneeded drops right after it runs.
+// drops its leftovers right after it runs.
 func (c *Compiler) lowerLeafSource(plan *pir.AssignPlan, sup pir.Supplier, need slotMask) loweredSource {
 	n := pir.SlotCount(sup)
 	if check, isCheck := sup.(*pir.Check); isCheck {
@@ -408,9 +408,7 @@ func (c *Compiler) lowerLeafSource(plan *pir.AssignPlan, sup pir.Supplier, need 
 		}
 		res := c.compareSlots(check, need)
 		src := loweredSource{id: check.Result, out: res.out, built: built, yielded: res.yielded}
-		c.dropInlineSkipped(plan.Skipped, src, need)
-		c.dropInlineUnneeded(plan.Unneeded, src, need)
-		c.dropBuiltSlots(plan.Tested, src, "check_free")
+		c.dropLeftovers(plan, src, need)
 		return src
 	}
 
@@ -423,8 +421,7 @@ func (c *Compiler) lowerLeafSource(plan *pir.AssignPlan, sup pir.Supplier, need 
 		built = slotMask{width: n}
 	}
 	src := loweredSource{id: ev.Result, out: res.out, built: built, yielded: res.yielded}
-	c.dropInlineUnneeded(plan.Unneeded, src, need)
-	c.dropBuiltSlots(plan.Tested, src, "check_free")
+	c.dropLeftovers(plan, src, need)
 	return src
 }
 
@@ -555,7 +552,7 @@ func (c *Compiler) continueSelection(st *selectionLowering, idx int, need slotMa
 
 // lowerSelectedBody runs st.sup's own work inside the post-selection surviving
 // branch, stages its result into entry-block allocas, records its built and
-// yielded flags, and emits inline Skipped, Unneeded, and Tested drops.
+// yielded flags, and drops its leftovers.
 func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
 	n := pir.SlotCount(st.sup)
 	if ch, isCheck := st.sup.(*pir.Check); isCheck {
@@ -575,9 +572,7 @@ func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
 		}
 		held := c.loadMask(st.yieldedFlags, n, "check_held")
 		localSrc := loweredSource{id: ch.Result, out: out, built: localBuilt, yielded: held}
-		c.dropInlineSkipped(st.plan.Skipped, localSrc, need)
-		c.dropInlineUnneeded(st.plan.Unneeded, localSrc, need)
-		c.dropBuiltSlots(st.plan.Tested, localSrc, "check_free")
+		c.dropLeftovers(st.plan, localSrc, need)
 		return
 	}
 
@@ -587,7 +582,7 @@ func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
 		st.stagedOut = res.out
 		c.createStore(res.yielded.at(0), st.yieldedFlags[0], Int{Width: 1})
 		localSrc := loweredSource{id: ev.Result, out: res.out, built: res.yielded, yielded: res.yielded}
-		c.dropBuiltSlots(st.plan.Tested, localSrc, "check_free")
+		c.dropLeftovers(st.plan, localSrc, need)
 		return
 	}
 
@@ -605,8 +600,7 @@ func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
 		localBuilt = slotMask{width: n}
 	}
 	localSrc := loweredSource{id: ev.Result, out: out, built: localBuilt, yielded: need}
-	c.dropInlineUnneeded(st.plan.Unneeded, localSrc, need)
-	c.dropBuiltSlots(st.plan.Tested, localSrc, "check_free")
+	c.dropLeftovers(st.plan, localSrc, need)
 }
 
 // recordSelectedBuilt sets builtFlags inside the surviving post-selection body.
@@ -1475,10 +1469,19 @@ func (c *Compiler) commitSource(plan *pir.AssignPlan, n loweredNode, group []int
 	}
 }
 
-// dropInlineSkipped releases each owned slot of src that skipped names where
+// dropLeftovers releases, right after src runs, its owned slots that Skipped,
+// Unneeded and Tested list, each where nothing takes it, in the order the
+// expanded print lists them.
+func (c *Compiler) dropLeftovers(plan *pir.AssignPlan, src loweredSource, need slotMask) {
+	c.dropSkipped(plan.Skipped, src, need)
+	c.dropUnneeded(plan.Unneeded, src, need)
+	c.dropBuiltSlots(plan.Tested, src, "check_free")
+}
+
+// dropSkipped releases each owned slot of src that skipped names where
 // the slot was needed and failed its comparison, immediately after the check
 // runs (before any fallback or sibling).
-func (c *Compiler) dropInlineSkipped(skipped []pir.OutcomeRef, src loweredSource, need slotMask) {
+func (c *Compiler) dropSkipped(skipped []pir.OutcomeRef, src loweredSource, need slotMask) {
 	for _, ref := range skipped {
 		if ref.Outcome != src.id {
 			continue
@@ -1491,9 +1494,9 @@ func (c *Compiler) dropInlineSkipped(skipped []pir.OutcomeRef, src loweredSource
 	}
 }
 
-// dropInlineUnneeded releases each owned slot of src that unneeded names where
+// dropUnneeded releases each owned slot of src that unneeded names where
 // the node built all slots together and the context did not need this slot.
-func (c *Compiler) dropInlineUnneeded(unneeded []pir.OutcomeRef, src loweredSource, need slotMask) {
+func (c *Compiler) dropUnneeded(unneeded []pir.OutcomeRef, src loweredSource, need slotMask) {
 	for _, ref := range unneeded {
 		if ref.Outcome != src.id {
 			continue
