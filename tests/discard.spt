@@ -60,9 +60,10 @@ _ = arr[1]
 _ = sarr[1]
 "CheckedBlank: done"
 
-# An operation or a comparison over a read builds a value of its own, which is
-# released even where the comparison fails.
-_ = sarr[0] ⊕ "!"
+# An operation or a comparison over a read releases every value it built, in
+# each slot, even where the comparison fails.
+_, _ = twoStr("z", "a") ⊕ sarr[1]
+_, _ = twoStr("z", "a") > sarr[1]
 _ = (sarr[0] ⊕ "!") > "z"
 "BuiltBlank: done"
 
