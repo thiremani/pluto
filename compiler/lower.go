@@ -445,36 +445,17 @@ type selectionLowering struct {
 // and yielded masks.
 func (c *Compiler) lowerSelectedSource(plan *pir.AssignPlan, sup pir.Supplier, need slotMask) loweredSource {
 	n := pir.SlotCount(sup)
-	yieldedFlags := c.clearedFlags("sel_yielded.mem", n)
-	var builtFlags []llvm.Value
-	builtFromYield := false
-	if ev, isEval := sup.(*pir.Eval); isEval && (ev.Checked || !pir.BuildsTogether(ev)) {
-		builtFromYield = true
-	} else if pir.BuildsTogether(sup) {
-		builtFlags = []llvm.Value{c.clearedFlag("sel_built.mem")}
-	} else {
-		builtFlags = c.clearedFlags("sel_built.mem", n)
-	}
-
 	st := &selectionLowering{
 		plan:            plan,
 		sup:             sup,
 		selectionValues: make(map[ast.Expression][]*Symbol, len(pir.SelectionsOf(sup))),
-		yieldedFlags:    yieldedFlags,
-		builtFlags:      builtFlags,
+		yieldedFlags:    c.clearedFlags("sel_yielded.mem", n),
+		builtFlags:      c.clearedFlags("sel_built.mem", n),
 	}
 	c.lowerWithSelections(st, 0, need, nil)
 
-	yielded := c.loadMask(yieldedFlags, n, "sel_yielded")
-	var built slotMask
-	switch {
-	case builtFromYield:
-		built = yielded
-	case len(builtFlags) == 1 && n > 1:
-		built = repeatBit(c.createLoad(builtFlags[0], Int{Width: 1}, "sel_built"), n)
-	default:
-		built = c.loadMask(builtFlags, n, "sel_built")
-	}
+	yielded := c.loadMask(st.yieldedFlags, n, "sel_yielded")
+	built := c.loadMask(st.builtFlags, n, "sel_built")
 
 	var id pir.OutcomeID
 	if ch, isCheck := sup.(*pir.Check); isCheck {
@@ -564,12 +545,12 @@ func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
 			out[i] = slotAt(left, i)
 		}
 		st.stagedOut = c.stageSlots(out, "check_left.mem")
-		c.recordSelectedBuilt(st.builtFlags, ch, need)
 
 		localBuilt := need
 		if pir.BuildsTogether(ch) {
 			localBuilt = slotMask{width: n}
 		}
+		c.storeMask(st.builtFlags, localBuilt)
 		held := c.loadMask(st.yieldedFlags, n, "check_held")
 		localSrc := loweredSource{id: ch.Result, out: out, built: localBuilt, yielded: held}
 		c.dropLeftovers(st.plan, localSrc, need)
@@ -580,7 +561,8 @@ func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
 	if ev.Checked {
 		res := c.lowerCheckedRead(ev.Expr.(*ast.ArrayRangeExpression), st.selectionValues)
 		st.stagedOut = res.out
-		c.createStore(res.yielded.at(0), st.yieldedFlags[0], Int{Width: 1})
+		c.storeMask(st.yieldedFlags, res.yielded)
+		c.storeMask(st.builtFlags, res.yielded)
 		localSrc := loweredSource{id: ev.Result, out: res.out, built: res.yielded, yielded: res.yielded}
 		c.dropLeftovers(st.plan, localSrc, need)
 		return
@@ -592,28 +574,15 @@ func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
 		out[i] = slotAt(slotValues, i)
 	}
 	st.stagedOut = c.stageSlots(out, "eval_sel.mem")
-	c.storeMask(st.yieldedFlags, need)
-	c.recordSelectedBuilt(st.builtFlags, ev, need)
 
 	localBuilt := need
 	if pir.BuildsTogether(ev) {
 		localBuilt = slotMask{width: n}
 	}
+	c.storeMask(st.yieldedFlags, need)
+	c.storeMask(st.builtFlags, localBuilt)
 	localSrc := loweredSource{id: ev.Result, out: out, built: localBuilt, yielded: need}
 	c.dropLeftovers(st.plan, localSrc, need)
-}
-
-// recordSelectedBuilt sets builtFlags inside the surviving post-selection body.
-func (c *Compiler) recordSelectedBuilt(builtFlags []llvm.Value, sup pir.Supplier, need slotMask) {
-	if builtFlags == nil {
-		return
-	}
-	if pir.BuildsTogether(sup) {
-		i1 := Int{Width: 1}
-		c.createStore(llvm.ConstInt(c.mapToLLVMType(i1), 1, false), builtFlags[0], i1)
-		return
-	}
-	c.storeMask(builtFlags, need)
 }
 
 // commitValues lands every node's mappings, then runs the release block

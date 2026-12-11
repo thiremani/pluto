@@ -60,6 +60,12 @@ _ = arr[1]
 _ = sarr[1]
 "CheckedBlank: done"
 
+# An operation or a comparison over a read builds a value of its own, which is
+# released even where the comparison fails.
+_ = sarr[0] ⊕ "!"
+_ = (sarr[0] ⊕ "!") > "z"
+"BuiltBlank: done"
+
 # A callee that overrides its default conditionally, with its output
 # discarded, on both paths.
 _ = maybeStr(1)
