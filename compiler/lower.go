@@ -400,29 +400,32 @@ func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 // lowerLeafSource lowers an eval or a check with no selections under need and
 // drops its leftovers right after it runs.
 func (c *Compiler) lowerLeafSource(plan *pir.AssignPlan, sup pir.Supplier, need slotMask) loweredSource {
-	n := pir.SlotCount(sup)
 	if check, isCheck := sup.(*pir.Check); isCheck {
-		built := need
-		if pir.BuildsTogether(check) {
-			built = slotMask{width: n}
-		}
 		res := c.compareSlots(check, need)
-		src := loweredSource{id: check.Result, out: res.out, built: built, yielded: res.yielded}
+		src := loweredSource{id: check.Result, out: res.out, built: builtSlots(check, need), yielded: res.yielded}
 		c.dropLeftovers(plan, src, need)
 		return src
 	}
 
 	ev := sup.(*pir.Eval)
 	res := c.lowerEval(ev, need)
-	built := need
+	built := builtSlots(ev, need)
 	if ev.Checked {
 		built = res.yielded
-	} else if pir.BuildsTogether(ev) {
-		built = slotMask{width: n}
 	}
 	src := loweredSource{id: ev.Result, out: res.out, built: built, yielded: res.yielded}
 	c.dropLeftovers(plan, src, need)
 	return src
+}
+
+// builtSlots is the mask of slots sup builds where it runs under need: every
+// slot where it builds them together, and only the needed ones otherwise. A
+// checked read builds none out of bounds, so its yield says it instead.
+func builtSlots(sup pir.Supplier, need slotMask) slotMask {
+	if pir.BuildsTogether(sup) {
+		return slotMask{width: need.width}
+	}
+	return need
 }
 
 // selectionLowering holds the shared state across the recursive selection
@@ -546,13 +549,10 @@ func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
 		}
 		st.stagedOut = c.stageSlots(out, "check_left.mem")
 
-		localBuilt := need
-		if pir.BuildsTogether(ch) {
-			localBuilt = slotMask{width: n}
-		}
-		c.storeMask(st.builtFlags, localBuilt)
+		built := builtSlots(ch, need)
+		c.storeMask(st.builtFlags, built)
 		held := c.loadMask(st.yieldedFlags, n, "check_held")
-		localSrc := loweredSource{id: ch.Result, out: out, built: localBuilt, yielded: held}
+		localSrc := loweredSource{id: ch.Result, out: out, built: built, yielded: held}
 		c.dropLeftovers(st.plan, localSrc, need)
 		return
 	}
@@ -575,13 +575,10 @@ func (c *Compiler) lowerSelectedBody(st *selectionLowering, need slotMask) {
 	}
 	st.stagedOut = c.stageSlots(out, "eval_sel.mem")
 
-	localBuilt := need
-	if pir.BuildsTogether(ev) {
-		localBuilt = slotMask{width: n}
-	}
+	built := builtSlots(ev, need)
 	c.storeMask(st.yieldedFlags, need)
-	c.storeMask(st.builtFlags, localBuilt)
-	localSrc := loweredSource{id: ev.Result, out: out, built: localBuilt, yielded: need}
+	c.storeMask(st.builtFlags, built)
+	localSrc := loweredSource{id: ev.Result, out: out, built: built, yielded: need}
 	c.dropLeftovers(st.plan, localSrc, need)
 }
 
