@@ -61,11 +61,23 @@ _ = sarr[1]
 "CheckedBlank: done"
 
 # An operation or a comparison over a read releases every value it built, in
-# each slot, even where the comparison fails.
+# each slot, even where the comparison fails. Where the read fails, nothing is
+# built or released, and the call beside it does not run.
+_ = sarr[0] ⊕ "!"
 _, _ = twoStr("z", "a") ⊕ sarr[1]
 _, _ = twoStr("z", "a") > sarr[1]
 _ = (sarr[0] ⊕ "!") > "z"
+_ = arr * announce(a) + arr[9]
 "BuiltBlank: done"
+
+# Where only one slot falls back, a call still builds both of its strings and an
+# operation builds one. Either way each built string is released once.
+_, _ = twoStr("z", "a") > "m" || twoStr("p", "q") > "n"
+_, _ = twoStr("z", "a") > "m" || twoStr("p", "q") > sarr[1]
+_, _ = twoStr("z", "a") > "m" || (twoStr("p", "q") ⊕ "!") > "n"
+_, _ = twoStr("z", "a") > "m" || (twoStr("p", "q") ⊕ "!") > sarr[1]
+_, _ = twoStr("z", "a") > "m" || (twoStr("p", "q") ⊕ sarr[1])
+"FallbackBlank: done"
 
 # A callee that overrides its default conditionally, with its output
 # discarded, on both paths.
