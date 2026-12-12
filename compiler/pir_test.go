@@ -3106,7 +3106,7 @@ b, c`)
 		c.slotwiseValue(oneSlotOp, slotMask{width: 2}, nil)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
-		c.lowerEval(oneSlotEval, twoSlotNeed)
+		c.lowerEval(oneSlotEval, twoSlotNeed, nil)
 	})
 	require.PanicsWithValue(t, "internal: slot mask width 2 does not match 1", func() {
 		c.lowerTested(oneSlotCheck, twoSlotNeed)
