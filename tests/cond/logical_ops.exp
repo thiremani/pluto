@@ -211,6 +211,7 @@ PrintReadAnd: 7
 ChecksFirstDivideSkip: 5 9 9 9 9
 ChecksFirstTwoReadsDivide: 99 10
 ChecksFirstCallSkip: 7 5
+RepeatedReadLeft: 9 2
 CheckedConcatInit: init!
 CheckedConcatOob: s1
 CheckedConcatFail: s2

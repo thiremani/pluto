@@ -935,6 +935,12 @@ cfGate = 5
 cfGate = Loud(4) > cfD[9] 6
 "ChecksFirstCallSkip: -cfOrSide -cfGate"
 
+# One read on the left of a comparison of two slots is compared in each:
+# the first slot fails and keeps 9, the second holds and takes the read's 2.
+cfRepA, cfRepB = 9, 9
+cfRepA, cfRepB = cfD[1] > Pair(5, 1)
+"RepeatedReadLeft: -cfRepA -cfRepB"
+
 # Heap-valued checked-eval selection with fallback across all 3 paths (OOB,
 # failed comparison, passing comparison; leak-checked).
 cfStrs = ["0" "b"]
