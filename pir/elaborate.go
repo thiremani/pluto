@@ -45,7 +45,7 @@ func Elaborate(p *AssignPlan) {
 			if len(sources) > 1 || p.maySkip(*m) {
 				mayTake = nil
 			}
-			if owned && src.node.MayFail() {
+			if _, isCheck := src.node.(*Check); owned && isCheck {
 				releases.Skipped = append(releases.Skipped, src.ref)
 			}
 			if unneeded(src, partial) {
@@ -71,6 +71,7 @@ func Elaborate(p *AssignPlan) {
 			}
 		}
 	}
+	releases.Read, releases.Exit = p.selectionReleases()
 	p.Releases = releases
 }
 

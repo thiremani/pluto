@@ -108,11 +108,14 @@ func TestZeroDivisorStopsTheProgram(t *testing.T) {
 		{"argument_check_passes_before_zero", "v = [7 0]\na = v[0]\nn = v[1]\np, q = 8, 9\np, q = Pair(1 > n, 1) + ((Pair(a, a) ÷ Pair(n, n)) > 0)\np, q"},
 		{"failed_slot_under_a_gate", "v = [7 0]\na = v[0]\nn = v[1]\nx = 5\nx = ((Pair(1, 1) > Pair(2, n)) + ((Pair(a, a) ÷ Pair(1, n)) > 0)) > 0 6\nx"},
 		{"named_scalar_divides_for_a_later_slot", "v = [0]\nz = v[0]\nx, y = 9, 9\nx, y = Pair(1, 2) > Pair(5, 0) && (((2 > 1 || 3) ÷ z) > Pair(0, 0))\nx, y"},
-		// PIR's checks-first work is planned to make these keep going.
-		{"read_after_the_divide", "d = [1 2]\nv = [0]\nn = v[0]\nx = 5\nx = (7 ÷ n + d[9]) > 0\nx"},
+		// In-bounds controls for checked-read checks-first cases: when every read
+		// succeeds, a zero divisor in the consumer still stops the program.
+		{"in_bounds_read_after_the_divide", "d = [1 2]\nv = [0]\nn = v[0]\nx = 5\nx = (7 ÷ n + d[0]) > 0\nx"},
+		{"in_bounds_read_after_a_needed_slot_divides", "v = [0]\nz = v[0]\nx, y = 9, 9\nx, y = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ Pair(z, 1)) > v[0])\nx, y"},
+		{"in_bounds_read_after_a_needed_slot_divides_in_a_sum", "v = [0]\nz = v[0]\nx, y = 9, 9\nx, y = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ Pair(z, 1)) + v[0])\nx, y"},
+		{"in_bounds_second_read_divides_left", "a = [0 2]\nb = [4 5]\nx = 99\nx = (10 ÷ a[0]) + (20 ÷ b[1])\nx"},
+		// PIR's remaining checks-first work (Steps 2b and 7) is planned to make these keep going.
 		{"read_beside_a_later_check", "d = [1 2]\nv = [0]\nn = v[0]\nx = 5\nx = (d[9] + 1) + ((7 ÷ n) > 0)\nx"},
-		{"read_after_a_needed_slot_divides", "v = [0]\nz = v[0]\nx, y = 9, 9\nx, y = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ Pair(z, 1)) > v[8])\nx, y"},
-		{"read_after_a_needed_slot_divides_in_a_sum", "v = [0]\nz = v[0]\nx, y = 9, 9\nx, y = Pair(1, 2) > Pair(0, 5) && ((Pair(10, 10) ÷ Pair(z, 1)) + v[8])\nx, y"},
 		{"fallback_before_a_failed_check", "v = [7 0]\na = v[0]\nn = v[1]\nx = 5\nx = ((a > 9) || Quo(7, n)) + (n != 0)\nx"},
 		{"ranged_check_before_a_divide", "v = [0]\nn = v[0]\ni = 0:2\nx = 5\nx = (i > 5) + ((7 ÷ n) > 0)\nx"},
 	}

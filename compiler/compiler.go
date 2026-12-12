@@ -1599,15 +1599,20 @@ func (c *Compiler) derefIfPointer(s *Symbol, loadName string) *Symbol {
 func (c *Compiler) ToRange(e *ast.RangeLiteral, typ Type) llvm.Value {
 	start := c.compileExpression(e.Start, nil)[0].Val
 	stop := c.compileExpression(e.Stop, nil)[0].Val
-	var stepVal llvm.Value
+	var step llvm.Value
 	if e.Step != nil {
-		stepVal = c.compileExpression(e.Step, nil)[0].Val
-	} else {
-		// default step = 1
-		stepVal = c.ConstI64(1)
+		step = c.compileExpression(e.Step, nil)[0].Val
 	}
+	return c.newRange(start, stop, step, typ)
+}
 
-	return c.CreateRange(start, stop, stepVal, typ)
+// newRange builds a range of type typ from its bounds, stepping by 1 where
+// step is nil, as a range literal that names no step does.
+func (c *Compiler) newRange(start, stop, step llvm.Value, typ Type) llvm.Value {
+	if step.IsNil() {
+		step = c.ConstI64(1)
+	}
+	return c.CreateRange(start, stop, step, typ)
 }
 
 func (c *Compiler) compileRangeExpression(e *ast.RangeLiteral) (res []*Symbol) {

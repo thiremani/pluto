@@ -94,9 +94,8 @@ func (c *Compiler) planTestedEligible(cond ast.Expression) bool {
 // planOperandEligible says. A chain's left operand is a condition, so a chain
 // waits for the node that plans it. A left operand of one owned slot that
 // several slots repeat would supply one value to each of them, a move no plan
-// decides yet. A check with selections runs its own work only where they
-// yielded, a scope no release of what the work builds records yet, so it
-// holds no heap value.
+// decides yet. A check with a first or last selection still holds no heap
+// value until Step 2b; checked-eval selections may feed heap-valued checks.
 func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 	if !c.scalarComparison(expr) {
 		return false
@@ -109,8 +108,8 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 			return false
 		}
 	}
-	if len(pir.Selections(cmp)) > 0 {
-		return c.unmanaged(cmp.Left, types)
+	if pir.HasLogicalSelection(cmp) && !c.unmanaged(cmp.Left, types) {
+		return false
 	}
 	return !c.repeatsOwned(cmp.Left, len(types))
 }
@@ -384,22 +383,21 @@ func (c *Compiler) planNodeEligible(expr ast.Expression) bool {
 	return true
 }
 
-// planChecked reports an expression that holds an index read outside
-// selections, the operand subtrees of a check's selections, which check their
-// own: the reads whose bounds its node checks (plan §9).
-func planChecked(expr ast.Expression, selections map[ast.Expression]bool) bool {
-	if selections[expr] {
-		return false
+// exprMayFail reports whether the node buildNode plans expr as can fail to
+// yield, as its pir.Outcome.MayFail will say, so check selections can be
+// ordered failing-first before outcome IDs are assigned.
+func (c *Compiler) exprMayFail(expr ast.Expression) bool {
+	if _, isOr := ast.IsLogicalOr(expr); isOr {
+		sides := ast.LogicalSides(expr, token.SYM_COND_OR)
+		return c.exprMayFail(sides[len(sides)-1])
 	}
-	if _, isRead := expr.(*ast.ArrayRangeExpression); isRead {
+	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
 		return true
 	}
-	for _, child := range ast.ExprChildren(expr) {
-		if planChecked(child, selections) {
-			return true
-		}
+	if c.scalarComparison(expr) {
+		return true
 	}
-	return false
+	return pir.EvalMayFail(expr)
 }
 
 // planSkipPolicy is what a target holds where its mapping did not commit
@@ -563,7 +561,7 @@ func (c *Compiler) buildNode(expr ast.Expression, id pir.OutcomeID, binds bool) 
 	if c.scalarComparison(expr) {
 		return c.buildCheck(expr.(*ast.InfixExpression), id)
 	}
-	return []pir.Node{c.buildEval(expr, id)}
+	return c.buildEval(expr, id)
 }
 
 // buildLast plans sides as one last of types whose outcome is result, its own
@@ -633,38 +631,60 @@ func sideOutcomes(side []pir.Node) pir.OutcomeID {
 	return pir.OutcomeID(total)
 }
 
-// buildCheck plans the comparison cmp as the nodes of a region from id on: a
-// first or a last for each || and && its operands hold below their operators,
-// each binding an outcome, then one check, whose outcome is its left operand,
-// slot by slot, and whose selections they are.
+// buildCheck plans the comparison cmp as the nodes of a region from id on:
+// failing selections first in source order, then non-failing || selections in
+// source order, each binding its subtree's root outcome, then one check whose
+// outcome is its left operand, slot by slot.
 func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.Node {
-	var nodes []pir.Node
-	var refs []pir.SelectionRef
-	selections := make(map[ast.Expression]bool)
-	for _, sel := range pir.Selections(cmp) {
-		selNodes := c.buildNode(sel, id, true)
-		nodes = append(nodes, selNodes...)
-		refs = append(refs, pir.SelectionRef{Expr: sel, Outcome: id})
-		selections[sel] = true
-		id += sideOutcomes(selNodes)
+	held := pir.CheckSelections(cmp)
+	ordered := make([]ast.Expression, 0, len(held))
+	for _, sel := range held {
+		if c.exprMayFail(sel) {
+			ordered = append(ordered, sel)
+		}
+	}
+	for _, sel := range held {
+		if !c.exprMayFail(sel) {
+			ordered = append(ordered, sel)
+		}
 	}
 
+	nodes, refs, next := c.buildSelections(ordered, id)
 	types := c.ExprCache[key(c.FuncNameMangled, cmp)].OutTypes
-	check := &pir.Check{Result: id, Expr: cmp, Slots: make([]pir.Slot, len(types)), Selections: refs, Checked: planChecked(cmp, selections)}
+	check := &pir.Check{Result: next, Expr: cmp, Slots: make([]pir.Slot, len(types)), Selections: refs}
 	for slot, t := range types {
 		check.Slots[slot] = c.planSlot(cmp.Left, t)
 	}
 	return append(nodes, check)
 }
 
-// buildEval plans expr as one eval.
-func (c *Compiler) buildEval(expr ast.Expression, id pir.OutcomeID) *pir.Eval {
+// buildEval plans expr as the nodes of a region from id on: any checked reads
+// below its operators, range bounds, or read operands first in source order,
+// then one eval.
+func (c *Compiler) buildEval(expr ast.Expression, id pir.OutcomeID) []pir.Node {
+	nodes, refs, next := c.buildSelections(pir.EvalSelections(expr), id)
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
-	ev := &pir.Eval{Result: id, Expr: expr, Slots: make([]pir.Slot, len(info.OutTypes)), Checked: planChecked(expr, nil)}
+	_, isRead := expr.(*ast.ArrayRangeExpression)
+	ev := &pir.Eval{Result: next, Expr: expr, Slots: make([]pir.Slot, len(info.OutTypes)), Selections: refs, Checked: isRead}
 	for slot, t := range info.OutTypes {
 		ev.Slots[slot] = c.planSlot(expr, t)
 	}
-	return ev
+	return append(nodes, ev)
+}
+
+// buildSelections builds each selection expression in order starting at id,
+// recording each subtree's root outcome ID (its last emitted node) in refs.
+func (c *Compiler) buildSelections(exprs []ast.Expression, id pir.OutcomeID) ([]pir.Node, []pir.SelectionRef, pir.OutcomeID) {
+	var nodes []pir.Node
+	var refs []pir.SelectionRef
+	for _, sel := range exprs {
+		selNodes := c.buildNode(sel, id, true)
+		rootID := id + sideOutcomes(selNodes[:len(selNodes)-1])
+		nodes = append(nodes, selNodes...)
+		refs = append(refs, pir.SelectionRef{Expr: sel, Outcome: rootID})
+		id += sideOutcomes(selNodes)
+	}
+	return nodes, refs, id
 }
 
 // planTypes lists the solved type of each slot of expr, as a plan carries it.
@@ -694,7 +714,8 @@ func (c *Compiler) buildPrintPlan(stmt *ast.PrintStatement, fn string) *pir.Prin
 			continue
 		}
 
-		ev := c.buildEval(expr, pir.OutcomeID(len(plan.Evals)))
+		nodes := c.buildEval(expr, pir.OutcomeID(len(plan.Evals)))
+		ev := nodes[len(nodes)-1].(*pir.Eval)
 		plan.Evals = append(plan.Evals, ev)
 		plan.Args = append(plan.Args, pir.PrintArg{Outcome: ev.Result})
 	}

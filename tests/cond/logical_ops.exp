@@ -167,7 +167,6 @@ NamedSlotSides: 1 40
 NamedOneSlotWhole: 9 22
 NamedScalarSharedBySlots: a b
 NamedScalarFeedsSlots: z z
-called 7
 NamedBeforeRead: 5
 called 1
 called 2
@@ -209,3 +208,33 @@ ReadPairAndLeft: 7 7 5 6
 ReadEndsTestedOr: 7 5
 RangedReadGate: 3 0
 PrintReadAnd: 7
+ChecksFirstDivideSkip: 5 9 9 9 9
+ChecksFirstTwoReadsDivide: 99 10
+ChecksFirstCallSkip: 7 5
+RepeatedReadLeft: 9 2
+CheckedConcatInit: init!
+CheckedConcatOob: s1
+CheckedConcatFail: s2
+CheckedConcatPass: b!
+TwoReadInit: t0!
+TwoReadLeftOob: s1
+TwoReadRightOob: s2
+TwoReadFail: s3
+TwoReadPass: b
+TwoReadConcatExit: keep!
+MatRowOob: init!
+MatColOob: init!
+MatHit: r
+IntMat: 77 88 40
+called 0
+NestedIndexReuse: 20
+called 2
+RangeReadBound: 3 9
+MixedSlotOob: k1! k2!
+called pair 3 1
+MixedSlotPass: k1! s1!
+called pair 3 2
+MixedSlotFail: k1! s1!
+ChecksFirstCmpSilent: 7
+called 3
+ChecksFirstCmpPass: 4

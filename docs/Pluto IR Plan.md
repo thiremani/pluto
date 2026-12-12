@@ -3,8 +3,10 @@
 **Status:** Accepted 2026-08-05 — roadmap in §16; Steps 1-3 complete, Step 4
 in progress (five slices landed: heap values and ownership elaboration,
 calls and multi-output outcomes, function bodies and output targets,
-ordinary prints, then block-layout literals), Step 5 in progress (first
-slice landed: assignments whose value holds a checked index read)
+ordinary prints, then block-layout literals), Step 5 in progress (two
+slices landed: assignments whose value holds a checked index read, then the
+fallback after one), Step 6 in progress (eight slices landed, the latest
+running checked reads first and each release where its value dies)
 
 **Scope:** A typed, structured execution plan for one Pluto statement
 
@@ -549,11 +551,12 @@ debug build should report a suppressed invocation is a language decision
 outside this plan, which neither requires nor precludes it.
 
 A **gated print** — `c > 5 a, b`, a condition before the values with no
-comma, as an assignment's gate stands before its values — is **planned with
-Step 6** (decided 2026-11-13). It rejects the whole line without evaluating
-any value. That is what `c > 5 && a, b` already does, since a print is one
-invocation and a failed argument suppresses it, so the gate adds no
-capability. It is planned for two reasons. A statement's values then take a
+comma, as an assignment's gate stands before its values — is **deferred
+post-PIR** (previously planned with Step 6 on 2026-11-13). It rejects the whole
+line without evaluating any value. That is what `c > 5 && a, b` already does,
+since a print is one invocation and a failed argument suppresses it, so the
+gate adds no capability and stays off the PIR cutover critical path. It remains
+planned post-PIR for two reasons. A statement's values then take a
 gate whether or not the statement has targets, one rule where assignments
 were an exception. And the line says what it means: in an assignment `&&`
 guards one slot, and only the invocation boundary makes it guard a whole
@@ -562,7 +565,7 @@ Step 6, in the form `arr[oob] val1, val2`, so that print kept a lazy spelling
 once arguments became strict, and was dropped when checks first (§3) made
 `arr[oob], val1, val2` evaluate nothing beside the failed read. It does not
 parse today: the parser builds a `PrintStatement` only from a plain
-expression list. It is a parser/AST/solver feature with its own PR,
+expression list. It is a parser/AST/solver feature with its own post-PIR PR,
 semantics-doc entry, tests, and capability rows; its plan is a call to `print`
 (§3) under the statement `gate` Step 6 adds for assignments. A gate admits the
 conditions an assignment's gate admits. An index read is one (Step 6's sixth
@@ -698,12 +701,12 @@ value (§4); a commit mapping reads `target = value` in both views —
 and the value an outcome, which the `%` sets apart from a line that binds a
 new result; it prints no type, the outcome's own line naming it; an `output`
 target (§6) is spelled with that word first, `output res = %t0`; an eval that
-holds a
+is a
 checked access ends with its out-of-bounds scope, named for what a failed
 access does: `[on-oob=skip]` where it skips the outcome, and
 `[on-oob=fallback]` where a `fallback` follows a side of a `first` that holds
-the node, however deep in that side the node sits, which a `check` carries as
-an `eval` does;
+the node, however deep in that side the node sits, a read below another
+node's operators being an eval of its own since Step 6's eighth slice;
 each
 binding mapped from an outcome that may skip ends with what it holds then,
 `[on-skip=keep]` or `[on-skip=zero]` (§9), in both views, so `[on-oob=skip]`
@@ -720,7 +723,7 @@ side is spelled as the node it is — an `eval`, a `check`, or a `last`, an
 is a side of the other binds none and its head line sits where the outcome
 line would have gone, its own sides staying one level in from it (decided
 2026-11-20 for a `last` in a `first`, 2026-11-26 for a `first` in a `last`);
-square brackets otherwise carry declarative policies, not
+square brackets otherwise carry declarative annotations, not
 executable code. The expanded view puts each eval slot's ownership before
 its type — the word `owned` or `borrowed`, and nothing for an unmanaged slot,
 which carries no obligation: `%t0 = eval I64, owned Str Pair(x)`,
@@ -737,12 +740,14 @@ owner's old value, the borrow having been promoted to transfer (§8); nothing
 for a plain store; a mapping that several nodes can supply names a transfer
 for each `eval` or `check` among them where they differ,
 `[move %t1] [copy %t2]`, and one word where they agree —
-and follows the mappings with the derived releases,
-`drop %t1` for an owned outcome that is only tested or is discarded,
-`drop %t0 [on-skip]` for what an owned outcome built before it skipped,
-`drop %t1 [on-fallback]` for what a node built before a fallback resolved its
-failure, and `drop x [old]` for a replaced target's old value, in the order
-they run (§8). Each names the
+and prints each derived release where it runs (§8): after the node
+whose run ends a value, `drop %t1` for an owned outcome that is only tested
+or that a later node only read, `drop %t0 [on-skip]` for what an owned
+outcome built before it skipped, `drop %t1 [on-fallback]` for what a node
+built before a fallback resolved its failure, and `drop %t2#0 [unneeded]`
+for a slot its context did not need; then, in a `release` block after the
+commit, `drop %t1` for a discarded outcome and `drop x [old]` for a replaced
+target's old value. Each `[on-skip]` or `[on-fallback]` release names the
 value it frees, which exists on one path only: a skipped outcome's target
 kept its old value, and an outcome that yielded was moved into its target.
 Read the two
@@ -788,10 +793,10 @@ reset). Validation applies the compiler's directional binding-compatibility
 relation, not this spelling: both string flavours display as `Str`, and
 `StrG` into `StrH` is admitted and shown as a copy.
 
-**Planned: releases where they run.** Expanded PIR is planned to print each
-derived `drop` where it runs rather than every one after the mappings
-(decided 2026-12-02), and the lowering to run each where its value dies on
-that path. A node that is only tested releases what it built right after it
+**Releases where they run.** Expanded PIR prints each derived `drop` where it
+runs rather than every one after the mappings (decided 2026-12-02), and the
+lowering runs each where its value dies on that path (Step 6's eighth
+slice). A node that is only tested releases what it built right after it
 runs, so its `drop` follows it in its region: a gate reads only whether its
 condition yielded, which outlives the drop. A check that built a value and
 then failed releases it right after the check, on that path (`[on-skip]` or
@@ -799,22 +804,29 @@ then failed releases it right after the check, on that path (`[on-skip]` or
 it right after the node (`[unneeded]`); and an owned value that later nodes
 read is released after its last reader on each path, on the exit of a later
 check that fails before that reader runs, and not at all where a mapping
-takes it. What the commit decides
+takes it. After a node come its own releases (a failed check's, the unneeded
+slots', then what it only tested), then the reads it consumed, innermost
+first, then, where it failed, the earlier reads whose reader it kept from
+running, as the lowering frees them: the nearest reader's first, and of each
+reader's, the one a comparison takes, then the rest newest first. What the
+commit decides
 prints in a `release` block after `commit`: a discard's value, whose `_`
 mapping is in `commit`, and a replaced target's old value, which can be
 freed only once every mapping of the simultaneous group has landed, since a
-swap may move it into another target. That last one is spelled `drop old x`,
-naming the value it frees: after the commit, `x` names its new value, and a
-tag in brackets, like `[on-skip]`, says on which path a release runs, not
-what it frees.
+swap may move it into another target. That last one is spelled
+`drop x [old]`: it frees the value `x` held during `execute`, only where
+the mapping that replaces `x` committed. After the commit `x` names its
+new value, so `[old]` says which value is freed, as `[on-skip]` says on
+which path a release runs.
 
-The failure paths take §3's checks-first order, which Step 6 brings to
-checked accesses: a failed read builds no value for its missing element, and
-its failure scope's other work does not run, so `s = sarr[i] || h` has
-nothing to release where it falls back. Today's lowering instead gives a
-failed read an owned zero, an empty string it allocates for a heap read, and
-the expression goes on computing with it, which is why today's evals carry
-`[on-skip]` and `[on-fallback]` drops. A read's check may still build the
+The failure paths take §3's checks-first order, which Step 6's eighth slice
+brought to checked accesses, short of the `&&`s Step 6's first bullet lists:
+a failed read builds no value for its missing element, and its failure
+scope's other work does not run, so `s = sarr[i] || h` has nothing to release
+where it falls back. Before that slice the lowering gave a failed read an
+owned zero, an empty string it allocated for a heap read, and the expression
+went on computing with it, so evals carried `[on-skip]` and `[on-fallback]`
+drops for it. A read's check may still build the
 array or the index it tests, which its node frees where it fails; a `drop`
 on a failure path is left for an owned value a comparison tested, or one an
 earlier check of the same scope built. Checks first reads the element of
@@ -843,7 +855,7 @@ assign s
         s = %t0 [move %t2] [copy %t3]
 
     release
-        drop old s
+        drop s [old]
 ```
 
 Two paths reach `h` and only one of them owns a string: `%t2` runs on both
@@ -853,9 +865,9 @@ nothing, so the side's value is still the check. The read is
 drawn borrowed, as §8 plans, and a comparison of the element itself,
 `s = (sarr[i] > "a") || h`, then releases only `s`'s old value. `drop` stays
 the instruction wherever it sits, as `eval` does, and `discard` stays the
-word for the `_` sink. The lowering is planned to run each release where it
-prints with Step 6's checks-first change, which removes the placeholder
-rather than moving its release. Step 7's domains are planned to follow the
+word for the `_` sink. The lowering runs each release where it
+prints since Step 6's eighth slice, which removed the placeholder rather
+than moving its release. Step 7's domains are planned to follow the
 same rule, releasing what an iteration left at that iteration's end, inside
 the domain.
 
@@ -876,15 +888,20 @@ names. A slot a node built with its others where no slot needed it is released
 by `drop %t2#0 [unneeded]`, after the `[on-skip]` and `[on-fallback]` releases
 and before the discarded and replaced ones.
 
-Each `||` and `&&` a check's operands hold below their operators, in source
-order, is one of its selections (Step 6's seventh slice): that `first` or
-`last` binds its outcome on lines of its own just before the check, in the
-check's region, and the check's operand spells the subtree as the outcome,
-`%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`. A region's value is its last
-node. A check comes just after its selections, and an `align` or an `all`
-just after the node it names, which may be an `eval`, a `first` or a `last`,
-or a check after its own selections; in the region before a gate, the gate
-takes the last.
+Each `||` and `&&` a check's operands hold below their operators is one of
+its selections (Step 6's seventh slice), and so is each checked read there,
+as each checked read below an eval's operators or in its range's bounds is
+one of the eval's (the eighth slice): that `first`, `last` or `eval` binds
+its outcome on lines of its own just before the node, in the node's region,
+a read inside another's operands just before that read, and the node's
+operand spells the subtree as the outcome,
+`%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`. A check's selections that
+can fail come first, then the `||`s that cannot, each in source order, a
+stopgap toward §3's order (Step 6's first bullet). A region's value is its
+last node. A check or an eval comes just after its selections, and an
+`align` or an `all` just after the node it names, which may be an `eval`, a
+`first` or a `last`, or a check after its own selections; in the region
+before a gate, the gate takes the last.
 
 The renderer covers exactly the node kinds the router admits and rejects any
 other as an ICE, so each step that widens the router adds the renderer and
@@ -1437,8 +1454,8 @@ temporary is released and a discarded named value survives.
 `tests/discard.spt` covers repeated blanks, mixed types, heap outcomes,
 repeated statements, borrowed survival, checked access, ranged multi-output
 blanks, a conditionally-writing callee on both paths, and blanks under gates
-and ranges. **Step 2 is complete.** Gated print syntax is planned with
-Step 6 (§9); any language change gets its own PR with its semantics-doc
+and ranges. **Step 2 is complete.** Gated print syntax is deferred post-PIR
+(§9); any language change gets its own PR with its semantics-doc
 and rejection-test updates.
 
 ### Step 2: Write effects on settled specializations (~1-2 weeks)
@@ -1680,10 +1697,10 @@ append.
   records that it holds a checked access, and its place in the plan says what
   a failed one does. The bounds-bit idiom reduces to generic guard emission
   driven by the recorded bit.
-- Checked accesses migrate here in today's order, as the matrix's row 7
-  retains it: an out-of-bounds read is still tested where it is read, so
-  `y = Loud(1) + arr[oob]` still calls `Loud`. Testing it first needs Step 6's
-  checks-first order, so Step 6 revisits these plans (§3).
+- Checked accesses migrate here in legacy lowering's order: an out-of-bounds
+  read is tested where it is read, so `y = Loud(1) + arr[oob]` calls `Loud`.
+  Testing it first needs Step 6's checks-first order, so Step 6 revisits these
+  plans (§3); since its eighth slice that statement calls no `Loud`.
 - Checked-access fallback becomes legal here (decided; see the semantics doc):
   `x = arr[oob] || -1` assigns `-1`, the fallback testing the yielded bit and
   never the value. The solver currently rejects the spelling —
@@ -1734,9 +1751,9 @@ zero, so the outcome holds a value on the skip path too. A call does not:
 it consults the eval's guard, so it runs only when every read lowered before
 it was in bounds, as a literal cell is stored only then. So
 `y = Loud(1) + arr[oob]` calls `Loud`, which has run by the time the read
-fails, and `y = arr[oob] + Loud(1)` does not. Step 6's checks-first order
-(§3) is planned to change the first of the two. `cond/value_cond_expr` pins
-both at run time (`PosNotYet`, `PosValueRead`).
+fails, and `y = arr[oob] + Loud(1)` does not. Step 6's eighth slice changed
+the first of the two: the read runs first (§3), so neither calls `Loud`.
+`cond/value_cond_expr` pins both at run time (`PosNotYet`, `PosValueRead`).
 Elaboration derives the releases of both paths. An owned outcome moves into
 its binding where it yielded and is released where it skipped
 (`drop %t0 [on-skip]`); one mapped to `_` is released either way; and a
@@ -1863,8 +1880,8 @@ and at run time by `array/oob_fallback`.
   of `eval` and emitting each failure scope's checks before the work they
   gate (§3), including in the checked-only plans Step 5 migrated, and the
   lowering narrowing each scope's need by the checks that failed before any
-  of its work runs, which `lowerCheckSelections` does today only through a
-  check's listed selections. That work first gives the lowering's slot bits
+  of its work runs, which the lowering does today only through a node's own
+  selections (the eighth slice). That work first gives the lowering's slot bits
   a type that carries its width: the
   need a context hands a node, and a node's result as its values with the
   slots that yielded, `ran` staying separate since a node can build what it
@@ -1877,16 +1894,18 @@ and at run time by `array/oob_fallback`.
   acceptance test is that a one-slot operator handed a two-slot need it has
   not converted fails an internal width check, even reading only slot 0.
   With checks first, a failed read builds nothing for its missing element,
-  where today's lowering allocates a heap read's placeholder, an owned empty
-  string, and frees it. A later node reads the read's `eval` as a check reads
-  its selections, so the builder, the validator and the printer accept an
-  `eval` in that place, which today holds only a `first` or a `last`. Each
-  release then runs where §12's planned note prints it. The acceptance tests
+  where the lowering before the eighth slice allocated a heap read's
+  placeholder, an owned empty string, and freed it. A later node reads the
+  read's `eval` as a check reads its selections, so the builder, the
+  validator and the printer accept an `eval` in that place, which held only
+  a `first` or a `last` before it. Each release then runs where §12 prints
+  it. The acceptance tests
   read the IR of `s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)`: a bounds miss
   reaches the fallback without fetching the element, allocating the empty
   string or concatenating, though the fallback builds its own string, and a
   failed comparison frees the concatenation before the fallback's call,
-  where today's release, during the commit, comes after it. A leak check of
+  where the release before the eighth slice, during the commit, came after
+  it. A leak check of
   its three paths, `i` out of bounds, a comparison that fails and one that
   holds, stays, though it cannot pin the order. With `a = [7]`, `i = 0` and
   `x = 99`, `x = Loud(a[i]) + (b > 0)` keeps 99 without calling `Loud` where
@@ -1898,6 +1917,16 @@ and at run time by `array/oob_fallback`.
   same statement still stops at the left division, as today: both checks
   passed, so the zero divisor is a real stop, not work a failed check
   suppressed.
+  The eighth slice orders a check's selections failing ones first, a
+  stopgap the split is planned to replace: an `&&` is one selection there,
+  its final side included, which §3 counts as work. So
+  `x = (((1 > 9) || Loud(2)) + ((1 > 0) && Loud(3))) > 0` calls `Loud(3)`
+  before `Loud(2)`, the reverse of source order; with `a = [1 2]`,
+  `x = (((1 > 0) && Loud(5)) + a[9]) > 0` still calls `Loud`; and with
+  `n = 0`, `x = (((1 > 0) && (7 ÷ n)) + a[9]) > 0` still stops. With the
+  split, the first calls `Loud(2)` first and the other two keep `x` without
+  calling or dividing; a read inside an `&&`'s final side is then a check of
+  the whole scope too.
   Legacy lowering, which PIR is planned to replace, keeps its slices.
 - Ownership of `first` and `last` sides and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
@@ -1918,9 +1947,10 @@ and at run time by `array/oob_fallback`.
   left side yields and moves `F()`'s result otherwise, choosing by the yield
   flags rather than a runtime ownership bit.
 - String element reads borrow (§8), in their own PR after the checks-first
-  split, since today's placeholder would leave a read borrowed in bounds and
-  owning an empty string out of bounds. The acceptance tests count copies
-  with `s = (sarr[i] > "a") || h`: its plan's only `drop` is `drop old s`,
+  split: the placeholder the eighth slice removed would have left a read
+  borrowed in bounds and owning an empty string out of bounds. The
+  acceptance tests count copies
+  with `s = (sarr[i] > "a") || h`: its plan's only `drop` is `drop s [old]`,
   its IR allocates nothing but the copy into `s` on any path, and a leak
   check runs its three paths. That statement cannot catch a promoted element
   borrow, since `sarr` is not replaced and its mapping has two sources,
@@ -1964,7 +1994,7 @@ and at run time by `array/oob_fallback`.
   defers here for its callee's write effects. `value_cond_expr`'s `Pos` blocks
   pin that no call beside a failed check runs, in values, calls, cells and
   prints, and its `PosNotYet` block pins the evaluation still to change, so that
-  block's `called` lines go here.
+  block's `called` lines go here (`pgA`'s went with the eighth slice).
 - Prints as calls (§3), in their own PR after row 6c's calls plan: every
   non-ranged print, the ordinary ones Step 4 planned as `PrintPlan`s and those
   still on legacy lowering, lowers from a plan with no targets whose
@@ -1978,9 +2008,10 @@ and at run time by `array/oob_fallback`.
   side-effecting or owned-heap sibling of a failed conditional or OOB read,
   which never runs or allocates, and for a failed sibling suppressing a
   complete multi-line `Struct` emission.
-- The gated print (§9) lands with this step, in its own PR after prints plan
-  as calls: the parser, AST and solver first, then the statement `gate` on a
-  print with no targets.
+- The gated print (§9) is deferred post-PIR (since `c > 5 && a, b` already
+  gives whole-invocation suppression): once cutover finishes, it gets its own
+  PR for the parser, AST, and solver, then the statement `gate` on a print with
+  no targets.
 
 **First slice landed — the statement gate over one comparison.**
 `x = n > 0 5` plans (matrix rows 5e, 14a, 15, 16, 17). The condition is
@@ -2546,8 +2577,8 @@ time, with leak checks, by `cond/logical_ops` (`GatePairsInOr`,
 `AlignedAndMixedWidths`, `AlignedAndSecondSlot` and the need blocks) and
 `cond/value_cond_expr` (`HeapTupleOr`, `HeapTupleOrDiscard`,
 `HeapTupleOrCombine` and `GateRepeatsHeapCheck`). The stop test's
-`read_after_a_needed_slot_divides` and its sum form pin a needed slot's divide
-running before a later read, which checks-first is planned to reorder.
+`read_after_a_needed_slot_divides` and its sum form pinned a needed slot's
+divide running before a later read, which the eighth slice reorders (below).
 
 **Seventh slice, third part landed — a comparison's selections.** An `||` or
 an `&&` in a comparison's operand, below its operators, plans as a `first` or
@@ -2577,8 +2608,9 @@ assign u, v
         v = %t0#1 [on-skip=keep]
 ```
 
-A check's selections bind their outcomes just before it, in source order, in
-whatever region holds it: the values', a side, or the one before a gate, which
+A check's selections bind their outcomes just before it, in source order
+(failing ones first since the eighth slice), in whatever region holds it:
+the values', a side, or the one before a gate, which
 takes its last node. No commit mapping takes the outcome of a check's
 selection. Each of a check's selections runs for the slots its context needs
 that the ones before it yielded, and the check's own work only where all of
@@ -2602,10 +2634,11 @@ release records yet.
 What a selection only tests, as a `last`'s earlier side, is released where it
 was built, as anywhere: `x = (MkStr(1) > "a" && 5 || 7) > 0` drops the string
 `MkStr` built with `drop %t1`. The validator holds a check's selections to
-every `||` and `&&` its operands hold below their operators, in source order, a
-`first` for an `||` and a `last` for an `&&`, each with one slot or the check's
-own, found just before it, and the check to marking itself checked only for
-the reads outside them.
+every `||` and `&&` its operands hold below their operators, in source order
+(failing ones first since the eighth slice), a `first` for an `||` and a
+`last` for an `&&`, each with one slot or the check's own, found just before
+it, and the check to marking itself checked only for the reads outside them,
+which the eighth slice makes selections too.
 
 Over the fixtures, 4 statements plan that did not, all in `cond/logical_ops`:
 the need bullet's acceptance tests, `NeedComparisonOperands` and
@@ -2629,9 +2662,9 @@ plans; `nh`, `no` and `nn` do not), on hand-built plans by `pir`'s
 the need blocks above), and by the stop test
 `named_scalar_divides_for_a_later_slot`; a lookup of a mapping's value walks
 the value region and allocates nothing, which `TestValueLookupAllocatesNothing`
-pins. `NamedBeforeRead` pins today's order, which checks-first is planned to
-change: a comparison's `||` selection runs before a read in its operand fails
-the comparison.
+pins. `NamedBeforeRead` pinned the order before checks-first, a comparison's
+`||` selection running before a read in its operand failed the comparison;
+since the eighth slice the read fails first and the `||` calls no `Loud`.
 
 **Seventh slice, lowering's cost.** As the second and third parts landed, a
 node taken whole cost more than legacy lowering: each source of the node an
@@ -2665,6 +2698,48 @@ mappings store and may skip lowers to selects, so its IR differs.
 `AlignedTransferAfter` a side after an `align` over an `||` taking its own
 transfer, under the leak check, and `pir`'s `StoreBesideCopy` and
 `StoreBesideMove` rejections §14.26.
+
+**Eighth slice landed — checked reads first, releases where they run.** A
+checked read below an eval's or a check's operators, in a range literal's
+bounds, or in another read's operands plans as an `eval` of its own, one of
+the node's selections (§12), and the node's own work runs only where its
+selections yielded. A read stages its element only in bounds, so a failed
+read builds nothing for its missing element, and every release prints and
+runs where its value dies (§12), discards and replaced old values in the
+`release` block. The first bullet's IR acceptance test holds: on a bounds
+miss, `s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)` reaches the fallback without
+fetching the element, allocating a placeholder or concatenating, and where
+the comparison fails it frees the concatenation before the fallback's call.
+With `a[i]` zero and `j` out of bounds, `x = (10 ÷ a[i]) + (20 ÷ b[j])`
+keeps its old value and divides by neither; `x = Loud(1) + arr[oob]` calls
+no `Loud`; and `r = Loud(1):idx[9]` neither calls it nor changes `r`. A
+check's read selections may be owned, and the check may then hold a heap
+value; its `||` and `&&` selections still supply only unmanaged slots.
+
+A check's selections run failing ones first, then the `||`s that cannot
+fail, each in source order, and the validator holds them to that order, so
+`c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0` calls no `Loud`: its `&&`
+fails first. That order is the first bullet's stopgap: an `&&` runs whole,
+so the three statements listed there still run out of §3's order, and the
+first now calls its two `Loud`s in the reverse of master's order.
+
+Over the fixtures, the same 4041 statements plan as on master, in every test
+directory, and the four benchmarks' machine code is unchanged.
+`value_cond_expr`'s `pgA` and `logical_ops`' `NamedBeforeRead` no longer
+call `Loud`, and the stop test's `read_after_the_divide`,
+`read_after_a_needed_slot_divides` and its sum form, which stopped, keep
+going as `logical_ops`' `ChecksFirstDivideSkip`; the stop test keeps each
+with its read in bounds, where the zero divisor still stops. Pinned by
+`TestPlanGoldenChecksFirst`, `TestPlanCheckedConcatFallbackIR`,
+`TestPlanMatrixReadStagingIR`, `TestPlanMixedSlotCheckReadIR`,
+`TestPlanNestedReadReusesSelectionIR`,
+`TestPlanLastReleasesFinalSideWhereItRan` and
+`TestPlanExitDropsFollowLoweringIR`, on hand-built plans by `pir`'s
+`TestRenderChecksFirst`, and at run time, with leak checks, by
+`cond/logical_ops`' checks-first blocks, `ChecksFirstDivideSkip` to
+`ChecksFirstCmpPass`. The stop test's `read_beside_a_later_check` and
+`fallback_before_a_failed_check` stop until a value whose top is an operator
+over a condition plans, and `ranged_check_before_a_divide` until Step 7.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 
