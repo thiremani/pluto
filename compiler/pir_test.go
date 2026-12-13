@@ -3294,7 +3294,8 @@ c = 7
 c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0
 cell = "c0" ⊕ "!"
 cell = mat[i][j]
-x, s, v, r, mx, my, c, cell`)
+p, q = Pair(1, 2) > 1 || (a[j] || 9) > a[i]
+x, s, v, r, mx, my, c, cell, p, q`)
 
 	bySource := make(map[string]*pir.AssignPlan, len(plans))
 	for _, p := range plans {
@@ -3446,6 +3447,31 @@ x, s, v, r, mx, my, c, cell`)
     release
         drop cell [old]
 `, bySource[`cell = mat[i][j]`].Render(true))
+
+	// In the repeated side, the read and the nested || are two nodes that
+	// bind four IDs before the check, so the align names %t6, not %t4.
+	require.Equal(t, `assign p, q
+    source
+        p, q = Pair(1, 2) > 1 || (a[j] || 9) > a[i]
+
+    execute
+        %t0 =
+            first I64, I64
+                %t1 = check I64, I64 Pair(1, 2) > 1
+            fallback
+                %t2 = eval I64 a[i] [on-oob=skip]
+                %t3 =
+                    first I64
+                        %t4 = eval I64 a[j] [on-oob=fallback]
+                    fallback
+                        %t5 = eval I64 9
+                %t6 = check I64 %t3 > %t2
+                %t7 = align I64, I64 %t6
+
+    commit
+        p = %t0#0 [on-skip=zero]
+        q = %t0#1 [on-skip=zero]
+`, bySource[`p, q = Pair(1, 2) > 1 || (a[j] || 9) > a[i]`].Render(true))
 }
 
 // Plan §12, §16 Step 6: for `s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)`:
