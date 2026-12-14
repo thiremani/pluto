@@ -1136,13 +1136,7 @@ func (c *Compiler) lowerStaged(sup pir.Supplier, need slotMask, slot string, fla
 		c.storeMask(flags.built, src.built)
 	}
 	if flags.yielded != nil {
-		if len(flags.yielded) == 1 {
-			if src.yielded.bits != nil {
-				c.createStore(src.yielded.at(0), flags.yielded[0], i1)
-			}
-		} else {
-			c.storeMask(flags.yielded, src.yielded)
-		}
+		c.storeMask(flags.yielded, src.yielded)
 	}
 	return src
 }
