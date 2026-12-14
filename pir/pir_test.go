@@ -652,6 +652,16 @@ func discardedUnneededPlan() *AssignPlan {
 	return p
 }
 
+// discardedFirstPlan is `_, _ = PairStr(3, 1) > PairStr(1, 5) || PairStr(9,
+// 9)`, before elaboration: both sides build both slots, and both are discarded.
+func discardedFirstPlan() *AssignPlan {
+	p := unneededPlan()
+	p.Head = Head{Label: "assign _, _", Source: "_, _ = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)"}
+	p.Commit[0].Target = Target{Kind: DiscardTarget}
+	p.Commit[1].Target = Target{Kind: DiscardTarget}
+	return p
+}
+
 // checkSelectionPlan is `r, s = Pair(1, 2) > Pair(0, 5) && ((Pair(1, 2) >
 // Pair(0, 5) || G(7)) > 0)`, before elaboration: the last's final side holds
 // its check's selection, a first, then the check.
@@ -1133,6 +1143,10 @@ func TestElaborate(t *testing.T) {
 				Skipped:   []OutcomeRef{{Outcome: 1, Slot: 0}},
 				Unneeded:  []OutcomeRef{{Outcome: 2, Slot: 0}},
 				Discarded: []OutcomeRef{{Outcome: 1, Slot: 1}, {Outcome: 2, Slot: 1}},
+			}},
+		{"a first's discarded slots are listed side by side, as the lowering frees them", discardedFirstPlan(),
+			[][]Transfer{{Store, Store}, {Store, Store}}, Releases{
+				Discarded: []OutcomeRef{{Outcome: 1, Slot: 0}, {Outcome: 1, Slot: 1}, {Outcome: 2, Slot: 0}, {Outcome: 2, Slot: 1}},
 			}},
 		{"an operator builds only the slots needed, so none is built unneeded", &AssignPlan{
 			Head: Head{Label: "assign hoA, hoB", Source: `hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || (PairStr(9, 9) ⊕ "?")`},

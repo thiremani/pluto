@@ -1,5 +1,10 @@
 package pir
 
+import (
+	"cmp"
+	"slices"
+)
+
 // Elaborate derives each mapping's transfers and the statement's releases
 // (plan §6, §8) from the plan's own annotations, trusting the shape the
 // compiler builds; Validate re-checks them.
@@ -54,6 +59,8 @@ func Elaborate(p *AssignPlan) {
 			m.Transfers[j] = bindingTransfer(src.slot(), m.Target, mayTake, taken)
 		}
 	}
+	// The lowering frees discards source by source, each one's slots in order.
+	slices.SortFunc(releases.Discarded, compareRefs)
 
 	for _, m := range p.Commit {
 		if replaced[m.Target.Name] && !taken[m.Target.Name] {
@@ -73,6 +80,11 @@ func Elaborate(p *AssignPlan) {
 	}
 	releases.Read, releases.Exit = p.selectionReleases()
 	p.Releases = releases
+}
+
+// compareRefs orders refs by outcome, then slot.
+func compareRefs(a, b OutcomeRef) int {
+	return cmp.Or(cmp.Compare(a.Outcome, b.Outcome), cmp.Compare(a.Slot, b.Slot))
 }
 
 // bindingTransfer picks how a binding acquires its outcome; takeable holds
