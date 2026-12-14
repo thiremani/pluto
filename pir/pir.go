@@ -483,18 +483,22 @@ func find(nodes []Node, id OutcomeID) Node {
 		if bound, binds := result(node); binds && bound == id {
 			return node
 		}
-		if gate, isGate := node.(*Gate); isGate {
-			if found := find(gate.Body, id); found != nil {
-				return found
-			}
-		}
-		for _, side := range sidesOf(node) {
-			if found := find(side, id); found != nil {
+		for _, nested := range nestedRegions(node) {
+			if found := find(nested, id); found != nil {
 				return found
 			}
 		}
 	}
 	return nil
+}
+
+// nestedRegions returns the regions inside node: a gate's body, or a first's
+// or a last's sides.
+func nestedRegions(node Node) [][]Node {
+	if gate, isGate := node.(*Gate); isGate {
+		return [][]Node{gate.Body}
+	}
+	return sidesOf(node)
 }
 
 // outcomeSlotType is the type of slot i of the outcome node binds; inRange is
@@ -766,40 +770,46 @@ func (p *AssignPlan) selectionReleases() (read, exit []OutcomeRef) {
 	return read, exit
 }
 
-// appendRegionSelectionDrops walks region (and any nested gate or selection
-// side regions) and records a Read drop for each non-taken owned selection and
-// an Exit drop for each owned selection that a later selection of its reader
-// may fail beside, keeping the reader from running. A selection's own MayFail
-// covers its subtree: only evals with selections and checks read selections,
-// and both may fail.
+// appendRegionSelectionDrops records the drops of the owned selections of
+// region's nodes, each node's after those of the regions nested in it.
 func appendRegionSelectionDrops(region []Node, read, exit *[]OutcomeRef) {
 	_, children, _, _ := regionChildren(region)
 	for _, node := range region {
-		for _, side := range sidesOf(node) {
-			appendRegionSelectionDrops(side, read, exit)
+		for _, nested := range nestedRegions(node) {
+			appendRegionSelectionDrops(nested, read, exit)
 		}
-		if gate, isGate := node.(*Gate); isGate {
-			appendRegionSelectionDrops(gate.Body, read, exit)
+		appendReaderDrops(node, children[node], read, exit)
+	}
+}
+
+// appendReaderDrops records a Read drop for each owned slot of reader's direct
+// selections that reader does not take, and an Exit drop for each one that a
+// later selection of reader may fail beside, keeping reader from running. A
+// selection's own MayFail covers its subtree: only evals with selections and
+// checks read selections, and both may fail.
+func appendReaderDrops(reader Node, direct []Node, read, exit *[]OutcomeRef) {
+	sels := SelectionsOf(reader)
+	lastFailing := lastMayFail(direct)
+	for j, sel := range direct {
+		owned := ownedSlots(sel)
+		if !TakesSelection(reader, sels[j]) {
+			*read = append(*read, owned...)
 		}
-		direct := children[node]
-		lastFailing := -1
-		for j, selNode := range direct {
-			if out, isOutcome := selNode.(Outcome); isOutcome && out.MayFail() {
-				lastFailing = j
-			}
-		}
-		sels := SelectionsOf(node)
-		for j, selNode := range direct {
-			for _, ref := range ownedSlots(selNode) {
-				if !TakesSelection(node, sels[j]) {
-					*read = append(*read, ref)
-				}
-				if j < lastFailing {
-					*exit = append(*exit, ref)
-				}
-			}
+		if j < lastFailing {
+			*exit = append(*exit, owned...)
 		}
 	}
+}
+
+// lastMayFail returns the index of the last of nodes that may fail to yield,
+// or -1 when none may.
+func lastMayFail(nodes []Node) int {
+	for j := len(nodes) - 1; j >= 0; j-- {
+		if out, isOutcome := nodes[j].(Outcome); isOutcome && out.MayFail() {
+			return j
+		}
+	}
+	return -1
 }
 
 // ownedSlots returns the owned slots of a selection: an eval's, since a first
