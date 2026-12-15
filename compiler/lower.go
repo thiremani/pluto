@@ -481,8 +481,8 @@ func (c *Compiler) withSelections(sels []pir.SelectionRef, need slotMask, select
 func (c *Compiler) lowerSelectionRef(sel pir.SelectionRef, need slotMask) loweredValue {
 	node := c.currentStmtCtx().plan.Find(sel.Outcome)
 	need = c.operandNeed(sel.Expr, need)
-	if ev, isEval := node.(*pir.Eval); isEval {
-		src := c.lowerSource(ev, need)
+	if sup, isSupplier := node.(pir.Supplier); isSupplier {
+		src := c.lowerSource(sup, need)
 		return loweredValue{out: src.out, yielded: src.yielded}
 	}
 	return c.lowerWhole(node, need)
@@ -658,15 +658,19 @@ func (c *Compiler) evalSlots(ev *pir.Eval, need slotMask, selectionValues values
 // count) in evaluation order and returns its value per slot, and whether expr
 // is a leaf: a node of no operator or of one slot, which runs whole wherever
 // some slot is needed, every slot it feeds reading its one value, or one of a
-// node's selections, whose value its node gives. What a leaf operand built is
-// released once, after the work that reads it (unless owned by selectionValues,
-// which PIR's own drop releases). An operator over several slots or holding a
-// selection compiles its operands first (converting width explicitly via
-// operandNeed), then each needed slot's work on that slot's own path, staged
-// in memory.
+// node's selections, whose value its node gives. An && is its final side,
+// the sides before it being selections its node only tests. What a leaf
+// operand built is released once, after the work that reads it (unless owned
+// by selectionValues, which PIR's own drop releases). An operator over several
+// slots or holding a selection compiles its operands first (converting width
+// explicitly via operandNeed), then each needed slot's work on that slot's own
+// path, staged in memory.
 func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionValues valuesByExpr) ([]*Symbol, bool) {
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
 	need.checkWidth(len(types))
+	if final := pir.InPlace(expr); final != expr {
+		return c.slotwiseValue(final, c.operandNeed(final, need), selectionValues)
+	}
 	if values, isSelection := selectionValues[expr]; isSelection {
 		return values, true
 	}
@@ -694,10 +698,9 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 		}, nil)
 	}
 	for j, operand := range operands {
-		if leaves[j] {
-			if _, isSel := selectionValues[operand]; !isSel {
-				c.freeTemporary(operand, values[j])
-			}
+		final := pir.InPlace(operand)
+		if _, isSel := selectionValues[final]; leaves[j] && !isSel {
+			c.freeTemporary(final, values[j])
 		}
 	}
 
@@ -804,10 +807,9 @@ func (c *Compiler) compareEach(cmp *ast.InfixExpression, need slotMask, left, ri
 			c.compareSlot(cmp.Operator, slotAt(left, i), slotAt(right, i), !rightIsLeaf, held[i])
 		}, nil)
 	}
-	if rightIsLeaf {
-		if _, isSel := selectionValues[cmp.Right]; !isSel {
-			c.freeTemporary(cmp.Right, right)
-		}
+	final := pir.InPlace(cmp.Right)
+	if _, isSel := selectionValues[final]; rightIsLeaf && !isSel {
+		c.freeTemporary(final, right)
 	}
 }
 

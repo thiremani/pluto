@@ -189,8 +189,7 @@ func validateRegionTree(plan string, region []Node) ([]Node, map[Node][]Node, er
 		if len(direct) == 0 {
 			continue
 		}
-		_, allowLogical := node.(*Check)
-		if err := validateSelectionBindings(plan, node, SelectionsOf(node), direct, allowLogical); err != nil {
+		if err := validateSelectionBindings(plan, node, SelectionsOf(node), direct); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -211,24 +210,25 @@ func validateSelectionNodes(plan string, id int, nodes []Node, children map[Node
 }
 
 // validateSelectionBindings checks that each direct child in direct matches
-// the allowed node kinds and binds the Outcome named by its SelectionRef.
-// allowLogical permits *First and *Last (for checks); checked *Eval is always
-// permitted.
-func validateSelectionBindings(plan string, owner Node, sels []SelectionRef, direct []Node, allowLogical bool) error {
+// the allowed node kinds and binds the Outcome named by its SelectionRef: a
+// checked eval, and for a check also a first, a check, or an eval it only
+// tests.
+func validateSelectionBindings(plan string, owner Node, sels []SelectionRef, direct []Node) error {
 	ownerID, _ := result(owner)
+	_, ofCheck := owner.(*Check)
 	for j, sel := range sels {
 		node := direct[j]
 		allowed := false
 		switch n := node.(type) {
-		case *First, *Last:
-			allowed = allowLogical
+		case *First, *Check:
+			allowed = ofCheck
 		case *Eval:
-			allowed = n.Checked
+			allowed = n.Checked || TestsSelection(owner, sel)
 		}
 		if !allowed {
 			want := "checked eval"
-			if allowLogical {
-				want = "first, last, or checked eval"
+			if ofCheck {
+				want = "first, check, or checked eval"
 			}
 			return fmt.Errorf("plan %s: %s %%t%d names %%t%d, and the node in its place is %T, no %s", plan, word(owner), ownerID, sel.Outcome, node, want)
 		}
@@ -248,39 +248,24 @@ func outcomeName(id OutcomeID, binds bool) string {
 }
 
 // validateSelectionNode checks a node in selection position whose outcome is
-// id: a first or last (supplying only unmanaged slots, until Step 2b lifts
-// that), or a checked eval (which may supply owned or unmanaged slots).
+// id, with direct, its own direct selection nodes: a first, a check or an
+// eval, whose reader checks what it reads of it.
 func validateSelectionNode(plan string, id int, node Node, direct []Node, compatible func(target, outcome Type) bool) error {
 	switch n := node.(type) {
 	case *First:
-		if err := validateFirst(plan, id, n, compatible); err != nil {
-			return err
-		}
-		return validateSelectionUnmanaged(plan, id, node)
-	case *Last:
-		if err := validateDense(plan, "last", n.Result, id); err != nil {
-			return err
-		}
-		if err := validateLast(plan, fmt.Sprintf("last %%t%d", id), id+1, n, false, compatible); err != nil {
-			return err
-		}
-		return validateSelectionUnmanaged(plan, id, node)
+		return validateFirst(plan, id, n, compatible)
+	case *Check:
+		return validateCheck(plan, id, n, direct, compatible)
 	case *Eval:
-		if err := validateEval(plan, id, n, direct); err != nil {
-			return err
-		}
-		if !n.Checked {
-			return fmt.Errorf("plan %s: eval %%t%d in selection position is not a checked read", plan, id)
-		}
-		return nil
+		return validateEval(plan, id, n, direct)
 	default:
-		return fmt.Errorf("plan %s: %T in selection position is no first, last, or checked eval", plan, node)
+		return fmt.Errorf("plan %s: %T in selection position is no first, check, or eval", plan, node)
 	}
 }
 
-// validateSelectionUnmanaged rejects a First or Last selection that supplies
-// heap slots, since Step 2a leaves general heap-valued First/Last check
-// selections for Step 2b.
+// validateSelectionUnmanaged rejects a first or a check that a check reads as
+// its selection and that supplies heap slots, since Step 2a leaves general
+// heap-valued selections other than checked reads for Step 2b.
 func validateSelectionUnmanaged(plan string, id int, node Node) error {
 	for _, src := range slotSources(node, 0) {
 		for s, slot := range src.node.slots() {
@@ -330,13 +315,11 @@ func validateCheck(plan string, id int, ch *Check, direct []Node, compatible fun
 }
 
 // validateCheckSelectionRefs checks what a check reads of direct, its direct
-// selection nodes: its selections are the ||s, &&s, and checked reads its
-// operands hold below their operators, failing selections first in source
-// order then non-failing || selections in source order. Each matches its node
-// kind (and exact AST occurrence for a checked eval), with one slot or the
-// check's own. When any selection is a first or last, the check still holds
-// only unmanaged slots (general heap-valued First/Last selections wait for
-// Step 2b); checked-eval selections may feed heap-valued checks.
+// selection nodes: the selections CheckSelections lists, failing ones first
+// in source order, then non-failing ||s in source order, each of its node's
+// kind with one slot or the check's own. A check with an || or a side an &&
+// tests holds only unmanaged slots until Step 2b, while checked-eval
+// selections may feed heap-valued checks.
 func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatible func(target, outcome Type) bool) error {
 	held := CheckSelections(ch.Expr)
 	if len(held) != len(ch.Selections) {
@@ -362,29 +345,9 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 		}
 		nodeByExpr[sel.Expr] = node
 
-		switch {
-		case isRead(sel.Expr):
-			ev, isEval := node.(*Eval)
-			if !isEval || !ev.Checked {
-				return fmt.Errorf("plan %s: check %%t%d names %s %%t%d for %s", plan, ch.Result, word(node), sel.Outcome, sel.Expr)
-			}
-			if ev.Expr != sel.Expr {
-				return fmt.Errorf("plan %s: check %%t%d binds %%t%d to %s, where eval %%t%d evaluates %s", plan, ch.Result, sel.Outcome, sel.Expr, ev.Result, ev.Expr)
-			}
-			if TakesSelection(ch, sel) {
-				if err := validateTakenRead(plan, ch, ev, compatible); err != nil {
-					return err
-				}
-			}
-		default:
-			_, isOr := ast.IsLogicalOr(sel.Expr)
-			_, isFirst := node.(*First)
-			_, isLast := node.(*Last)
-			if (isOr && !isFirst) || (!isOr && !isLast) {
-				return fmt.Errorf("plan %s: check %%t%d names %s %%t%d for %s", plan, ch.Result, word(node), sel.Outcome, sel.Expr)
-			}
+		if err := validateCheckSelectionKind(plan, ch, sel, node, compatible); err != nil {
+			return err
 		}
-
 		if count := SlotCount(node); count != 1 && count != len(ch.Slots) {
 			return fmt.Errorf("plan %s: check %%t%d names %%t%d of %d slots, and has %d", plan, ch.Result, sel.Outcome, count, len(ch.Slots))
 		}
@@ -415,6 +378,46 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 		}
 	}
 	return nil
+}
+
+// validateCheckSelectionKind checks node, the one ch names for its selection
+// sel: it is of the kind sel plans as, a first for an ||, a check for a
+// comparison and an eval otherwise, and an eval or a check evaluates sel
+// itself. A checked read fills ch's slots where ch takes it, and a first or a
+// check that ch reads supplies only unmanaged slots.
+func validateCheckSelectionKind(plan string, ch *Check, sel SelectionRef, node Node, compatible func(target, outcome Type) bool) error {
+	want := "eval"
+	switch {
+	case isOr(sel.Expr):
+		want = "first"
+	case isComparison(sel.Expr):
+		want = "check"
+	}
+	if word(node) != want {
+		return fmt.Errorf("plan %s: check %%t%d names %s %%t%d for %s", plan, ch.Result, word(node), sel.Outcome, sel.Expr)
+	}
+
+	var bound ast.Expression
+	switch n := node.(type) {
+	case *Eval:
+		bound = n.Expr
+	case *Check:
+		bound = n.Expr
+	}
+	if bound != nil && bound != sel.Expr {
+		return fmt.Errorf("plan %s: check %%t%d binds %%t%d to %s, where %s %%t%d evaluates %s", plan, ch.Result, sel.Outcome, sel.Expr, word(node), sel.Outcome, bound)
+	}
+
+	if ev, isEval := node.(*Eval); isEval {
+		if ev.Checked && TakesSelection(ch, sel) {
+			return validateTakenRead(plan, ch, ev, compatible)
+		}
+		return nil
+	}
+	if TestsSelection(ch, sel) {
+		return nil
+	}
+	return validateSelectionUnmanaged(plan, int(sel.Outcome), node)
 }
 
 // validateTakenRead checks the slots of ch, a check that takes ev, its bare

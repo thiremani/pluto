@@ -94,8 +94,9 @@ func (c *Compiler) planTestedEligible(cond ast.Expression) bool {
 // planOperandEligible says. A chain's left operand is a condition, so a chain
 // waits for the node that plans it. A left operand of one owned slot that
 // several slots repeat would supply one value to each of them, a move no plan
-// decides yet. A check with a first or last selection still holds no heap
-// value until Step 2b; checked-eval selections may feed heap-valued checks.
+// decides yet. A check with a first selection or an && below its operators
+// still holds no heap value until Step 2b; checked-eval selections may feed
+// heap-valued checks.
 func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 	if !c.scalarComparison(expr) {
 		return false
@@ -115,11 +116,12 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 }
 
 // planOperandEligible admits an operand of a check: an expression an eval
-// takes, an || or an && that is one of the check's selections, or an operator
-// over such operands, which the check's own work applies to its selections'
-// values. A check's selection is a first or a last as a side admits one whose
-// value a mapping takes, supplying only unmanaged slots: the check reads its
-// value and releases nothing of it.
+// takes, an || that is one of the check's selections, an && whose sides
+// before its final one are, or an operator over such operands, which the
+// check's own work applies to its selections' values. An || or an && plans
+// as a side admits one whose value a mapping takes, supplying only unmanaged
+// slots: the check reads an ||'s value and releases nothing of it, and admits
+// an &&'s final side, which its own work runs, on the same terms.
 func (c *Compiler) planOperandEligible(expr ast.Expression) bool {
 	if _, isOr := ast.IsLogicalOr(expr); isOr {
 		return c.planFirstEligible(expr, true) && c.suppliesUnmanaged(expr)
@@ -634,7 +636,8 @@ func sideOutcomes(side []pir.Node) pir.OutcomeID {
 // buildCheck plans the comparison cmp as the nodes of a region from id on:
 // failing selections first in source order, then non-failing || selections in
 // source order, each binding its subtree's root outcome, then one check whose
-// outcome is its left operand, slot by slot.
+// outcome is its left operand, slot by slot, an &&'s final side standing in
+// place of the && (pir.CheckSelections).
 func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.Node {
 	held := pir.CheckSelections(cmp)
 	ordered := make([]ast.Expression, 0, len(held))
@@ -653,7 +656,7 @@ func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.
 	types := c.ExprCache[key(c.FuncNameMangled, cmp)].OutTypes
 	check := &pir.Check{Result: next, Expr: cmp, Slots: make([]pir.Slot, len(types)), Selections: refs}
 	for slot, t := range types {
-		check.Slots[slot] = c.planSlot(cmp.Left, t)
+		check.Slots[slot] = c.planSlot(pir.InPlace(cmp.Left), t)
 	}
 	return append(nodes, check)
 }

@@ -238,3 +238,19 @@ MixedSlotFail: k1! s1!
 ChecksFirstCmpSilent: 7
 called 3
 ChecksFirstCmpPass: 4
+called 2
+called 3
+ChecksFirstAndLast: 5
+called 8
+called 9
+ChecksFirstAndWork: 17
+ChecksFirstAndSkip: 7 7
+called 12
+called 14
+called 13
+ChecksFirstAndCmp: 8 27
+ChecksFirstAndWidths: 17 9
+called 6
+called 10
+ChecksFirstAndHeapTest: 7 9 11
+ChecksFirstAndSide: 6

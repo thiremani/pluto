@@ -245,15 +245,17 @@ op, oq = (Both(1) > Both(x)) + (x > -99)
 nc, nd = Both(x) > (x > 9 || Both(1))
 nh = "a" < (s > "z" || sh)
 no = MkStr(x) > (s > "z" || "b")
+na = MkStr(x) > (x > 9 && "b")
 nn = ((x > 9) + 1) > 0
-g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn, mk, ml, ro, rp, bo, bp, vo, vp, hl, hm, io, iz, op, oq, nc, nd, nh, no, nn`)
+g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn, mk, ml, ro, rp, bo, bp, vo, vp, hl, hm, io, iz, op, oq, nc, nd, nh, no, na, nn`)
 
 	// A mask, a repeated side or left operand of one owned slot, a condition
 	// in a call argument, and one under an operator at a value's top stay
 	// legacy; a repeated side whose value is borrowed plans, whatever it only
 	// tests. An || in a comparison's operand plans as one of the check's
-	// selections, unless it supplies a heap value, the check holds one, or a
-	// comparison sits between them.
+	// selections, and an && there as the selections the check takes from it,
+	// unless it supplies a heap value, the check holds one, or a comparison
+	// sits between them.
 	require.Equal(t, []string{"assign x", "assign g", "assign ga", "assign gp, gs", "assign gm", "assign la", "assign ln", "assign lb", "assign ld, le", "assign y", "assign y", "assign s", "assign sg", "assign sh", "assign shc", "assign arr", "assign z", "assign q", "assign _", "assign d", "assign m", "assign tbl", "assign f", "assign fx", "assign fa", "assign fg", "assign fl", "assign fm, fn", "assign rg", "assign ra", "assign rm, rn", "assign bo, bp", "assign vo, vp", "assign nc, nd"}, planLabels(plans))
 }
 
@@ -3409,27 +3411,24 @@ x, s, v, r, mx, my, c, cell, p, q`)
         drop my [old]
 `, bySource[`mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])`].Render(true))
 
-	// Failing && selection runs before non-failing || selection (plan §12),
-	// so Loud(2) is suppressed when (1 > 2) && 1 fails.
+	// The check takes the && apart (plan §3, §12): its test, 1 > 2, runs
+	// before the non-failing || and suppresses Loud(2), and its final side
+	// stands in its place as the check's own work.
 	require.Equal(t, `assign c
     source
         c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0
 
     execute
-        %t0 =
-            last I64
-                %t1 = check I64 1 > 2
-            next
-                %t2 = eval I64 1
-        %t3 =
+        %t0 = check I64 1 > 2
+        %t1 =
             first I64
-                %t4 = check I64 1 > 9
+                %t2 = check I64 1 > 9
             fallback
-                %t5 = eval I64 Loud(2)
-        %t6 = check I64 (%t3 + %t0) > 0
+                %t3 = eval I64 Loud(2)
+        %t4 = check I64 (%t1 + (%t0 && 1)) > 0
 
     commit
-        c = %t6 [on-skip=keep]
+        c = %t4 [on-skip=keep]
 `, bySource[`c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0`].Render(true))
 
 	require.Equal(t, `assign cell
