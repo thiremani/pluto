@@ -1079,6 +1079,11 @@ cfAndStrRead = 9
 cfAndStrRead = ((cfStrs[1] && Loud(10)) + 1) > 0
 "ChecksFirstAndHeapTest: -cfAndStr -cfAndStrFail -cfAndStrRead"
 
+# A side the check only tests may be work over a read, and not a read itself.
+cfAndSum = 9
+cfAndSum = (((cfArr[0] + 1) && Loud(15)) + cfArr[1]) > 0
+"ChecksFirstAndSum: -cfAndSum"
+
 # A check that takes an && apart inside an ||'s side frees the heap test it
 # ran there too (leak-checked).
 cfAndSide = (((MkStr(1) > "a" && 5) + 1) > 0) || 7

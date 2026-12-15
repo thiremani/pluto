@@ -253,4 +253,6 @@ ChecksFirstAndWidths: 17 9
 called 6
 called 10
 ChecksFirstAndHeapTest: 7 9 11
+called 15
+ChecksFirstAndSum: 35
 ChecksFirstAndSide: 6
