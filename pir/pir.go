@@ -543,9 +543,28 @@ func holds(node Node, id OutcomeID) bool {
 	return false
 }
 
-// Find returns the node of the plan that binds id, nil when none does.
-func (p *AssignPlan) Find(id OutcomeID) Node {
-	return find(p.Execute, id)
+// NodeIndex holds a plan's nodes by the outcome each binds.
+type NodeIndex map[OutcomeID]Node
+
+// Index returns the plan's nodes that bind an outcome, those inside another's
+// region included, by that outcome.
+func (p *AssignPlan) Index() NodeIndex {
+	index := make(NodeIndex)
+	index.add(p.Execute)
+	return index
+}
+
+// add adds each of nodes that binds an outcome, and each such node inside one
+// of them.
+func (index NodeIndex) add(nodes []Node) {
+	for _, node := range nodes {
+		if bound, binds := result(node); binds {
+			index[bound] = node
+		}
+		for _, nested := range nestedRegions(node) {
+			index.add(nested)
+		}
+	}
 }
 
 // find returns the node among nodes, or inside one of them, that binds id,

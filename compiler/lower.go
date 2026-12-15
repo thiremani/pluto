@@ -139,6 +139,7 @@ func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
 	c.pushStmtCtx()
 	defer c.popStmtCtx()
 	c.currentStmtCtx().plan = plan
+	c.currentStmtCtx().nodes = plan.Index()
 
 	// What each commit replaces, by target.
 	replaced := make(map[string]*Symbol)
@@ -410,7 +411,7 @@ func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	yieldedFlags := c.clearedFlags("sel_yielded.mem", n)
 	builtFlags := c.clearedFlags("sel_built.mem", n)
 	selectionValues := make(valuesByExpr, len(sels))
-	failing := failingSelections(c.currentStmtCtx().plan, sels)
+	failing := failingSelections(c.currentStmtCtx().nodes, sels)
 	for _, sel := range sels[failing:] {
 		selectionValues[sel.Expr] = selectionValue{sel: sel}
 	}
@@ -426,9 +427,9 @@ func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 // failingSelections counts the selections of sels, failing ones first, that can
 // fail and so run before their node's work. The rest are ||s that cannot fail,
 // whose checks read only unmanaged slots of them and release none.
-func failingSelections(plan *pir.AssignPlan, sels []pir.SelectionRef) int {
+func failingSelections(nodes pir.NodeIndex, sels []pir.SelectionRef) int {
 	for j, sel := range sels {
-		if !plan.Find(sel.Outcome).(pir.Outcome).MayFail() {
+		if !nodes[sel.Outcome].(pir.Outcome).MayFail() {
 			return j
 		}
 	}
@@ -503,7 +504,7 @@ func (c *Compiler) withSelections(sels []pir.SelectionRef, need slotMask, select
 // lowerSelectionRef runs the node sel names under its reader's need and returns
 // its value and the mask of slots that yielded.
 func (c *Compiler) lowerSelectionRef(sel pir.SelectionRef, need slotMask) loweredValue {
-	node := c.currentStmtCtx().plan.Find(sel.Outcome)
+	node := c.currentStmtCtx().nodes[sel.Outcome]
 	need = c.operandNeed(sel.Expr, need)
 	if sup, isSupplier := node.(pir.Supplier); isSupplier {
 		src := c.lowerSource(sup, need)
