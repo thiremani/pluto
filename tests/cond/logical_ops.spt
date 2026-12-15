@@ -1082,10 +1082,28 @@ cfAndStrRead = 9
 cfAndStrRead = ((cfStrs[1] && Loud(10)) + 1) > 0
 "ChecksFirstAndHeapTest: -cfAndStr -cfAndStrFail -cfAndStrRead"
 
-# A side the check only tests may be work over a read, and not a read itself.
+# A side before an &&'s final one may be work over a read, not a read itself.
 cfAndSum = 9
 cfAndSum = (((cfArr[0] + 1) && Loud(15)) + cfArr[1]) > 0
 "ChecksFirstAndSum: -cfAndSum"
+
+# Such a side's reads are the check's selections, and the rest of it runs as
+# the check's own work, in source order, freeing what it built (leak-checked).
+cfAndOrder = 9
+cfAndOrder = (((1 > 0) && Loud(16)) + ((LoudStr(17) ⊕ cfStrs[1]) && Loud(18))) > 0
+"ChecksFirstAndOrder: -cfAndOrder"
+
+# One of two slots runs such a side, past the test that fails the other, and
+# frees what that slot built (leak-checked).
+cfAndPairX, cfAndPairY = 9, 9
+cfAndPairX, cfAndPairY = (((Pair(1, 2) > Pair(0, 5)) && (PairStr(1, 2) ⊕ cfStrs[1]) && Pair(3, 4)) + Pair(10, 20)) > Pair(0, 0)
+"ChecksFirstAndPairSide: -cfAndPairX -cfAndPairY"
+
+# Such sides of one slot, before the final side of an && of two slots, run
+# once each, in source order.
+cfAndWorkW1, cfAndWorkW2 = 9, 9
+cfAndWorkW1, cfAndWorkW2 = (((cfArr[0] + Loud(19)) && (cfArr[1] + Loud(20)) && Pair(3, 4)) + Pair(10, 20)) > Pair(0, 0)
+"ChecksFirstAndWorkWidths: -cfAndWorkW1 -cfAndWorkW2"
 
 # A check that takes an && apart inside an ||'s side frees the heap test it
 # ran there too (leak-checked).

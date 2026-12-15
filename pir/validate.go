@@ -211,8 +211,7 @@ func validateSelectionNodes(plan string, id int, nodes []Node, children map[Node
 
 // validateSelectionBindings checks that each direct child in direct matches
 // the allowed node kinds and binds the Outcome named by its SelectionRef: a
-// checked eval or one its owner only tests, and for a check also a first or a
-// check.
+// checked eval, and for a check also a first or a check.
 func validateSelectionBindings(plan string, owner Node, sels []SelectionRef, direct []Node) error {
 	ownerID, _ := result(owner)
 	_, ofCheck := owner.(*Check)
@@ -223,7 +222,7 @@ func validateSelectionBindings(plan string, owner Node, sels []SelectionRef, dir
 		case *First, *Check:
 			allowed = ofCheck
 		case *Eval:
-			allowed = n.Checked || sel.Tested
+			allowed = n.Checked
 		}
 		if !allowed {
 			want := "checked eval"

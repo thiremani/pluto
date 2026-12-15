@@ -116,9 +116,9 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 }
 
 // planOperandEligible admits an operand of a check: an expression an eval
-// takes, an || that is one of the check's selections, an && whose sides
-// before its final one are, or an operator over such operands, which the
-// check's own work applies to its selections' values. An || or an && plans
+// takes, an || that is one of the check's selections, an && the check takes
+// apart, or an operator over such operands, which the check's own work
+// applies to its selections' values. An || or an && plans
 // as a side admits one whose value a mapping takes, supplying only unmanaged
 // slots: the check reads an ||'s value and releases nothing of it, and admits
 // an &&'s final side, which its own work runs, on the same terms.

@@ -2862,10 +2862,10 @@ func TestRenderSlots(t *testing.T) {
 }
 
 // Plan §4, §14: a check finds each of its selections just before it, a first,
-// a check or an eval binding the outcome it names, for each ||, comparison,
-// checked read and side an && tests that its operands hold below their
-// operators; each it reads supplies unmanaged slots, one or the check's count,
-// and the check holds no heap value.
+// a check or a checked eval binding the outcome it names, for each ||,
+// comparison and checked read that its operands hold below their operators,
+// an &&'s sides included; each it reads supplies unmanaged slots, one or the
+// check's count, and the check holds no heap value.
 func TestValidateSelectionsRejects(t *testing.T) {
 	i64, str := testType("I64"), testType("Str")
 	cases := []struct {
@@ -2899,7 +2899,12 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		}, "check %t6 names %t2 for (Pair(1, 2) > Pair(0, 5)), which its operands do not hold below their operators"},
 		{"EvalSelectionForAComparison", checkAndPlan, func(p *AssignPlan) {
 			p.Execute[0] = &Eval{Result: 0, Expr: p.Execute[0].(*Check).Expr, Slots: []Slot{ownedSlot(str)}}
-		}, `check %t4 names eval %t0 for (MkStr(1) > "a")`},
+		}, "check %t4 names %t0, and the node in its place is *pir.Eval, no first, check, or checked eval"},
+		{"CheckSelectionForAnOr", checkAndPlan, func(p *AssignPlan) {
+			ch := p.Execute[2].(*Check)
+			ch.Selections[0].Expr, ch.Selections[1].Expr = ch.Selections[1].Expr, ch.Selections[0].Expr
+			ch.Selections[0].Tested, ch.Selections[1].Tested = false, true
+		}, `check %t4 names check %t0 for ((1 > 9) || Loud(2))`},
 		{"CheckOfAnotherComparison", checkAndPlan, func(p *AssignPlan) {
 			p.Execute[0].(*Check).Expr = greater(call("MkStr", intLit(2)), strLit("a"))
 		}, `check %t4 binds %t0 to (MkStr(1) > "a"), where check %t0 evaluates (MkStr(2) > "a")`},

@@ -683,8 +683,9 @@ func (c *Compiler) evalSlots(ev *pir.Eval, need slotMask, selectionValues values
 // count) in evaluation order and returns its value per slot, and whether expr
 // is a leaf: a node of no operator or of one slot, which runs whole wherever
 // some slot is needed, every slot it feeds reading its one value, or one of a
-// node's selections, whose value its node gives. An && is its final side,
-// the sides before it being selections its node only tests. What a leaf
+// node's selections, whose value its node gives. An && gives its final side's
+// value, after running the sides before it that are no selections as work
+// whose value nothing reads (discardTestedWork). What a leaf
 // operand built is released once, after the work that reads it (unless owned
 // by selectionValues, which PIR's own drop releases). An operator over several
 // slots or holding a selection compiles its operands first (converting width
@@ -693,7 +694,10 @@ func (c *Compiler) evalSlots(ev *pir.Eval, need slotMask, selectionValues values
 func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionValues valuesByExpr) ([]*Symbol, bool) {
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
 	need.checkWidth(len(types))
-	if final := pir.InPlace(expr); final != expr {
+	if final, tested := pir.AndSides(expr); tested != nil {
+		for _, side := range tested {
+			c.discardTestedWork(side, c.operandNeed(side, need), selectionValues)
+		}
 		return c.slotwiseValue(final, c.operandNeed(final, need), selectionValues)
 	}
 	if value, isSelection := selectionValues[expr]; isSelection {
@@ -737,6 +741,27 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 		out[i] = &Symbol{Val: c.createLoad(mems[i], t, "slot_value"), Type: t}
 	}
 	return out, whole
+}
+
+// discardTestedWork runs side, a side before an &&'s final one, as its node's
+// own work for the slots need names, unless it is one of the node's
+// selections, which ran before that work. Nothing reads its value, so what it
+// built is released here.
+func (c *Compiler) discardTestedWork(side ast.Expression, need slotMask, selectionValues valuesByExpr) {
+	if _, isSelection := selectionValues[side]; isSelection {
+		return
+	}
+
+	values, leaf := c.slotwiseValue(side, need, selectionValues)
+	if leaf {
+		c.freeTemporary(side, values)
+		return
+	}
+	for i := range values {
+		c.withCondBranch(need.at(i), "tested_need", func() {
+			c.freeSymbolValue(values[i], "tested_free")
+		}, nil)
+	}
 }
 
 // evalRangeLiteral constructs a Range descriptor whose bounds hold split

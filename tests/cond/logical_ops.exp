@@ -257,4 +257,12 @@ called 10
 ChecksFirstAndHeapTest: 7 9 11
 called 15
 ChecksFirstAndSum: 35
+called 16
+called 17
+called 18
+ChecksFirstAndOrder: 34
+ChecksFirstAndPairSide: 13 9
+called 19
+called 20
+ChecksFirstAndWorkWidths: 13 24
 ChecksFirstAndSide: 6

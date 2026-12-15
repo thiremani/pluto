@@ -246,8 +246,9 @@ nc, nd = Both(x) > (x > 9 || Both(1))
 nh = "a" < (s > "z" || sh)
 no = MkStr(x) > (s > "z" || "b")
 na = MkStr(x) > (x > 9 && "b")
+nb = MkStr(x) > ((arr[0] + 1) && "b")
 nn = ((x > 9) + 1) > 0
-g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn, mk, ml, ro, rp, bo, bp, vo, vp, hl, hm, io, iz, op, oq, nc, nd, nh, no, na, nn`)
+g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn, mk, ml, ro, rp, bo, bp, vo, vp, hl, hm, io, iz, op, oq, nc, nd, nh, no, na, nb, nn`)
 
 	// A mask, a repeated side or left operand of one owned slot, a condition
 	// in a call argument, and one under an operator at a value's top stay
@@ -3294,10 +3295,12 @@ mx, my = "k0" ⊕ "!", "k1" ⊕ "!"
 mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])
 c = 7
 c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0
+d = 7
+d = (((1 > 0) && Loud(1)) + ((a[i] + Loud(2)) && Loud(3))) > 0
 cell = "c0" ⊕ "!"
 cell = mat[i][j]
 p, q = Pair(1, 2) > 1 || (a[j] || 9) > a[i]
-x, s, v, r, mx, my, c, cell, p, q`)
+x, s, v, r, mx, my, c, d, cell, p, q`)
 
 	bySource := make(map[string]*pir.AssignPlan, len(plans))
 	for _, p := range plans {
@@ -3430,6 +3433,22 @@ x, s, v, r, mx, my, c, cell, p, q`)
     commit
         c = %t4 [on-skip=keep]
 `, bySource[`c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0`].Render(true))
+
+	// A side before the final one that is no selection itself is the check's
+	// own work, which runs Loud(2) after Loud(1), and its read is one of the
+	// check's selections.
+	require.Equal(t, `assign d
+    source
+        d = (((1 > 0) && Loud(1)) + ((a[i] + Loud(2)) && Loud(3))) > 0
+
+    execute
+        %t0 = check I64 1 > 0
+        %t1 = eval I64 a[i] [on-oob=skip]
+        %t2 = check I64 ((%t0 && Loud(1)) + ((%t1 + Loud(2)) && Loud(3))) > 0
+
+    commit
+        d = %t2 [on-skip=keep]
+`, bySource[`d = (((1 > 0) && Loud(1)) + ((a[i] + Loud(2)) && Loud(3))) > 0`].Render(true))
 
 	require.Equal(t, `assign cell
     source
