@@ -1459,9 +1459,9 @@ ppA, ppB = 9, 9
 ppA, ppB = Pair((1 > 2) && Loud(5), 1) + (Pair(Loud(6), 6) > Pair(0, 0))
 "PosArgLogical: -poA -poB -ppA -ppB"
 
-# Not checked first yet, pinned so that PIR Step 6, planned to run every check
-# before the work beside it, shows here as a diff: a read is tested where it is
-# read, and an || runs where it stands among the checks.
+# pgA now checks pgArr[5] before calling Loud(1) (PIR Step 2a); pgB's top-level
+# arithmetic with conditional operands still runs its || before the failing
+# check beside it until Step 2b.
 pgA, pgB = 9, 9
 pgA = Loud(1) + pgArr[5]
 pgB = ((1 > 9) || Loud(2)) + (1 > 2)

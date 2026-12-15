@@ -1132,11 +1132,7 @@ func (c *Compiler) compileArrayRangeBasic(expr *ast.ArrayRangeExpression) []*Sym
 	// for expression evaluation; assignment/condition guards decide whether the
 	// enclosing statement commits.
 	if c.currentLoopBoundsMode() == loopBoundsModeAffineFast && c.isFastAffineAccess(expr) {
-		if arrType.Rank > 1 {
-			return []*Symbol{c.compileArraySubarray(arraySym, idxVal)}
-		}
-		elemVal := c.ArrayGet(arraySym, arrElemType, idxVal)
-		return []*Symbol{{Type: resultType, Val: elemVal}}
+		return []*Symbol{c.arrayElementAt(arraySym, idxVal)}
 	}
 
 	inBounds := c.arrayIndexInBounds(arraySym, arrElemType, idxVal)
@@ -1147,6 +1143,16 @@ func (c *Compiler) compileArrayRangeBasic(expr *ast.ArrayRangeExpression) []*Sym
 	elemVal := c.checkedArrayGet(arraySym, arrElemType, resultType, idxVal, inBounds)
 
 	return []*Symbol{{Type: resultType, Val: elemVal}}
+}
+
+// arrayElementAt reads the element, or a matrix's row, at idx, which the
+// caller has checked is in bounds.
+func (c *Compiler) arrayElementAt(array *Symbol, idx llvm.Value) *Symbol {
+	arrType := array.Type.(Array)
+	if arrType.Rank > 1 {
+		return c.compileArraySubarray(array, idx)
+	}
+	return &Symbol{Type: arrayIndexResultType(arrType), Val: c.ArrayGet(array, arrType.ElemType, idx)}
 }
 
 func (c *Compiler) compileArrayRangeRanges(info *ExprInfo, dest []*ast.Identifier) []*Symbol {

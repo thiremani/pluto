@@ -38,6 +38,11 @@ p, q = PairStr(x, y)
     p = MkStr(x) ⊕ "!"
     q = MkStr(y) ⊕ "!"
 
+p, q = LoudPairStr(x, y)
+    "called pair -x -y"
+    p = MkStr(x) ⊕ "!"
+    q = MkStr(y) ⊕ "!"
+
 p, q = LitPair()
     p = "zzz"
     q = "bbb"
