@@ -893,17 +893,21 @@ Each `||` a check's operands hold below their operators is one of its
 selections (Step 6's seventh slice), and so is each checked read there, as
 each checked read below an eval's operators or in its range's bounds is one
 of the eval's (the eighth slice). An `&&` there is split (the ninth slice):
-each side before its final one is a selection the check only tests, and the
-final side stands in its place, its own `||`s, reads and comparisons the
-check's selections. That `first`, `check` or `eval` binds its outcome on
-lines of its own just before the node, in the node's region, a read inside
-another's operands just before that read, and the node's operand spells the
-subtree as the outcome, `%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`, an
-`&&` keeping its final side, `%t4 = check I64 (%t1 + (%t0 && Loud(3))) > 0`.
+each side before its final one that is a selection itself is one the check
+only tests, any other such side holds the check's selections as an operand
+does, and the final side stands in its place, its own `||`s, reads and
+comparisons the check's selections. That `first`, `check` or `eval` binds its
+outcome on lines of its own just before the node, in the node's region, a
+read inside another's operands just before that read, and the node's operand
+spells the subtree as the outcome,
+`%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`, an `&&` keeping its final
+side and the work of its other sides,
+`%t2 = check I64 ((%t0 && Loud(1)) + ((%t1 + Loud(2)) && Loud(3))) > 0`.
 A check's selections that can fail come first, then the `||`s that cannot,
 each in source order. The ones that can fail run before the check's own
 work, and an `||` that cannot fail runs as that work, where the check's
-operand spells it (§3).
+operand spells it, as does a side before an `&&`'s final one that is no
+selection itself, whose value nothing reads (§3).
 A region's value is its
 last node. A check or an eval comes just after its selections, and an
 `align` or an `all` just after the node it names, which may be an `eval`, a
@@ -1929,14 +1933,19 @@ and at run time by `array/oob_fallback`.
   side included, which §3 counts as work, so
   `x = (((1 > 9) || Loud(2)) + ((1 > 0) && Loud(3))) > 0` called `Loud(3)`
   before `Loud(2)`. The ninth slice splits the `&&`: each side before its
-  final one is a selection the check only tests, and the final side stands
-  in the `&&`'s place as the check's own work. That statement now calls
-  `Loud(2)` first; with `a = [1 2]`,
-  `x = (((1 > 0) && Loud(5)) + a[9]) > 0` keeps `x` without calling `Loud`;
-  and with `n = 0`, `x = (((1 > 0) && (7 ÷ n)) + a[9]) > 0` keeps `x`
-  without dividing. A read inside an `&&`'s final side is a check of the
-  whole scope too. The ninth slice also runs an `||` that cannot fail as the
-  check's own work, where its operand spells it, so
+  final one that is a selection itself is one the check only tests, any
+  other such side's reads are the check's selections and the rest of it
+  the check's own work, and the final side stands in the `&&`'s place as
+  that work too. That statement now calls `Loud(2)` first; with
+  `a = [1 2]`, `x = (((1 > 0) && Loud(5)) + a[9]) > 0` keeps `x` without
+  calling `Loud`; and with `n = 0`, `x = (((1 > 0) && (7 ÷ n)) + a[9]) > 0`
+  keeps `x` without dividing. A read inside any of an `&&`'s sides is a
+  check of the whole scope too, and the work around it runs in source
+  order after every check: `x = ((((7 ÷ n) + a[0]) && 5) + a[9]) > 0` keeps
+  `x` without dividing, and
+  `x = (((1 > 0) && Loud(1)) + ((a[0] + Loud(2)) && Loud(3))) > 0` calls its
+  `Loud`s in source order. The ninth slice also runs an `||` that cannot
+  fail as the check's own work, where its operand spells it, so
   `x = (((1 > 0) && Loud(3)) + ((1 > 9) || Loud(2))) > 0` calls `Loud(3)`
   first, and `x = (Loud(1) + ((1 > 9) || Loud(2))) > 0` calls `Loud(1)`
   first.
@@ -2650,7 +2659,8 @@ was built, as anywhere: `x = (MkStr(1) > "a" && 5 || 7) > 0` drops the string
 `MkStr` built with `drop %t1`. The validator holds a check's selections to
 every `||` and `&&` its operands hold below their operators, in source order
 (failing ones first since the eighth slice), a `first` for an `||` and a
-`last` for an `&&` (its sides since the ninth slice), each with one slot or
+`last` for an `&&` (since the ninth slice, the selections its sides are or
+hold), each with one slot or
 the check's own, found just before
 it, and the check to marking itself checked only for the reads outside them,
 which the eighth slice makes selections too.
@@ -2759,12 +2769,14 @@ with its read in bounds, where the zero divisor still stops. Pinned by
 over a condition plans, and `ranged_check_before_a_divide` until Step 7.
 
 **Ninth slice landed — a check takes its `&&`s apart.** An `&&` below a
-check's operators is no `last` of its own: each side before its final one is
-one of the check's selections, which the check only tests, and the final
-side stands in the `&&`'s place, its own reads, `||`s and comparisons the
-check's selections too. So the `&&`'s tests run with the check's other
-failing selections, and its final side as the check's own work, in source
-order (§3). The check spells the `&&` with its tested sides' outcomes:
+check's operators is no `last` of its own. Each side before its final one
+that is a selection itself, a comparison, a read or an `||`, is one of the
+check's selections, which the check only tests; any other such side holds
+the check's selections as an operand does. The final side stands in the
+`&&`'s place, its own reads, `||`s and comparisons the check's selections
+too. So the `&&`'s tests run with the check's other failing selections, and
+the rest of it as the check's own work, in source order (§3). The check
+spells the `&&` with its tested sides' outcomes:
 
 ```text
 assign c
@@ -2785,10 +2797,30 @@ assign c
 ```
 
 The first bullet's three statements now run in §3's order. A side the check
-only tests is a `check`, a `first` or an `eval`, which need not be a checked
-read, as `a[0] + 1` in `x = (((a[0] + 1) && Loud(7)) + a[9]) > 0` is not, and
-what it built is released where it ran, as a `last`'s earlier side's is:
-`%t0 = check owned Str MkStr(1) > "a"` is followed by `drop %t0`. The router
+only tests is a `check`, a `first` or a checked read's `eval`, and what it
+built is released where it ran, as a `last`'s earlier side's is:
+`%t0 = check owned Str MkStr(1) > "a"` is followed by `drop %t0`. A side that
+holds selections instead, as `a[0] + Loud(2)` holds `a[0]`, runs the rest of
+itself as the check's own work, where the check's operand spells it, and
+releases there what it built, since nothing reads it:
+
+```text
+assign x
+    source
+        x = (((1 > 0) && Loud(1)) + ((a[0] + Loud(2)) && Loud(3))) > 0
+
+    execute
+        %t0 = check I64 1 > 0
+        %t1 = eval I64 a[0] [on-oob=skip]
+        %t2 = check I64 ((%t0 && Loud(1)) + ((%t1 + Loud(2)) && Loud(3))) > 0
+
+    commit
+        x = %t2 [on-skip=keep]
+```
+
+So it calls `Loud(1)`, `Loud(2)` and `Loud(3)` in source order, and with
+`n = 0`, `x = ((((7 ÷ n) + a[0]) && 5) + a[9]) > 0` keeps `x` without
+dividing. The router
 admits the statements it did: an `&&`'s final side still supplies only
 unmanaged slots, and a check with an `&&` or an `||` below its operators
 still holds no heap value, so `MkStr(x) > (x > 9 && "b")` stays legacy.
@@ -2801,14 +2833,16 @@ check's operand spells it, so
 `Loud(1)` first. Each selection says whether its check only tests it, as the
 walk that lists a check's selections finds it, and the validator checks that
 against one walk of the check's operands, so nothing walks a check's
-operands once per selection.
+operands once per selection. The lowering finds each selection's node in an
+index of the plan's outcomes, built once per statement, so nothing scans
+the plan once per selection either.
 
 Over the fixtures, the same statements plan as on master, and only the four
 whose check holds an `&&` below its operators plan differently:
 `logical_ops`' `NeedComparisonOperands`, `NamedSkipsWork` and the two
 `ChecksFirstCmp` blocks, whose output is unchanged. Pinned by
-`TestPlanGoldenChecksFirst` and `TestPlanRouterRejections` (`na` does not
-plan), on hand-built plans by `pir`'s `TestValidateAccepts`,
+`TestPlanGoldenChecksFirst` and `TestPlanRouterRejections` (`na` and `nb` do
+not plan), on hand-built plans by `pir`'s `TestValidateAccepts`,
 `TestValidateSelectionsRejects` and `TestRenderSelections`, and at run time,
 with leak checks, by `cond/logical_ops`' `ChecksFirstAndLast` to
 `ChecksFirstAndSide`.
