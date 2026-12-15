@@ -2676,14 +2676,14 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
 `, plans[14].Render(false))
 }
 
-// Plan §4, §12: an || or an && in a comparison's operand, below its
-// operators, is one of the check's selections, a first or a last of its own:
-// it binds an outcome just before the check in its region, in a value region,
-// a side or a gate's condition, and the check spells its subtree as that
-// outcome. A comparison inside a selection has the selections of its own
-// operands. What a check's selection only tests is released, and nothing it
-// supplies; a read inside it is its own, which its fallback resolves, and none
-// of the check's.
+// Plan §4, §12: an || in a comparison's operand, below its operators, is one
+// of the check's selections, a first of its own (an && there splits, as
+// TestPlanGoldenChecksFirst pins): it binds an outcome just before the check
+// in its region, in a value region, a side or a gate's condition, and the
+// check spells its subtree as that outcome. A comparison inside a selection
+// has the selections of its own operands. What a check's selection only tests
+// is released, and nothing it supplies; a read inside it is its own, which its
+// fallback resolves, and none of the check's.
 func TestPlanGoldenSelections(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()

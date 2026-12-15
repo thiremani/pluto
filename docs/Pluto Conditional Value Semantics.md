@@ -560,8 +560,9 @@ read. An `&&` in a planned comparison's operands splits, the sides before
 its final one checks and its final side work, so
 `(((1 > 0) && Loud(5)) + arr[oob]) > 0` calls no `Loud`. An `||` runs
 where it stands among the checks, so `((1 > 9) || Loud(2)) + (1 > 2)` calls
-`Loud`, and one that cannot fail runs before a planned comparison's other
-work, so `(Loud(1) + ((1 > 9) || Loud(2))) > 0` calls `Loud(2)` first. A
+`Loud`, and one that cannot fail runs as a planned comparison's other work,
+in source order, so `(Loud(1) + ((1 > 9) || Loud(2))) > 0` calls `Loud(1)`
+first. A
 comparison with no range runs before the loop of a ranged check beside
 it. A zero divisor stops the program unless a check of its own scope and slot has
 failed by then, so `(arr[oob] + 1) + ((7 ÷ n) > 0)` stops. PIR Step 6 makes

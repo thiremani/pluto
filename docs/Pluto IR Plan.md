@@ -820,8 +820,8 @@ new value, so `[old]` says which value is freed, as `[on-skip]` says on
 which path a release runs.
 
 The failure paths take §3's checks-first order, which Step 6's eighth slice
-brought to checked accesses and its ninth to a check's `&&`s, short of the
-`||`s that cannot fail, which Step 6's first bullet lists:
+brought to checked accesses and its ninth to a check's `&&`s and to the
+`||`s that cannot fail:
 a failed read builds no value for its missing element, and its failure
 scope's other work does not run, so `s = sarr[i] || h` has nothing to release
 where it falls back. Before that slice the lowering gave a failed read an
@@ -901,7 +901,9 @@ another's operands just before that read, and the node's operand spells the
 subtree as the outcome, `%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`, an
 `&&` keeping its final side, `%t4 = check I64 (%t1 + (%t0 && Loud(3))) > 0`.
 A check's selections that can fail come first, then the `||`s that cannot,
-each in source order, a stopgap toward §3's order (Step 6's first bullet).
+each in source order. The ones that can fail run before the check's own
+work, and an `||` that cannot fail runs as that work, where the check's
+operand spells it (§3).
 A region's value is its
 last node. A check or an eval comes just after its selections, and an
 `align` or an `all` just after the node it names, which may be an `eval`, a
@@ -1933,9 +1935,10 @@ and at run time by `array/oob_fallback`.
   `x = (((1 > 0) && Loud(5)) + a[9]) > 0` keeps `x` without calling `Loud`;
   and with `n = 0`, `x = (((1 > 0) && (7 ÷ n)) + a[9]) > 0` keeps `x`
   without dividing. A read inside an `&&`'s final side is a check of the
-  whole scope too. What is left of the stopgap is an `||` that cannot fail:
-  it is one of the check's selections, so it runs before the check's own
-  work, and `x = (Loud(1) + ((1 > 9) || Loud(2))) > 0` calls `Loud(2)`
+  whole scope too. The ninth slice also runs an `||` that cannot fail as the
+  check's own work, where its operand spells it, so
+  `x = (((1 > 0) && Loud(3)) + ((1 > 9) || Loud(2))) > 0` calls `Loud(3)`
+  first, and `x = (Loud(1) + ((1 > 9) || Loud(2))) > 0` calls `Loud(1)`
   first.
   Legacy lowering, which PIR is planned to replace, keeps its slices.
 - Ownership of `first` and `last` sides and repeated values comes from
@@ -2734,7 +2737,8 @@ fail, each in source order, and the validator holds them to that order, so
 fails first. That order is the first bullet's stopgap: an `&&` runs whole,
 so the three statements listed there still run out of §3's order, and the
 first now calls its two `Loud`s in the reverse of master's order, until the
-ninth slice splits the `&&` (below).
+ninth slice splits the `&&` and runs those `||`s as the check's work
+(below).
 
 Over the fixtures, the same 4041 statements plan as on master, in every test
 directory, and the four benchmarks' machine code is unchanged.
@@ -2787,9 +2791,17 @@ what it built is released where it ran, as a `last`'s earlier side's is:
 `%t0 = check owned Str MkStr(1) > "a"` is followed by `drop %t0`. The router
 admits the statements it did: an `&&`'s final side still supplies only
 unmanaged slots, and a check with an `&&` or an `||` below its operators
-still holds no heap value, so `MkStr(x) > (x > 9 && "b")` stays legacy. An
-`||` that cannot fail still runs before the check's own work (the first
-bullet).
+still holds no heap value, so `MkStr(x) > (x > 9 && "b")` stays legacy.
+
+An `||` that cannot fail is still one of the check's selections, its node
+just before the check's, but it runs as the check's own work, where the
+check's operand spells it, so
+`x = (((1 > 0) && Loud(3)) + ((1 > 9) || Loud(2))) > 0` still calls
+`Loud(3)` first, and `x = (Loud(1) + ((1 > 9) || Loud(2))) > 0` now calls
+`Loud(1)` first. Each selection says whether its check only tests it, as the
+walk that lists a check's selections finds it, and the validator checks that
+against one walk of the check's operands, so nothing walks a check's
+operands once per selection.
 
 Over the fixtures, the same statements plan as on master, and only the four
 whose check holds an `&&` below its operators plan differently:
