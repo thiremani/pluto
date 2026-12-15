@@ -171,18 +171,21 @@ type Check struct {
 
 // SelectionRef is one of an eval's or check's selections: an operand subtree
 // (an ||, a comparison, a checked read, or a side an && tests) whose value
-// the node that binds Outcome computes.
+// the node that binds Outcome computes. Tested says its check only tests it,
+// reading no value of it: a side before an &&'s final one.
 type SelectionRef struct {
 	Expr    ast.Expression
 	Outcome OutcomeID
+	Tested  bool
 }
 
 // CheckSelections lists the selections a comparison's operands hold below
-// their operators, in source order: a check's selections. An operator is a
-// prefix or an infix that is no comparison, no || and no &&, and an && stands
-// for its final side, after the sides before it.
-func CheckSelections(cmp *ast.InfixExpression) []ast.Expression {
-	var found []ast.Expression
+// their operators, in source order and with no outcome: a check's selections.
+// An operator is a prefix or an infix that is no comparison, no || and no &&,
+// and an && stands for its final side, after the sides before it, which the
+// check only tests.
+func CheckSelections(cmp *ast.InfixExpression) []SelectionRef {
+	var found []SelectionRef
 	for _, operand := range cmp.Operands() {
 		found = appendSelections(found, operand, true)
 	}
@@ -194,7 +197,7 @@ func CheckSelections(cmp *ast.InfixExpression) []ast.Expression {
 // selections may hold heap values (plan §12).
 func HasLogicalSelection(cmp *ast.InfixExpression) bool {
 	for _, sel := range CheckSelections(cmp) {
-		if isOr(sel) || testsSide(cmp, sel) {
+		if sel.Tested || isOr(sel.Expr) {
 			return true
 		}
 	}
@@ -205,8 +208,7 @@ func HasLogicalSelection(cmp *ast.InfixExpression) bool {
 // final side, whose sides before it are the check's selections, and expr
 // itself otherwise.
 func InPlace(expr ast.Expression) ast.Expression {
-	final, _ := andSides(expr)
-	return final
+	return ast.LastAndOperand(expr)
 }
 
 // andSides splits an && into its final side and the sides before it, which a
@@ -220,31 +222,10 @@ func andSides(expr ast.Expression) (final ast.Expression, tested []ast.Expressio
 	return sides[len(sides)-1], sides[:len(sides)-1]
 }
 
-// testsSide reports a comparison whose operands hold side below their
-// operators as a side before the final one of an &&: a selection of its check
-// whose value the check only tests.
-func testsSide(cmp *ast.InfixExpression, side ast.Expression) bool {
-	return holdsTestedSide(cmp.Left, side) || holdsTestedSide(cmp.Right, side)
-}
-
-// holdsTestedSide reports whether expr holds side below its operators, an
-// &&'s final side standing in its place, as a side before an &&'s final one.
-func holdsTestedSide(expr, side ast.Expression) bool {
-	if final, tested := andSides(expr); tested != nil {
-		return slices.Contains(tested, side) || holdsTestedSide(final, side)
-	}
-	for _, operand := range operatorOperands(expr) {
-		if holdsTestedSide(operand, side) {
-			return true
-		}
-	}
-	return false
-}
-
 // EvalSelections lists the checked reads that an eval's expression holds below
 // its operators, range literal bounds, or (when expr itself is a checked read)
-// its array and index operands, in source order.
-func EvalSelections(expr ast.Expression) []ast.Expression {
+// its array and index operands, in source order and with no outcome.
+func EvalSelections(expr ast.Expression) []SelectionRef {
 	readExpr, isReadExpr := expr.(*ast.ArrayRangeExpression)
 	if !isReadExpr {
 		return appendSelections(nil, expr, false)
@@ -255,13 +236,17 @@ func EvalSelections(expr ast.Expression) []ast.Expression {
 // appendSelections adds the selections expr holds below its operators and
 // range literal bounds, expr itself where it is one: a checked read, and,
 // where logical says a check holds them, an || or a comparison, and each side
-// before an &&'s final one, the final side then standing in its place.
-func appendSelections(found []ast.Expression, expr ast.Expression, logical bool) []ast.Expression {
+// before an &&'s final one, which the check only tests, the final side then
+// standing in its place.
+func appendSelections(found []SelectionRef, expr ast.Expression, logical bool) []SelectionRef {
 	if isRead(expr) || logical && (isOr(expr) || isComparison(expr)) {
-		return append(found, expr)
+		return append(found, SelectionRef{Expr: expr})
 	}
 	if final, tested := andSides(expr); logical && tested != nil {
-		return appendSelections(append(found, tested...), final, logical)
+		for _, side := range tested {
+			found = append(found, SelectionRef{Expr: side, Tested: true})
+		}
+		return appendSelections(found, final, logical)
 	}
 	for _, operand := range operatorOperands(expr) {
 		found = appendSelections(found, operand, logical)
@@ -319,13 +304,6 @@ func SelectionsOf(node Node) []SelectionRef {
 func TakesSelection(reader Node, sel SelectionRef) bool {
 	ch, isCheck := reader.(*Check)
 	return isCheck && InPlace(ch.Expr.Left) == sel.Expr
-}
-
-// TestsSelection reports whether reader only tests sel, reading no value of
-// it: a check whose operands hold sel as a side before an &&'s final one.
-func TestsSelection(reader Node, sel SelectionRef) bool {
-	ch, isCheck := reader.(*Check)
-	return isCheck && testsSide(ch.Expr, sel.Expr)
 }
 
 // isComparison reports a comparison, whose operands are its own check's.
@@ -530,7 +508,7 @@ func testedSelections(children map[Node][]Node) map[Node]bool {
 	for reader, direct := range children {
 		sels := SelectionsOf(reader)
 		for j, sel := range direct {
-			if TestsSelection(reader, sels[j]) {
+			if sels[j].Tested {
 				only[sel] = true
 			}
 		}
@@ -882,7 +860,7 @@ func appendReaderDrops(reader Node, direct []Node, read, exit *[]OutcomeRef) {
 	sels := SelectionsOf(reader)
 	lastFailing := lastMayFail(direct)
 	for j, sel := range direct {
-		if TestsSelection(reader, sels[j]) {
+		if sels[j].Tested {
 			continue
 		}
 		owned := ownedSlots(sel)

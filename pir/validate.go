@@ -211,8 +211,8 @@ func validateSelectionNodes(plan string, id int, nodes []Node, children map[Node
 
 // validateSelectionBindings checks that each direct child in direct matches
 // the allowed node kinds and binds the Outcome named by its SelectionRef: a
-// checked eval, and for a check also a first, a check, or an eval it only
-// tests.
+// checked eval or one its owner only tests, and for a check also a first or a
+// check.
 func validateSelectionBindings(plan string, owner Node, sels []SelectionRef, direct []Node) error {
 	ownerID, _ := result(owner)
 	_, ofCheck := owner.(*Check)
@@ -223,7 +223,7 @@ func validateSelectionBindings(plan string, owner Node, sels []SelectionRef, dir
 		case *First, *Check:
 			allowed = ofCheck
 		case *Eval:
-			allowed = n.Checked || TestsSelection(owner, sel)
+			allowed = n.Checked || sel.Tested
 		}
 		if !allowed {
 			want := "checked eval"
@@ -329,15 +329,16 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 		return nil
 	}
 
-	inHeld := make(map[ast.Expression]bool, len(held))
-	for _, expr := range held {
-		inHeld[expr] = true
+	heldByExpr := make(map[ast.Expression]SelectionRef, len(held))
+	for _, sel := range held {
+		heldByExpr[sel.Expr] = sel
 	}
 
 	nodeByExpr := make(map[ast.Expression]Node, len(ch.Selections))
 	for j, sel := range ch.Selections {
 		node := direct[j]
-		if !inHeld[sel.Expr] {
+		want, isHeld := heldByExpr[sel.Expr]
+		if !isHeld {
 			return fmt.Errorf("plan %s: check %%t%d names %%t%d for %s, which its operands do not hold below their operators", plan, ch.Result, sel.Outcome, sel.Expr)
 		}
 		if _, dup := nodeByExpr[sel.Expr]; dup {
@@ -345,6 +346,9 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 		}
 		nodeByExpr[sel.Expr] = node
 
+		if err := validateSelectionTested(plan, ch, sel, want.Tested); err != nil {
+			return err
+		}
 		if err := validateCheckSelectionKind(plan, ch, sel, node, compatible); err != nil {
 			return err
 		}
@@ -354,14 +358,14 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 	}
 
 	var wantOrder []ast.Expression
-	for _, expr := range held {
-		if nodeByExpr[expr].(Outcome).MayFail() {
-			wantOrder = append(wantOrder, expr)
+	for _, sel := range held {
+		if nodeByExpr[sel.Expr].(Outcome).MayFail() {
+			wantOrder = append(wantOrder, sel.Expr)
 		}
 	}
-	for _, expr := range held {
-		if !nodeByExpr[expr].(Outcome).MayFail() {
-			wantOrder = append(wantOrder, expr)
+	for _, sel := range held {
+		if !nodeByExpr[sel.Expr].(Outcome).MayFail() {
+			wantOrder = append(wantOrder, sel.Expr)
 		}
 	}
 	for j, sel := range ch.Selections {
@@ -414,10 +418,23 @@ func validateCheckSelectionKind(plan string, ch *Check, sel SelectionRef, node N
 		}
 		return nil
 	}
-	if TestsSelection(ch, sel) {
+	if sel.Tested {
 		return nil
 	}
 	return validateSelectionUnmanaged(plan, int(sel.Outcome), node)
+}
+
+// validateSelectionTested checks that sel says owner only tests it exactly where
+// tested, as owner's operands hold sel, says so.
+func validateSelectionTested(plan string, owner Node, sel SelectionRef, tested bool) error {
+	if sel.Tested == tested {
+		return nil
+	}
+	ownerID, _ := result(owner)
+	if tested {
+		return fmt.Errorf("plan %s: %s %%t%d only tests %%t%d, %s, which does not say so", plan, word(owner), ownerID, sel.Outcome, sel.Expr)
+	}
+	return fmt.Errorf("plan %s: %s %%t%d says it only tests %%t%d, %s, no side before an &&'s final one", plan, word(owner), ownerID, sel.Outcome, sel.Expr)
 }
 
 // validateTakenRead checks the slots of ch, a check that takes ev, its bare
@@ -861,8 +878,11 @@ func validateEvalSelectionRefs(plan string, ev *Eval, direct []Node) error {
 		return fmt.Errorf("plan %s: eval %%t%d has %d selections, and its expression holds %d checked reads", plan, ev.Result, len(ev.Selections), len(held))
 	}
 	for j, sel := range ev.Selections {
-		if sel.Expr != held[j] {
-			return fmt.Errorf("plan %s: eval %%t%d names %%t%d for %s, where its expression holds %s", plan, ev.Result, sel.Outcome, sel.Expr, held[j])
+		if sel.Expr != held[j].Expr {
+			return fmt.Errorf("plan %s: eval %%t%d names %%t%d for %s, where its expression holds %s", plan, ev.Result, sel.Outcome, sel.Expr, held[j].Expr)
+		}
+		if err := validateSelectionTested(plan, ev, sel, held[j].Tested); err != nil {
+			return err
 		}
 		selEval := direct[j].(*Eval)
 		if selEval.Expr != sel.Expr {

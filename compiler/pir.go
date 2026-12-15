@@ -640,14 +640,14 @@ func sideOutcomes(side []pir.Node) pir.OutcomeID {
 // place of the && (pir.CheckSelections).
 func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.Node {
 	held := pir.CheckSelections(cmp)
-	ordered := make([]ast.Expression, 0, len(held))
+	ordered := make([]pir.SelectionRef, 0, len(held))
 	for _, sel := range held {
-		if c.exprMayFail(sel) {
+		if c.exprMayFail(sel.Expr) {
 			ordered = append(ordered, sel)
 		}
 	}
 	for _, sel := range held {
-		if !c.exprMayFail(sel) {
+		if !c.exprMayFail(sel.Expr) {
 			ordered = append(ordered, sel)
 		}
 	}
@@ -675,16 +675,16 @@ func (c *Compiler) buildEval(expr ast.Expression, id pir.OutcomeID) []pir.Node {
 	return append(nodes, ev)
 }
 
-// buildSelections builds each selection expression in order starting at id,
-// recording each subtree's root outcome ID (its last emitted node) in refs.
-func (c *Compiler) buildSelections(exprs []ast.Expression, id pir.OutcomeID) ([]pir.Node, []pir.SelectionRef, pir.OutcomeID) {
+// buildSelections builds each selection in order starting at id, recording
+// each subtree's root outcome ID (its last emitted node) in refs.
+func (c *Compiler) buildSelections(sels []pir.SelectionRef, id pir.OutcomeID) ([]pir.Node, []pir.SelectionRef, pir.OutcomeID) {
 	var nodes []pir.Node
 	var refs []pir.SelectionRef
-	for _, sel := range exprs {
-		selNodes := c.buildNode(sel, id, true)
-		rootID := id + sideOutcomes(selNodes[:len(selNodes)-1])
+	for _, sel := range sels {
+		selNodes := c.buildNode(sel.Expr, id, true)
+		sel.Outcome = id + sideOutcomes(selNodes[:len(selNodes)-1])
 		nodes = append(nodes, selNodes...)
-		refs = append(refs, pir.SelectionRef{Expr: sel, Outcome: rootID})
+		refs = append(refs, sel)
 		id += sideOutcomes(selNodes)
 	}
 	return nodes, refs, id

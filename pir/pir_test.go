@@ -746,7 +746,7 @@ func checkAndPlan() *AssignPlan {
 				{&Check{Result: 2, Expr: or.Left.(*ast.InfixExpression), Slots: i64Slots(1)}},
 				{&Eval{Result: 3, Expr: or.Right, Slots: i64Slots(1)}},
 			}},
-			&Check{Result: 4, Expr: greater(plus(or, and), intLit(0)), Slots: i64Slots(1), Selections: []SelectionRef{{Expr: tested, Outcome: 0}, {Expr: or, Outcome: 1}}},
+			&Check{Result: 4, Expr: greater(plus(or, and), intLit(0)), Slots: i64Slots(1), Selections: []SelectionRef{{Expr: tested, Outcome: 0, Tested: true}, {Expr: or, Outcome: 1}}},
 		},
 		Commit: []Mapping{{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 4}, OnSkip: KeepOnSkip}},
 	}
@@ -2903,6 +2903,12 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		{"CheckOfAnotherComparison", checkAndPlan, func(p *AssignPlan) {
 			p.Execute[0].(*Check).Expr = greater(call("MkStr", intLit(2)), strLit("a"))
 		}, `check %t4 binds %t0 to (MkStr(1) > "a"), where check %t0 evaluates (MkStr(2) > "a")`},
+		{"TestedSideUnmarked", checkAndPlan, func(p *AssignPlan) {
+			p.Execute[2].(*Check).Selections[0].Tested = false
+		}, `check %t4 only tests %t0, (MkStr(1) > "a"), which does not say so`},
+		{"EvalMarksItsRead", divideTwoReadsPlan, func(p *AssignPlan) {
+			p.Execute[2].(*Eval).Selections[0].Tested = true
+		}, "eval %t2 says it only tests %t0, a[i], no side before an &&'s final one"},
 		{"MapsASelection", checkSelectionTestedPlan, func(p *AssignPlan) {
 			p.Commit[0].Outcome.Outcome = 0
 		}, "commit references unknown outcome %t0"},

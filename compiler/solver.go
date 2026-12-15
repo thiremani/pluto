@@ -2085,7 +2085,7 @@ func (ts *TypeSolver) typeLogicalAndExpression(expr *ast.InfixExpression, left, 
 	// side's chain. That operand gates only if it can fail — an always-yielding
 	// || never gates — and failure may come from a propagating child in
 	// arithmetic, e.g. ((i > 2 < 8) ^ 2) && v.
-	if !ts.expressionCanFail(lastAndOperand(expr.Left)) {
+	if !ts.expressionCanFail(ast.LastAndOperand(expr.Left)) {
 		ts.Errors = append(ts.Errors, &token.CompileError{
 			Token: expr.Token,
 			Msg:   "logical AND in value position requires a conditional left operand",
@@ -2113,15 +2113,6 @@ func (ts *TypeSolver) typeLogicalAndExpression(expr *ast.InfixExpression, left, 
 		CompareModes: compareModes,
 	}
 	return types
-}
-
-// lastAndOperand returns the last operand of expr's && chain: expr itself
-// unless it is an &&, whose right side ends the chain.
-func lastAndOperand(expr ast.Expression) ast.Expression {
-	if and, ok := ast.IsLogicalAnd(expr); ok {
-		return lastAndOperand(and.Right)
-	}
-	return expr
 }
 
 // finalAnd returns the && of and's chain whose right side is the chain's last

@@ -1369,6 +1369,13 @@ func TestLogicalAndDiagnostics(t *testing.T) {
 			expectError: "logical AND in value position requires a conditional left operand",
 		},
 		{
+			// An && chain ends in its value however it is grouped, so a
+			// chain grouped to the right cannot gate either.
+			name:        "RightGroupedChainLeftRejected",
+			script:      "a = 1\nx = (a > 0 && (a > 1 && 5)) && 7",
+			expectError: "logical AND in value position requires a conditional left operand",
+		},
+		{
 			// An array lane is a mask (a value, not a boolean), so it cannot
 			// gate: folding or zipping would silently ignore it — the same
 			// rule anyArrayCell enforces for statement gates.
