@@ -1037,10 +1037,13 @@ cfCmp2 = (((1 > 9) || Loud(3)) + ((2 > 1) && 1)) > 0
 "ChecksFirstCmpPass: -cfCmp2"
 
 # A check takes an && apart: the test runs with the check's tests and the
-# final side as the check's work, so the || falls back to Loud(2) first.
+# final side as the check's work, as does an || that cannot fail, so each
+# order calls Loud in source order.
 cfAnd = 7
 cfAnd = (((1 > 9) || Loud(2)) + ((1 > 0) && Loud(3))) > 0
-"ChecksFirstAndLast: -cfAnd"
+cfAndRev = 7
+cfAndRev = (((1 > 0) && Loud(3)) + ((1 > 9) || Loud(2))) > 0
+"ChecksFirstAndLast: -cfAnd -cfAndRev"
 
 # The final side runs in source order with the check's other work.
 cfAndWork = 7

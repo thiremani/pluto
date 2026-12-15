@@ -85,10 +85,18 @@ type loweredSource struct {
 	transfer int
 }
 
-// valuesByExpr is what a node's selections gave, a value per slot, by the part
-// of the node's expression each one stands for. They ran first, so compiling
-// the node's expression takes the value there instead of running that part.
-type valuesByExpr map[ast.Expression][]*Symbol
+// valuesByExpr is what a node's selections gave, by the part of the node's
+// expression each one stands for, so compiling that expression takes the value
+// there instead of running that part.
+type valuesByExpr map[ast.Expression]selectionValue
+
+// selectionValue is one selection and, where it ran before the node's work as
+// one that can fail does, its value per slot. One that cannot fail runs as
+// that work, where it reaches the selection, in source order (plan §3).
+type selectionValue struct {
+	sel pir.SelectionRef
+	out []*Symbol
+}
 
 // loweredNode is one node of a plan's execute region after it ran: the
 // sources that can supply its outcome, in the order they were tried, and the
@@ -388,8 +396,8 @@ func (c *Compiler) lowerValues(plan *pir.AssignPlan) []loweredNode {
 // executes any inline releases whose values die immediately after sup (owned
 // selections, Tested, Skipped, Unneeded), and returns its outcome with the
 // masks saying which slots were built and which yielded. Where sup has
-// selections, its own work runs on a path they guard, so flags carry the masks
-// to the code after it.
+// selections that can fail, its own work runs on a path they guard, so flags
+// carry the masks to the code after it.
 func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	n := pir.SlotCount(sup)
 	need.checkWidth(n)
@@ -402,13 +410,29 @@ func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	yieldedFlags := c.clearedFlags("sel_yielded.mem", n)
 	builtFlags := c.clearedFlags("sel_built.mem", n)
 	selectionValues := make(valuesByExpr, len(sels))
-	c.withSelections(sels, need, selectionValues, nil, func(inner slotMask) {
+	failing := failingSelections(c.currentStmtCtx().plan, sels)
+	for _, sel := range sels[failing:] {
+		selectionValues[sel.Expr] = selectionValue{sel: sel}
+	}
+	c.withSelections(sels[:failing], need, selectionValues, nil, func(inner slotMask) {
 		src = c.stageOwnWork(sup, inner, selectionValues, yieldedFlags, builtFlags)
 	})
 
 	src.yielded = c.loadMask(yieldedFlags, n, "sel_yielded")
 	src.built = c.loadMask(builtFlags, n, "sel_built")
 	return src
+}
+
+// failingSelections counts the selections of sels, failing ones first, that can
+// fail and so run before their node's work. The rest are ||s that cannot fail,
+// whose checks read only unmanaged slots of them and release none.
+func failingSelections(plan *pir.AssignPlan, sels []pir.SelectionRef) int {
+	for j, sel := range sels {
+		if !plan.Find(sel.Outcome).(pir.Outcome).MayFail() {
+			return j
+		}
+	}
+	return len(sels)
 }
 
 // stageOwnWork runs sup's own work inside its selections' regions and leaves
@@ -497,7 +521,7 @@ func (c *Compiler) continueSelections(sels []pir.SelectionRef, need slotMask, se
 	readDrop := slices.Contains(plan.Read, ref)
 
 	value := c.derefSlots(out)
-	selectionValues[sels[0].Expr] = value
+	selectionValues[sels[0].Expr] = selectionValue{sel: sels[0], out: value}
 	if !readDrop && slices.Contains(plan.Exit, ref) {
 		onFail = func() { c.freeSymbolValue(value[0], "sel_exit_free") }
 	}
@@ -671,8 +695,11 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 	if final := pir.InPlace(expr); final != expr {
 		return c.slotwiseValue(final, c.operandNeed(final, need), selectionValues)
 	}
-	if values, isSelection := selectionValues[expr]; isSelection {
-		return values, true
+	if value, isSelection := selectionValues[expr]; isSelection {
+		if value.out == nil {
+			return c.derefSlots(c.lowerSelectionRef(value.sel, need).out), true
+		}
+		return value.out, true
 	}
 	if rl, isRange := expr.(*ast.RangeLiteral); isRange && holdsSelection(rl, selectionValues) {
 		return c.evalRangeLiteral(rl, selectionValues), true

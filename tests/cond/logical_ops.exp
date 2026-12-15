@@ -240,7 +240,9 @@ called 3
 ChecksFirstCmpPass: 4
 called 2
 called 3
-ChecksFirstAndLast: 5
+called 3
+called 2
+ChecksFirstAndLast: 5 5
 called 8
 called 9
 ChecksFirstAndWork: 17

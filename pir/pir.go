@@ -158,10 +158,10 @@ func sourceIndex(side []Node) int {
 // Each ||, comparison, or checked read in an operand, below its operators, is
 // one of the check's selections, and an && there is split: each side before
 // its final one is a selection the check only tests, and the final side
-// stands in its place. Failing selections run first in source order, then
-// non-failing || selections in source order, each only for the slots the ones
-// before it yielded, and the check's operands read their values where they
-// spell them, so a slot yields only where every one of them yielded it.
+// stands in its place. Selections that can fail run first in source order,
+// each only for the slots the ones before it yielded; an || that cannot fail
+// runs as the check's own work, where its operands spell it, as every
+// selection's value is read, so a slot yields only where every one yielded it.
 type Check struct {
 	Result     OutcomeID
 	Expr       *ast.InfixExpression
