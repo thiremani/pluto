@@ -309,11 +309,16 @@ func SelectionsOf(node Node) []SelectionRef {
 	return nil
 }
 
-// TakesSelection reports whether reader takes ownership of sel's value as its
-// own outcome: a check whose bare left operand, in place, is sel.
-func TakesSelection(reader Node, sel SelectionRef) bool {
+// TakenExpr returns the expression whose value reader takes ownership of as
+// its own outcome, from the selection that is it: a check's bare left operand,
+// in place, and nil for any other node. InPlace walks an && chain, so callers
+// find it once per reader, not once per selection.
+func TakenExpr(reader Node) ast.Expression {
 	ch, isCheck := reader.(*Check)
-	return isCheck && InPlace(ch.Expr.Left) == sel.Expr
+	if !isCheck {
+		return nil
+	}
+	return InPlace(ch.Expr.Left)
 }
 
 // isComparison reports a comparison, whose operands are its own check's.
@@ -887,13 +892,14 @@ func appendRegionSelectionDrops(region []Node, read, exit *[]OutcomeRef) {
 // selections and checks read selections, and both may fail.
 func appendReaderDrops(reader Node, direct []Node, read, exit *[]OutcomeRef) {
 	sels := SelectionsOf(reader)
+	takenExpr := TakenExpr(reader)
 	lastFailing := lastMayFail(direct)
 	for j, sel := range direct {
 		if sels[j].Tested {
 			continue
 		}
 		owned := ownedSlots(sel)
-		if !TakesSelection(reader, sels[j]) {
+		if sels[j].Expr != takenExpr {
 			*read = append(*read, owned...)
 		}
 		if j < lastFailing {
@@ -954,6 +960,7 @@ func selectionSites(children map[Node][]Node, exitSet map[OutcomeRef]bool) map[N
 	sites := make(map[Node]selectionSite)
 	for reader, direct := range children {
 		sels := SelectionsOf(reader)
+		takenExpr := TakenExpr(reader)
 		var taken, exits []OutcomeRef
 		var rest [][]OutcomeRef
 		for j, sel := range direct {
@@ -967,7 +974,7 @@ func selectionSites(children map[Node][]Node, exitSet map[OutcomeRef]bool) map[N
 			if len(owned) == 0 {
 				continue
 			}
-			if TakesSelection(reader, sels[j]) {
+			if sels[j].Expr == takenExpr {
 				taken = append(taken, owned...)
 			} else {
 				rest = append(rest, owned)

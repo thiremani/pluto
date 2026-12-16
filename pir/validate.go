@@ -333,6 +333,7 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 		heldByExpr[sel.Expr] = sel
 	}
 
+	takenExpr := TakenExpr(ch)
 	nodeByExpr := make(map[ast.Expression]Node, len(ch.Selections))
 	for j, sel := range ch.Selections {
 		node := direct[j]
@@ -348,7 +349,7 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 		if err := validateSelectionTested(plan, ch, sel, want.Tested); err != nil {
 			return err
 		}
-		if err := validateCheckSelectionKind(plan, ch, sel, node, compatible); err != nil {
+		if err := validateCheckSelectionKind(plan, ch, sel, node, sel.Expr == takenExpr, compatible); err != nil {
 			return err
 		}
 		if count := SlotCount(node); count != 1 && count != len(ch.Slots) {
@@ -386,9 +387,9 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 // validateCheckSelectionKind checks node, the one ch names for its selection
 // sel: it is of the kind sel plans as, a first for an ||, a check for a
 // comparison and an eval otherwise, and an eval or a check evaluates sel
-// itself. A checked read fills ch's slots where ch takes it, and a first or a
-// check that ch reads supplies only unmanaged slots.
-func validateCheckSelectionKind(plan string, ch *Check, sel SelectionRef, node Node, compatible func(target, outcome Type) bool) error {
+// itself. A checked read fills ch's slots where ch takes it (takes), and a
+// first or a check that ch reads supplies only unmanaged slots.
+func validateCheckSelectionKind(plan string, ch *Check, sel SelectionRef, node Node, takes bool, compatible func(target, outcome Type) bool) error {
 	want := "eval"
 	switch {
 	case isOr(sel.Expr):
@@ -412,7 +413,7 @@ func validateCheckSelectionKind(plan string, ch *Check, sel SelectionRef, node N
 	}
 
 	if ev, isEval := node.(*Eval); isEval {
-		if ev.Checked && TakesSelection(ch, sel) {
+		if ev.Checked && takes {
 			return validateTakenRead(plan, ch, ev, compatible)
 		}
 		return nil
