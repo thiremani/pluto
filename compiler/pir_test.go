@@ -3579,18 +3579,22 @@ func BenchmarkCompileReadChain(b *testing.B) {
 }
 
 // compileBenchScript runs the full script pipeline on script, as compileScript
-// does with no code.
+// does with no code. Disposing the context leaves the compilers' builders, so
+// it disposes them too.
 func compileBenchScript(b *testing.B, script string) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
 
 	cc := NewCodeCompiler(ctx, "readChain", "", ast.NewCode())
+	defer cc.Compiler.builder.Dispose()
 	require.Empty(b, cc.Compile())
 
 	p := parser.NewScriptParser(lexer.New("readChain.spt", script))
 	program := p.Parse()
 	require.Empty(b, p.Errors())
-	require.Empty(b, NewScriptCompiler(ctx, "readChain", program, cc).Compile())
+	sc := NewScriptCompiler(ctx, "readChain", program, cc)
+	defer sc.Compiler.builder.Dispose()
+	require.Empty(b, sc.Compile())
 }
 
 // For `cell = mat[i][j]` over `[[Str]]`, an OOB outer index allocates and frees
