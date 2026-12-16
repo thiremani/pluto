@@ -130,7 +130,10 @@ func landingGroups(node pir.Node) [][]int {
 func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
 	c.pushStmtCtx()
 	defer c.popStmtCtx()
-	c.currentStmtCtx().plan = plan
+	ctx := c.currentStmtCtx()
+	ctx.plan = plan
+	ctx.readDrops = outcomeRefSet(plan.Read)
+	ctx.exitDrops = outcomeRefSet(plan.Exit)
 
 	// What each commit replaces, by target.
 	replaced := make(map[string]*Symbol)
@@ -492,19 +495,31 @@ func (c *Compiler) lowerSelectionRef(sel pir.SelectionRef, need slotMask) lowere
 // value to selectionValues, runs the rest of sels and body, and then the
 // selection's read-drop.
 func (c *Compiler) continueSelections(sels []pir.SelectionRef, need slotMask, selectionValues valuesByExpr, out []*Symbol, onFail func(), body func(slotMask)) {
-	plan := c.currentStmtCtx().plan
+	ctx := c.currentStmtCtx()
 	ref := pir.OutcomeRef{Outcome: sels[0].Outcome}
-	readDrop := slices.Contains(plan.Read, ref)
+	readDrop := ctx.readDrops[ref]
 
 	value := c.derefSlots(out)
 	selectionValues[sels[0].Expr] = value
-	if !readDrop && slices.Contains(plan.Exit, ref) {
+	if !readDrop && ctx.exitDrops[ref] {
 		onFail = func() { c.freeSymbolValue(value[0], "sel_exit_free") }
 	}
 	c.withSelections(sels[1:], need, selectionValues, onFail, body)
 	if readDrop {
 		c.freeSymbolValue(value[0], "sel_free")
 	}
+}
+
+// outcomeRefSet returns refs as a set, nil when there are none.
+func outcomeRefSet(refs []pir.OutcomeRef) map[pir.OutcomeRef]bool {
+	if len(refs) == 0 {
+		return nil
+	}
+	set := make(map[pir.OutcomeRef]bool, len(refs))
+	for _, ref := range refs {
+		set[ref] = true
+	}
+	return set
 }
 
 // commitValues lands every node's mappings, then runs the release block
@@ -670,12 +685,12 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 	if values, isSelection := selectionValues[expr]; isSelection {
 		return values, true
 	}
-	if rl, isRange := expr.(*ast.RangeLiteral); isRange && holdsSelection(rl, selectionValues) {
+	if rl, isRange := expr.(*ast.RangeLiteral); isRange && c.holdsSelection(rl, selectionValues) {
 		return c.evalRangeLiteral(rl, selectionValues), true
 	}
 	op, isOperation := expr.(ast.Operation)
 	whole := len(types) == 1
-	if !isOperation || whole && !holdsSelection(op, selectionValues) {
+	if !isOperation || whole && !c.holdsSelection(op, selectionValues) {
 		return c.compileExpression(expr, nil), true
 	}
 
@@ -747,29 +762,44 @@ func (c *Compiler) stageSlotValue(op ast.Operation, i int, values [][]*Symbol, l
 }
 
 // holdsSelection reports an expression that is, or holds below its operators
-// or range literal bounds, one of a node's selections.
-func holdsSelection(expr ast.Expression, selectionValues valuesByExpr) bool {
+// or range literal bounds, one of a node's selections. The statement keeps
+// each answer for all its nodes (holding), and none goes stale: a selection is
+// in selectionValues before anything holding it is asked about, a walk stops
+// at selections and so never enters another node's work, and selectionValues
+// is looked up before holding.
+func (c *Compiler) holdsSelection(expr ast.Expression, selectionValues valuesByExpr) bool {
 	if len(selectionValues) == 0 {
 		return false
 	}
 	if _, isSelection := selectionValues[expr]; isSelection {
 		return true
 	}
+	ctx := c.currentStmtCtx()
+	if holds, known := ctx.holding[expr]; known {
+		return holds
+	}
+
+	var below []ast.Expression
 	switch e := expr.(type) {
 	case ast.Operation:
-		for _, operand := range e.Operands() {
-			if holdsSelection(operand, selectionValues) {
-				return true
-			}
-		}
+		below = e.Operands()
 	case *ast.RangeLiteral:
-		for _, child := range ast.ExprChildren(e) {
-			if holdsSelection(child, selectionValues) {
-				return true
-			}
+		below = ast.ExprChildren(e)
+	}
+
+	holds := false
+	for _, child := range below {
+		if c.holdsSelection(child, selectionValues) {
+			holds = true
+			break
 		}
 	}
-	return false
+
+	if ctx.holding == nil {
+		ctx.holding = make(map[ast.Expression]bool)
+	}
+	ctx.holding[expr] = holds
+	return holds
 }
 
 // slotwiseCheck compares a check's needed slots, its operands compiled as
