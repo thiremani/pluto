@@ -2835,10 +2835,13 @@ check's operand spells it, so
 `Loud(3)` first, and `x = (Loud(1) + ((1 > 9) || Loud(2))) > 0` now calls
 `Loud(1)` first. Each selection says whether its check only tests it, as the
 walk that lists a check's selections finds it, and the validator checks that
-against one walk of the check's operands, so nothing walks a check's
+against one walk of the check's operands. Which selection a check takes, its
+left operand in place, is found once per check, so nothing walks a check's
 operands once per selection. The lowering finds each selection's node in an
-index of the plan's outcomes, built once per statement, so nothing scans
-the plan once per selection either.
+index of the plan's outcomes, built once per statement, instead of scanning
+the plan for it. Releasing what an eval or a check leaves over still scans
+the plan's Tested, Skipped and Unneeded drops after each one runs, as on
+master.
 
 Over the fixtures, the same statements plan as on master, and only the four
 whose check holds an `&&` below its operators plan differently:

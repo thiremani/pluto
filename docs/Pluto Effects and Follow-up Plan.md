@@ -144,6 +144,10 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
 - [ ] Make `CFG.collectReads` append into one list in source order. Use
   `BenchmarkCompileReadChain` to check allocation growth as the chain doubles.
   Preserve read order, source positions and diagnostics.
+- [ ] Index the plan's `Tested`, `Skipped` and `Unneeded` drops by outcome
+  once per statement. Releasing what each eval or check leaves over scans all
+  three today, so a statement with many owned tests, such as string reads an
+  `&&` tests, takes time quadratic in them.
 - [ ] Fix [#113](https://github.com/thiremani/pluto/issues/113) in the solver
   before moving loops. Decline a callee-owned `ArrayRange` when its array
   expression reads a destination of the call. In the issue's `Shrink` fixture,
@@ -187,10 +191,11 @@ the ABI after checking parity and measuring scalar and heap results.
 
 ### Prime trial division
 
-- [ ] In [bench](https://github.com/thiremani/bench), validate every timed
+- [x] In [bench](https://github.com/thiremani/bench), validate every timed
   sample against `expected.txt`. Test a bad first sample followed by a good
-  one. A mismatch must fail the run and prevent snapshot publication.
-- [ ] Add `benchmarks/prime_trial` for Pluto, C++ and Python first. Visit
+  one. A mismatch must fail the run and prevent snapshot publication
+  (bench `03f824b`).
+- [ ] Add `benchmarks/primes` for Pluto, C++ and Python first. Visit
   every integer in `[2, 1_000_000)` in order. Build the divisor table while
   visiting candidates below 1,000, then use it read-only. Include construction
   in the run. Try primes while `p <= x ÷ p` and allow early exit on a factor.
@@ -198,7 +203,7 @@ the ABI after checking parity and measuring scalar and heap results.
   bounds and both sides of prime squares against an independent sieve.
 - [ ] Record a fresh-process baseline with a freshly built Pluto, compiler
   revisions and host details. From `bench`, run
-  `python3 scripts/benchmark.py prime_trial --pluto ../pluto/pluto --repeat 10 --warmup-runs 5`.
+  `python3 scripts/benchmark.py primes --pluto ../pluto/pluto --repeat 10 --warmup-runs 5`.
   Keep experimental IR timings separate from published results.
 - [ ] In Pluto, add the single-pass version as a compiler regression case.
   Pass the growing table through `Visit(primes, used, last, 2:n, n)`, return
