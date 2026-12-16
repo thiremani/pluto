@@ -316,16 +316,13 @@ func validateCheck(plan string, id int, ch *Check, direct []Node, compatible fun
 // validateCheckSelectionRefs checks what a check reads of direct, its direct
 // selection nodes: the selections CheckSelections lists, failing ones first
 // in source order, then non-failing ||s in source order, each of its node's
-// kind with one slot or the check's own. A check with an || or a side an &&
-// tests holds only unmanaged slots until Step 2b, while checked-eval
-// selections may feed heap-valued checks.
+// kind with one slot or the check's own. A check whose operands hold an || or
+// an && below their operators holds only unmanaged slots until Step 2b, while
+// checked-eval selections may feed heap-valued checks.
 func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatible func(target, outcome Type) bool) error {
 	held := CheckSelections(ch.Expr)
 	if len(held) != len(ch.Selections) {
 		return fmt.Errorf("plan %s: check %%t%d has %d selections, and its operands hold %d selections below their operators", plan, ch.Result, len(ch.Selections), len(held))
-	}
-	if len(held) == 0 {
-		return nil
 	}
 
 	heldByExpr := make(map[ast.Expression]SelectionRef, len(held))
@@ -377,7 +374,7 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 	if HasLogicalSelection(ch.Expr) {
 		for s, slot := range ch.Slots {
 			if slot.Ownership != Unmanaged {
-				return fmt.Errorf("plan %s: check %%t%d has a selection and its slot %d is not unmanaged", plan, ch.Result, s)
+				return fmt.Errorf("plan %s: check %%t%d holds an || or an && and its slot %d is not unmanaged", plan, ch.Result, s)
 			}
 		}
 	}

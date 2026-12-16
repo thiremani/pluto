@@ -2929,7 +2929,11 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		}, "check %t6 names %t2 of 3 slots, and has 2"},
 		{"CheckWithSelectionHoldsHeap", checkSelectionGatePlan, func(p *AssignPlan) {
 			p.Execute[1].(*Check).Slots = []Slot{ownedSlot(str)}
-		}, "check %t3 has a selection and its slot 0 is not unmanaged"},
+		}, "check %t3 holds an || or an && and its slot 0 is not unmanaged"},
+		{"CheckWithAndHoldsHeap", checkPlan, func(p *AssignPlan) {
+			ch := p.Execute[0].(*Check)
+			ch.Expr = greater(ch.Expr.Left, logicalAnd(plus(ident("n"), intLit(1)), ch.Expr.Right))
+		}, "check %t0 holds an || or an && and its slot 0 is not unmanaged"},
 		{"SwappedTwoReadsInEval", divideTwoReadsPlan, func(p *AssignPlan) {
 			ev := p.Execute[2].(*Eval)
 			ev.Selections[0].Outcome, ev.Selections[1].Outcome = 1, 0
