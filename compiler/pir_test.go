@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/thiremani/pluto/ast"
+	"github.com/thiremani/pluto/lexer"
+	"github.com/thiremani/pluto/parser"
 	"github.com/thiremani/pluto/pir"
 	"tinygo.org/x/go-llvm"
 )
@@ -3559,6 +3561,58 @@ r = 0:3
 r = Loud(1):idx[9]
 r`)
 	require.Contains(t, irBlock(rangeIR, "sel_if"), "Loud", "Loud(1) must run only inside sel_if after idx[9] succeeds")
+}
+
+// In `x = ((1 + 2) + a[0]) > 0` the add with a[0] runs slot by slot, but
+// `1 + 2`, which the statement already knows holds no selection, compiles
+// whole: its folded 3 meets a[0]'s value directly, not through a slot.
+func TestPlanOperandWithoutSelectionIR(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planOperandWithoutSelection", "", `a = [1 2]
+x = 7
+x = ((1 + 2) + a[0]) > 0
+x`)
+	require.Contains(t, irBlock(ir, "sel_if"), "add i64 3, %")
+}
+
+// BenchmarkCompileReadChain compiles `x = (a[0] + … + a[0]) > 0` and its
+// string twin for growing chains, to show how compile time and allocations
+// grow with the reads.
+func BenchmarkCompileReadChain(b *testing.B) {
+	chains := []struct{ name, setup, op, bound string }{
+		{"I64", "a = [1 2]\nx = 7\n", " + ", "0"},
+		{"Str", "a = [\"p\" \"q\"]\nx = \"z\"\n", " ⊕ ", `"a"`},
+	}
+	for _, chain := range chains {
+		for _, n := range []int{1024, 2048, 4096, 8192} {
+			reads := strings.Repeat("a[0]"+chain.op, n-1) + "a[0]"
+			script := chain.setup + "x = (" + reads + ") > " + chain.bound + "\nx"
+			b.Run(fmt.Sprintf("%s/%d", chain.name, n), func(b *testing.B) {
+				b.ReportAllocs()
+				for range b.N {
+					compileBenchScript(b, script)
+				}
+			})
+		}
+	}
+}
+
+// compileBenchScript runs the full script pipeline on script, as compileScript
+// does with no code. Disposing the context leaves the compilers' builders, so
+// it disposes them too.
+func compileBenchScript(b *testing.B, script string) {
+	ctx := llvm.NewContext()
+	defer ctx.Dispose()
+
+	cc := NewCodeCompiler(ctx, "readChain", "", ast.NewCode())
+	defer cc.Compiler.builder.Dispose()
+	require.Empty(b, cc.Compile())
+
+	p := parser.NewScriptParser(lexer.New("readChain.spt", script))
+	program := p.Parse()
+	require.Empty(b, p.Errors())
+	sc := NewScriptCompiler(ctx, "readChain", program, cc)
+	defer sc.Compiler.builder.Dispose()
+	require.Empty(b, sc.Compile())
 }
 
 // For `cell = mat[i][j]` over `[[Str]]`, an OOB outer index allocates and frees
