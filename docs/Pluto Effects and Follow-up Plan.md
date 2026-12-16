@@ -134,10 +134,10 @@ As of 2026-12-16, `0dbb845` includes the eighth slice of Step 6. Follow the
 scope of each step. Record the resolving PR beside each completed item.
 Start the [prime benchmark](#prime-trial-division) in parallel.
 
-- [ ] Finish [#194](https://github.com/thiremani/pluto/pull/194). When a check
+- [x] Finish [#194](https://github.com/thiremani/pluto/pull/194). When a check
   contains `&&` under an operator, run the tests first and evaluate the final
   operand in source order with the rest of the work.
-- [ ] Integrate [#195](https://github.com/thiremani/pluto/pull/195) on top.
+- [x] Integrate [#195](https://github.com/thiremani/pluto/pull/195) on top (#194).
   In `continueSelections`, keep #194's `selectionValue{sel: sels[0], out: value}`
   and #195's `readDrops` and `exitDrops` lookups. Compare expanded plans and
   LLVM IR against #194 and run the combined race and leak suites.
