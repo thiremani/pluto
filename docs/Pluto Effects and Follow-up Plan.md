@@ -5,7 +5,10 @@ This is a follow-up work plan, not a claim that the work below is implemented.
 Its first priority, incoming-output seed dependencies, has since been resolved
 by a language rule instead of an analysis (section 1).
 
-## Current PR disposition
+See [§4](#4-remaining-work-order) for the current compiler priorities and the
+parallel work in `bench`.
+
+## PR #101 at the original review
 
 PR #101 is suitable for approval as the first Step 4 slice: heap ownership for
 the admitted script-root assignments. Commit `840b147` changes comments and
@@ -124,13 +127,136 @@ and [ABI stability plan](./Pluto%20ABI%20Optimization%20Plan.md).
 
 ## 4. Remaining work order
 
+### Next compiler changes
+
+As of 2026-12-16, `0dbb845` includes the eighth slice of Step 6. Follow the
+[PIR migration roadmap](./Pluto%20IR%20Plan.md#16-migration-roadmap) for the
+scope of each step. Record the resolving PR beside each completed item.
+Start the [prime benchmark](#prime-trial-division) in parallel.
+
+- [ ] Finish [#194](https://github.com/thiremani/pluto/pull/194). When a check
+  contains `&&` under an operator, run the tests first and evaluate the final
+  operand in source order with the rest of the work.
+- [ ] Integrate [#195](https://github.com/thiremani/pluto/pull/195) on top.
+  In `continueSelections`, keep #194's `selectionValue{sel: sels[0], out: value}`
+  and #195's `readDrops` and `exitDrops` lookups. Compare expanded plans and
+  LLVM IR against #194 and run the combined race and leak suites.
+- [ ] Make `CFG.collectReads` append into one list in source order. Use
+  `BenchmarkCompileReadChain` to check allocation growth as the chain doubles.
+  Preserve read order, source positions and diagnostics.
+- [ ] Fix [#113](https://github.com/thiremani/pluto/issues/113) in the solver
+  before moving loops. Decline a callee-owned `ArrayRange` when its array
+  expression reads a destination of the call. In the issue's `Shrink` fixture,
+  both `a[0:8]` and `a[0:8] + 0` must give `[20]`. An explicit snapshot must
+  still give `[370]`. Cover computed array expressions too.
+- [ ] Borrow string elements. Copy an escaping element before releasing its
+  owner, including when the same assignment replaces the array.
+- [ ] Finish Step 6 and the outstanding Step 4 and 5 cases as their dependencies
+  land. Cover heap-valued conditionals and operators over conditions
+  ([#161](https://github.com/thiremani/pluto/issues/161), rows 2–3), then
+  failing call arguments (matrix row 6c), then non-ranged prints as calls.
+
+### Step 7 and the rest of the migration
+
+Split Step 7 into reviewable changes. Add golden plans and end-to-end cases
+for each, update the [capability matrix](./Pluto%20PIR%20Capability%20Matrix.md)
+and run `python3 test.py --leak-check` before and after each cutover.
+
+| Slice | Work | Acceptance check |
+| --- | --- | --- |
+| 7.1 | RHS-local domains | Capture bounds once. Test empty, descending and overflow-boundary ranges. Validate unique domain and carry names as each node lands (invariant 24). |
+| 7.2 | Scalar carries | Siblings in a shared domain read the same iteration-start snapshot and advance simultaneously. Test swaps and an empty range that keeps the old target. |
+| 7.3 | Ranged gates and conditional values | A rejected point advances nothing. A skipped slot keeps its carry while other slots can advance. Cover [#160](https://github.com/thiremani/pluto/issues/160), [#118](https://github.com/thiremani/pluto/issues/118) and #161 row 4. Check for duplicate calls and leaks, including on empty ranges. |
+| 7.4 | Callee-owned ranges | Caller and callee placement agree. Empty or wholly out-of-bounds calls preserve their outputs while independent siblings still commit. Resolve [#155](https://github.com/thiremani/pluto/issues/155) as described below. |
+| 7.5 | Heap carries | Borrow the seed. Release replaced owned values exactly once. An empty or wholly rejected domain leaves the target untouched. |
+| 7.6 | Carried appends | For a single consuming reader, copy the borrowed seed once, then append in place. Test buffer growth and count copies as the range grows. |
+
+For #155, prototype one `didExecute` bit first. Compare it with the existing
+seed and write markers and a caller-side admission check. Test the check
+against actual iteration across lengths, strides and extreme bounds. Choose
+the ABI after checking parity and measuring scalar and heap results.
+
+- [ ] **Step 8** covers collectors and remaining prints. Pin failed cell
+  shapes ([#88](https://github.com/thiremani/pluto/issues/88)) and decide how
+  nested collectors interact with a gate that reads a carry
+  ([#183](https://github.com/thiremani/pluto/issues/183)).
+- [ ] **Step 9** finishes removing legacy helpers as their last users migrate.
+  First verify that every affine case can use Step 5's checked PIR path.
+- [ ] **Step 10** restores proven affine fast paths with a checked fallback
+  and removes the capability router.
+
+### Prime trial division
+
+- [ ] In [bench](https://github.com/thiremani/bench), validate every timed
+  sample against `expected.txt`. Test a bad first sample followed by a good
+  one. A mismatch must fail the run and prevent snapshot publication.
+- [ ] Add `benchmarks/prime_trial` for Pluto, C++ and Python first. Visit
+  every integer in `[2, 1_000_000)` in order. Build the divisor table while
+  visiting candidates below 1,000, then use it read-only. Include construction
+  in the run. Try primes while `p <= x ÷ p` and allow early exit on a factor.
+  Print the count and last prime on one line, `78498 999983`. Check small
+  bounds and both sides of prime squares against an independent sieve.
+- [ ] Record a fresh-process baseline with a freshly built Pluto, compiler
+  revisions and host details. From `bench`, run
+  `python3 scripts/benchmark.py prime_trial --pluto ../pluto/pluto --repeat 10 --warmup-runs 5`.
+  Keep experimental IR timings separate from published results.
+- [ ] In Pluto, add the single-pass version as a compiler regression case.
+  Pass the growing table through `Visit(primes, used, last, 2:n, n)`, return
+  it unchanged on most iterations and append only primes needed as divisors.
+  Count copies and loop iterations separately from timing. At `0dbb845` the
+  original program emits one initial copy and two per candidate, or 1,999,997
+  copies for 168 appends. Of 118,654,621 divisor iterations, 104,727,220
+  occur after a factor has been found. Track reductions in these costs while
+  checking that the result stays correct.
+
+### Optimizations to measure separately
+
+1. Forward unchanged arrays across calls. Step 7.6 covers a local carry.
+   Reusing a buffer across `Visit` also requires proving that the caller can
+   give it up and the callee has finished reading the old contents (PIR §6).
+2. Use direct numeric loads and reuse a stable buffer address and length.
+   Keep bounds checks until a proof covers the access. Test empty arrays,
+   out-of-bounds reads and calls that can replace the buffer.
+3. Try ending `ok = Check(ok, x, primes, 0:count)` once `ok` reaches zero.
+   Prove that every remaining invocation preserves all outputs and observable
+   behavior, including prints, runtime stops and cleanup. Test a second output
+   that keeps changing and a call that still prints. Both must keep running.
+4. Explore collector fusion after Step 8, then SIMD and parallel execution
+   where dependence and effect analysis establish independence.
+
+### Language direction after PIR
+
+Keep expressing loops through range arguments. Reserve the proposed indented
+block after a call for contexts. Use small numerical programs throughout the
+migration. As PIR stabilizes, formalize simultaneous commit, per-slot yielding,
+deterministic range order and ownership transfer.
+
+1. Extend simultaneous commit to fields, indices, ranges and columns (PIR §18).
+2. Implement guarded early returns and a minimal test runner. Test that a
+   failed assertion is recorded even when a comparison yields nothing.
+3. Implement [local modules](./Pluto%20Module%20Design.md) and cross-module
+   specialization, then contexts, member functions and writable arguments.
+4. Add C bindings with explicit resource lifetimes, grow the standard library
+   through applications, then tackle deterministic concurrency.
+
+**Proposed early return.** Start with a non-ranged RHS guaranteed to yield
+every slot. In `data, err == "" = GetData(path)`, commit all outputs together,
+then check the new `err`. On failure, preserve the error, release owned
+temporaries and exit the current scalar invocation, even inside a callee-owned
+loop. Check definite assignment of every function output on every exit.
+Reject a potentially skipped RHS so a stale success value cannot pass.
+Use ordinary strings or error codes for failures. Keep this proposal separate
+from the compiler optimization that ends an inactive loop.
+
+### Related work and earlier decisions
+
 | Work | Completion criterion / existing reference |
 | --- | --- |
 | Seed/effect correctness | Section 1; resolved by the definite-assignment rule for output reads in [PR #104](https://github.com/thiremani/pluto/pull/104); flow-versus-slot call specialization is [#103](https://github.com/thiremani/pluto/issues/103). Definite outputs and per-template flow checks are done ([#123](https://github.com/thiremani/pluto/issues/123)), and so are stable inputs ([#144](https://github.com/thiremani/pluto/issues/144)) and ABI 3.0 ([#69](https://github.com/thiremani/pluto/issues/69)), ahead of PIR Step 4's call slice |
 | `%n` effect contract | Done: `%n` removed (section 2, #109) |
 | Output path protection | Done ([#80](https://github.com/thiremani/pluto/issues/80)): a script's executable replaces only a missing path or a native executable, never `pt.mod`, a source file, a directory or a symlink, and links through a fresh directory renamed into place |
 | Numeric edge behavior | Done ([Pluto Numeric Semantics](./Pluto%20Numeric%20Semantics.md)): `x ÷ 0` and `x % 0` stop the program, `MIN ÷ -1` is `MIN`, shift counts use their low 6 bits, and F64 `!=` is true for NaN. Until PIR's checks-first work, a zero divisor reads the active bounds guards before stopping, which that work is planned to replace. The count and allocation audit found one reachable overflow, an outer dimension from zero-width `⊕`, which now aborts. Range iteration and the affine bounds guard were done in [#156](https://github.com/thiremani/pluto/issues/156): neither wraps on `I64` overflow, and a step the compiler proves is 0 is a compile error |
-| Benchmark correctness | In the sibling `bench` repo, validate every measured output, fail the run on mismatch, and prevent normal snapshot publication after failure |
+| Benchmark correctness | See [Prime trial division](#prime-trial-division) for the harness fix and the first case to add. |
 | Independent PIR construction | Build plans from backend-independent binding facts without prior LLVM emission; extract shared storage-state transitions rather than maintain competing state authorities |
 | Remaining PIR capabilities | Continue plan section 16 in slices; give checked failure, fallback, mixed writes, and shaped collectors explicit regression milestones |
 | String flavors in expanded PIR (after PR #101) | Presentation-only follow-up: expanded `-emit-pir` spells `StrG`/`StrH` where the concise view and diagnostics keep `Str`, via a type formatter the compiler passes to the renderer (like the compatibility function) — never wrapper type objects, which would break the validator's compiler-type assertion; recursive through arrays, tables, and struct fields (`[StrH]`, `Table[Name:StrH Score:I64]`); ownership annotations retained, since the flavor is the solver's semantic type, not current storage. Goldens: the `StrG → StrH` copy (`s = "hi"` into a heap-typed `s`) and the widened read `%t0 = eval borrowed(other) StrG other`; plan §12 qualified accordingly |

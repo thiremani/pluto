@@ -1397,6 +1397,9 @@ ownership checking. This fix does not depend on PIR and lands before it.
 
 ## 16. Migration Roadmap
 
+See the [working backlog](./Pluto%20Effects%20and%20Follow-up%20Plan.md#4-remaining-work-order)
+for the next PRs, the proposed Step 7 breakdown and the prime benchmark.
+
 Pluto has no users yet, so migration optimizes for the clean end state:
 
 1. The semantics documents are the specification; the existing suites
