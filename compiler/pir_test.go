@@ -3617,8 +3617,8 @@ func compileBenchScript(b *testing.B, script string) {
 
 // For `cell = mat[i][j]` over `[[Str]]`, an OOB outer index allocates and frees
 // zero rows; an in-bounds outer index fetches the row inside arr_get_if,
-// indexes it inside sel_if, and frees the row inside sel_if whether j hits or
-// misses.
+// indexes it inside sel_if, and frees the row once inside sel_if whether j hits
+// or misses.
 func TestPlanMatrixReadStagingIR(t *testing.T) {
 	ir, _ := compileScriptAndCodeIR(t, "planMatrixRead", "", `mat = [
     "p" "q"
@@ -3636,7 +3636,7 @@ cell`)
 	innerGetIf := irCapture(t, selIf, `br i1 %idx_in_bounds\d*, label %(arr_get_if\d*),`)
 	innerGetCont := irCapture(t, selIf, `br i1 %idx_in_bounds\d*, label %`+regexp.QuoteMeta(innerGetIf)+`, label %(arr_get_cont\d*)`)
 	require.Contains(t, irBlock(ir, innerGetIf), "call ptr @arr_str_get(")
-	require.Contains(t, irBlock(ir, innerGetCont), "call void @arr_str_free(", "owned row must be freed inside sel_if whether j hits or misses")
+	require.Equal(t, 1, strings.Count(irBlock(ir, innerGetCont), "call void @arr_str_free("), "owned row must be freed once inside sel_if whether j hits or misses")
 }
 
 // For `mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])`, the
