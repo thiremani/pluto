@@ -664,9 +664,7 @@ func (c *Compiler) lowerCheckedRead(expr *ast.ArrayRangeExpression, selectionVal
 	arraySym := c.selectedScalar(expr.Array, selectionValues)
 	idxSym := c.selectedScalar(expr.Range, selectionValues)
 
-	if _, isSel := selectionValues[expr.Array]; !isSel {
-		defer c.freeTemporary(expr.Array, []*Symbol{arraySym})
-	}
+	defer c.freeOperand(expr.Array, []*Symbol{arraySym}, selectionValues)
 
 	arrType := arraySym.Type.(Array)
 	resultType := arrayIndexResultType(arrType)
@@ -745,9 +743,8 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 		}, nil)
 	}
 	for j, operand := range operands {
-		final := pir.InPlace(operand)
-		if _, isSel := selectionValues[final]; leaves[j] && !isSel {
-			c.freeTemporary(final, values[j])
+		if leaves[j] {
+			c.freeOperand(operand, values[j], selectionValues)
 		}
 	}
 
@@ -756,6 +753,16 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 		out[i] = &Symbol{Val: c.createLoad(mems[i], t, "slot_value"), Type: t}
 	}
 	return out, whole
+}
+
+// freeOperand releases what operand built, once the work that reads it has
+// run, unless a selection owns it, which PIR's own drop releases. An && built
+// its final side.
+func (c *Compiler) freeOperand(operand ast.Expression, values []*Symbol, selectionValues valuesByExpr) {
+	final := pir.InPlace(operand)
+	if _, isSel := selectionValues[final]; !isSel {
+		c.freeTemporary(final, values)
+	}
 }
 
 // discardTestedWork runs side, a side before an &&'s final one, as its node's
@@ -890,9 +897,8 @@ func (c *Compiler) compareEach(cmp *ast.InfixExpression, need slotMask, left, ri
 			c.compareSlot(cmp.Operator, slotAt(left, i), slotAt(right, i), !rightIsLeaf, held[i])
 		}, nil)
 	}
-	final := pir.InPlace(cmp.Right)
-	if _, isSel := selectionValues[final]; rightIsLeaf && !isSel {
-		c.freeTemporary(final, right)
+	if rightIsLeaf {
+		c.freeOperand(cmp.Right, right, selectionValues)
 	}
 }
 
