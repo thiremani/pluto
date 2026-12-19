@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/thiremani/pluto/ast"
@@ -109,7 +110,7 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 			return false
 		}
 	}
-	if pir.HasLogicalSelection(cmp) && !c.unmanaged(cmp.Left, types) {
+	if slices.ContainsFunc(cmp.Operands(), pir.HoldsLogical) && !c.unmanaged(cmp.Left, types) {
 		return false
 	}
 	return !c.repeatsOwned(cmp.Left, len(types))
@@ -656,7 +657,7 @@ func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.
 	types := c.ExprCache[key(c.FuncNameMangled, cmp)].OutTypes
 	check := &pir.Check{Result: next, Expr: cmp, Slots: make([]pir.Slot, len(types)), Selections: refs}
 	for slot, t := range types {
-		check.Slots[slot] = c.planSlot(pir.InPlace(cmp.Left), t)
+		check.Slots[slot] = c.planSlot(ast.LastAndOperand(cmp.Left), t)
 	}
 	return append(nodes, check)
 }

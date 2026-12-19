@@ -371,7 +371,7 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 		}
 	}
 
-	if HasLogicalSelection(ch.Expr) {
+	if slices.ContainsFunc(ch.Expr.Operands(), HoldsLogical) {
 		for s, slot := range ch.Slots {
 			if slot.Ownership != Unmanaged {
 				return fmt.Errorf("plan %s: check %%t%d holds an || or an && and its slot %d is not unmanaged", plan, ch.Result, s)

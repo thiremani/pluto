@@ -194,22 +194,11 @@ func CheckSelections(cmp *ast.InfixExpression) []SelectionRef {
 	return found
 }
 
-// HasLogicalSelection reports a comparison whose operands hold an || or an &&
-// below their operators, whose check still holds no heap value (plan §12).
-func HasLogicalSelection(cmp *ast.InfixExpression) bool {
-	return slices.ContainsFunc(cmp.Operands(), holdsLogical)
-}
-
-// holdsLogical reports an expression that is, or holds below its operators, an
-// || or an &&.
-func holdsLogical(expr ast.Expression) bool {
-	return isLogical(expr) || slices.ContainsFunc(operatorOperands(expr), holdsLogical)
-}
-
-// InPlace returns what stands where expr sits in a check's operands, giving
-// its value: an &&'s final side, and expr itself otherwise.
-func InPlace(expr ast.Expression) ast.Expression {
-	return ast.LastAndOperand(expr)
+// HoldsLogical reports an expression that is, or holds below its operators, an
+// || or an &&. A check whose operands hold one still holds no heap value
+// (plan §12).
+func HoldsLogical(expr ast.Expression) bool {
+	return isLogical(expr) || slices.ContainsFunc(operatorOperands(expr), HoldsLogical)
 }
 
 // AndSides splits an && into its final side and the sides before it, which it
@@ -308,14 +297,14 @@ func SelectionsOf(node Node) []SelectionRef {
 
 // TakenExpr returns the expression whose value reader takes ownership of as
 // its own outcome, from the selection that is it: a check's bare left operand,
-// in place, and nil for any other node. InPlace walks an && chain, so callers
-// find it once per reader, not once per selection.
+// in place, and nil for any other node. LastAndOperand walks an && chain, so
+// callers find it once per reader, not once per selection.
 func TakenExpr(reader Node) ast.Expression {
 	ch, isCheck := reader.(*Check)
 	if !isCheck {
 		return nil
 	}
-	return InPlace(ch.Expr.Left)
+	return ast.LastAndOperand(ch.Expr.Left)
 }
 
 // isComparison reports a comparison, whose operands are its own check's.
@@ -1036,7 +1025,7 @@ func BuildsTogether(sup Supplier) bool {
 	case *Eval:
 		expr = n.Expr
 	case *Check:
-		expr = InPlace(n.Expr.Left)
+		expr = ast.LastAndOperand(n.Expr.Left)
 	}
 	_, isOperation := expr.(ast.Operation)
 	return !isOperation

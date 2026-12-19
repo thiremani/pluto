@@ -758,7 +758,7 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 // freeOperand releases an operand's temporary value after its last use,
 // unless a selection owns it. For an &&, the final side supplies the value.
 func (c *Compiler) freeOperand(operand ast.Expression, values []*Symbol, selectionValues valuesByExpr) {
-	final := pir.InPlace(operand)
+	final := ast.LastAndOperand(operand)
 	if _, isSel := selectionValues[final]; !isSel {
 		c.freeTemporary(final, values)
 	}
