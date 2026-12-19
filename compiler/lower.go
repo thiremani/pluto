@@ -755,9 +755,8 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 	return out, whole
 }
 
-// freeOperand releases what operand built, once the work that reads it has
-// run, unless a selection owns it, which PIR's own drop releases. An && built
-// its final side.
+// freeOperand releases an operand's temporary value after its last use,
+// unless a selection owns it. For an &&, the final side supplies the value.
 func (c *Compiler) freeOperand(operand ast.Expression, values []*Symbol, selectionValues valuesByExpr) {
 	final := pir.InPlace(operand)
 	if _, isSel := selectionValues[final]; !isSel {
