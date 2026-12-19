@@ -148,7 +148,8 @@ type stmtCtx struct {
 	condTempDest      map[string]string        // Synthetic conditional destination -> the source destination it stands in for
 	stagedSlots       map[llvm.Value]struct{}  // Slots standing in for destinations; a loop over the statement may write them
 	slotChecks        map[ExprKey][]llvm.Value // Checks each slot of a tuple's operators must have passed
-	plan              *pir.AssignPlan          // The plan the statement lowers, where a check finds the nodes it names
+	plan              *pir.AssignPlan          // The plan the statement lowers
+	nodes             pir.NodeIndex            // The plan's nodes by outcome, where a node finds the selections it names
 	holding           map[ast.Expression]bool  // holdsSelection's answers, by the expression asked about
 	readDrops         map[pir.OutcomeRef]bool  // The plan's Read drops as a set
 	exitDrops         map[pir.OutcomeRef]bool  // The plan's Exit drops as a set

@@ -820,7 +820,8 @@ new value, so `[old]` says which value is freed, as `[on-skip]` says on
 which path a release runs.
 
 The failure paths take §3's checks-first order, which Step 6's eighth slice
-brought to checked accesses, short of the `&&`s Step 6's first bullet lists:
+brought to checked accesses and its ninth to a check's `&&`s and to the
+`||`s that cannot fail:
 a failed read builds no value for its missing element, and its failure
 scope's other work does not run, so `s = sarr[i] || h` has nothing to release
 where it falls back. Before that slice the lowering gave a failed read an
@@ -888,16 +889,26 @@ names. A slot a node built with its others where no slot needed it is released
 by `drop %t2#0 [unneeded]`, after the `[on-skip]` and `[on-fallback]` releases
 and before the discarded and replaced ones.
 
-Each `||` and `&&` a check's operands hold below their operators is one of
-its selections (Step 6's seventh slice), and so is each checked read there,
-as each checked read below an eval's operators or in its range's bounds is
-one of the eval's (the eighth slice): that `first`, `last` or `eval` binds
-its outcome on lines of its own just before the node, in the node's region,
-a read inside another's operands just before that read, and the node's
-operand spells the subtree as the outcome,
-`%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`. A check's selections that
-can fail come first, then the `||`s that cannot, each in source order, a
-stopgap toward §3's order (Step 6's first bullet). A region's value is its
+Each `||` a check's operands hold below their operators is one of its
+selections (Step 6's seventh slice), and so is each checked read there, as
+each checked read below an eval's operators or in its range's bounds is one
+of the eval's (the eighth slice). An `&&` there is split (the ninth slice):
+each side before its final one that is a selection itself is one the check
+only tests, any other such side holds the check's selections as an operand
+does, and the final side stands in its place, its own `||`s, reads and
+comparisons the check's selections. That `first`, `check` or `eval` binds its
+outcome on lines of its own just before the node, in the node's region, a
+read inside another's operands just before that read, and the node's operand
+spells the subtree as the outcome,
+`%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`, an `&&` keeping its final
+side and the work of its other sides,
+`%t2 = check I64 ((%t0 && Loud(1)) + ((%t1 + Loud(2)) && Loud(3))) > 0`.
+A check's selections that can fail come first, then the `||`s that cannot,
+each in source order. The ones that can fail run before the check's own
+work, and an `||` that cannot fail runs as that work, where the check's
+operand spells it, as does a side before an `&&`'s final one that is no
+selection itself, whose value nothing reads (§3).
+A region's value is its
 last node. A check or an eval comes just after its selections, and an
 `align` or an `all` just after the node it names, which may be an `eval`, a
 `first` or a `last`, or a check after its own selections; in the region
@@ -1385,6 +1396,9 @@ The CFG pass itself stays: dataflow legality is a different question from
 ownership checking. This fix does not depend on PIR and lands before it.
 
 ## 16. Migration Roadmap
+
+See the [working backlog](./Pluto%20Effects%20and%20Follow-up%20Plan.md#4-remaining-work-order)
+for the next PRs, the proposed Step 7 breakdown and the prime benchmark.
 
 Pluto has no users yet, so migration optimizes for the clean end state:
 
@@ -1918,15 +1932,26 @@ and at run time by `array/oob_fallback`.
   passed, so the zero divisor is a real stop, not work a failed check
   suppressed.
   The eighth slice orders a check's selections failing ones first, a
-  stopgap the split is planned to replace: an `&&` is one selection there,
-  its final side included, which §3 counts as work. So
-  `x = (((1 > 9) || Loud(2)) + ((1 > 0) && Loud(3))) > 0` calls `Loud(3)`
-  before `Loud(2)`, the reverse of source order; with `a = [1 2]`,
-  `x = (((1 > 0) && Loud(5)) + a[9]) > 0` still calls `Loud`; and with
-  `n = 0`, `x = (((1 > 0) && (7 ÷ n)) + a[9]) > 0` still stops. With the
-  split, the first calls `Loud(2)` first and the other two keep `x` without
-  calling or dividing; a read inside an `&&`'s final side is then a check of
-  the whole scope too.
+  stopgap toward §3's order: an `&&` was one selection there, its final
+  side included, which §3 counts as work, so
+  `x = (((1 > 9) || Loud(2)) + ((1 > 0) && Loud(3))) > 0` called `Loud(3)`
+  before `Loud(2)`. The ninth slice splits the `&&`: each side before its
+  final one that is a selection itself is one the check only tests, any
+  other such side's reads are the check's selections and the rest of it
+  the check's own work, and the final side stands in the `&&`'s place as
+  that work too. That statement now calls `Loud(2)` first; with
+  `a = [1 2]`, `x = (((1 > 0) && Loud(5)) + a[9]) > 0` keeps `x` without
+  calling `Loud`; and with `n = 0`, `x = (((1 > 0) && (7 ÷ n)) + a[9]) > 0`
+  keeps `x` without dividing. A read inside any of an `&&`'s sides is a
+  check of the whole scope too, and the work around it runs in source
+  order after every check: `x = ((((7 ÷ n) + a[0]) && 5) + a[9]) > 0` keeps
+  `x` without dividing, and
+  `x = (((1 > 0) && Loud(1)) + ((a[0] + Loud(2)) && Loud(3))) > 0` calls its
+  `Loud`s in source order. The ninth slice also runs an `||` that cannot
+  fail as the check's own work, where its operand spells it, so
+  `x = (((1 > 0) && Loud(3)) + ((1 > 9) || Loud(2))) > 0` calls `Loud(3)`
+  first, and `x = (Loud(1) + ((1 > 9) || Loud(2))) > 0` calls `Loud(1)`
+  first.
   Legacy lowering, which PIR is planned to replace, keeps its slices.
 - Ownership of `first` and `last` sides and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
@@ -2582,7 +2607,8 @@ divide running before a later read, which the eighth slice reorders (below).
 
 **Seventh slice, third part landed — a comparison's selections.** An `||` or
 an `&&` in a comparison's operand, below its operators, plans as a `first` or
-a `last` of its own, one of the check's selections, so the need bullet's
+a `last` of its own, one of the check's selections (an `&&` split since the
+ninth slice), so the need bullet's
 acceptance tests plan, and so do `x = (a > 9 || 4) > 3` and
 `g = (n > 9 || 4) > 3 7`:
 
@@ -2636,7 +2662,9 @@ was built, as anywhere: `x = (MkStr(1) > "a" && 5 || 7) > 0` drops the string
 `MkStr` built with `drop %t1`. The validator holds a check's selections to
 every `||` and `&&` its operands hold below their operators, in source order
 (failing ones first since the eighth slice), a `first` for an `||` and a
-`last` for an `&&`, each with one slot or the check's own, found just before
+`last` for an `&&` (since the ninth slice, the selections its sides are or
+hold), each with one slot or
+the check's own, found just before
 it, and the check to marking itself checked only for the reads outside them,
 which the eighth slice makes selections too.
 
@@ -2721,7 +2749,9 @@ fail, each in source order, and the validator holds them to that order, so
 `c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0` calls no `Loud`: its `&&`
 fails first. That order is the first bullet's stopgap: an `&&` runs whole,
 so the three statements listed there still run out of §3's order, and the
-first now calls its two `Loud`s in the reverse of master's order.
+first now calls its two `Loud`s in the reverse of master's order, until the
+ninth slice splits the `&&` and runs those `||`s as the check's work
+(below).
 
 Over the fixtures, the same 4041 statements plan as on master, in every test
 directory, and the four benchmarks' machine code is unchanged.
@@ -2740,6 +2770,88 @@ with its read in bounds, where the zero divisor still stops. Pinned by
 `ChecksFirstCmpPass`. The stop test's `read_beside_a_later_check` and
 `fallback_before_a_failed_check` stop until a value whose top is an operator
 over a condition plans, and `ranged_check_before_a_divide` until Step 7.
+
+**Ninth slice landed — a check takes its `&&`s apart.** An `&&` below a
+check's operators is no `last` of its own. Each side before its final one
+that is a selection itself, a comparison, a read or an `||`, is one of the
+check's selections, which the check only tests; any other such side holds
+the check's selections as an operand does. The final side stands in the
+`&&`'s place, its own reads, `||`s and comparisons the check's selections
+too. So the `&&`'s tests run with the check's other failing selections, and
+the rest of it as the check's own work, in source order (§3). The check
+spells the `&&` with its tested sides' outcomes:
+
+```text
+assign c
+    source
+        c = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0
+
+    execute
+        %t0 = check I64 1 > 2
+        %t1 =
+            first I64
+                %t2 = check I64 1 > 9
+            fallback
+                %t3 = eval I64 Loud(2)
+        %t4 = check I64 (%t1 + (%t0 && 1)) > 0
+
+    commit
+        c = %t4 [on-skip=keep]
+```
+
+The first bullet's three statements now run in §3's order. A side the check
+only tests is a `check`, a `first` or a checked read's `eval`, and what it
+built is released where it ran, as a `last`'s earlier side's is:
+`%t0 = check owned Str MkStr(1) > "a"` is followed by `drop %t0`. A side that
+holds selections instead, as `a[0] + Loud(2)` holds `a[0]`, runs the rest of
+itself as the check's own work, where the check's operand spells it, and
+releases there what it built, since nothing reads it:
+
+```text
+assign x
+    source
+        x = (((1 > 0) && Loud(1)) + ((a[0] + Loud(2)) && Loud(3))) > 0
+
+    execute
+        %t0 = check I64 1 > 0
+        %t1 = eval I64 a[0] [on-oob=skip]
+        %t2 = check I64 ((%t0 && Loud(1)) + ((%t1 + Loud(2)) && Loud(3))) > 0
+
+    commit
+        x = %t2 [on-skip=keep]
+```
+
+So it calls `Loud(1)`, `Loud(2)` and `Loud(3)` in source order, and with
+`n = 0`, `x = ((((7 ÷ n) + a[0]) && 5) + a[9]) > 0` keeps `x` without
+dividing. The router
+admits the statements it did: an `&&`'s final side still supplies only
+unmanaged slots, and a check with an `&&` or an `||` below its operators
+still holds no heap value, so `MkStr(x) > (x > 9 && "b")` stays legacy.
+
+An `||` that cannot fail is still one of the check's selections, its node
+just before the check's, but it runs as the check's own work, where the
+check's operand spells it, so
+`x = (((1 > 0) && Loud(3)) + ((1 > 9) || Loud(2))) > 0` still calls
+`Loud(3)` first, and `x = (Loud(1) + ((1 > 9) || Loud(2))) > 0` now calls
+`Loud(1)` first. Each selection says whether its check only tests it, as the
+walk that lists a check's selections finds it, and the validator checks that
+against one walk of the check's operands. Which selection a check takes, its
+left operand in place, is found once per check, so nothing walks a check's
+operands once per selection. The lowering finds each selection's node in an
+index of the plan's outcomes, built once per statement, instead of scanning
+the plan for it. Releasing what an eval or a check leaves over still scans
+the plan's Tested, Skipped and Unneeded drops after each one runs, as on
+master.
+
+Over the fixtures, the same statements plan as on master, and only the four
+whose check holds an `&&` below its operators plan differently:
+`logical_ops`' `NeedComparisonOperands`, `NamedSkipsWork` and the two
+`ChecksFirstCmp` blocks, whose output is unchanged. Pinned by
+`TestPlanGoldenChecksFirst` and `TestPlanRouterRejections` (`na` and `nb` do
+not plan), on hand-built plans by `pir`'s `TestValidateAccepts`,
+`TestValidateSelectionsRejects` and `TestRenderSelections`, and at run time,
+with leak checks, by `cond/logical_ops`' `ChecksFirstAndLast` to
+`ChecksFirstAndSide`.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

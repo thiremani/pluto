@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/thiremani/pluto/ast"
+	"github.com/thiremani/pluto/token"
 )
 
 // Type is the Pluto type of an outcome; pir treats a type as its name.
@@ -97,7 +98,8 @@ func (f *First) last() []Node { return f.Sides[len(f.Sides)-1] }
 // far. A side is a region as a First's, a first in place of a last. One
 // before the final is only tested, with the last's slots or one gating all;
 // in the last a gate takes, an all folds one of several into one bit. A chain
-// of && is one Last, numbered as a First.
+// of && is one Last, numbered as a First. An && below a check's operators is
+// none: the check takes its sides as selections (Check).
 type Last struct {
 	Result OutcomeID
 	Types  []Type
@@ -153,11 +155,15 @@ func sourceIndex(side []Node) int {
 // slot by slot, and each slot yields where the comparison holds for it.
 // A mapping takes the outcome as a value; where none does, it is only tested.
 //
-// Each ||, &&, or checked read in an operand, below its operators, is one of
-// the check's selections: failing checks run first in source order, then
-// non-failing || selections in source order, each only for the slots the ones
-// before it yielded, and the check's operands read their values where they
-// spell them, so a slot yields only where every one of them yielded it.
+// Each ||, comparison, or checked read in an operand, below its operators, is
+// one of the check's selections, those an && there holds in its sides
+// included. The check only tests a side before the &&'s final one that is a
+// selection itself, runs any other as its own work, whose value nothing reads,
+// and the final side stands in the &&'s place. Selections that can fail run
+// first in source order,
+// each only for the slots the ones before it yielded; an || that cannot fail
+// runs as the check's own work, where its operands spell it, as every
+// selection's value is read, so a slot yields only where every one yielded it.
 type Check struct {
 	Result     OutcomeID
 	Expr       *ast.InfixExpression
@@ -166,35 +172,60 @@ type Check struct {
 }
 
 // SelectionRef is one of an eval's or check's selections: an operand subtree
-// (an ||, an &&, or a checked read) whose value the node that binds Outcome
-// computes.
+// (an ||, a comparison, or a checked read) whose value the node that binds
+// Outcome computes. Tested says its check only tests it, reading no value of
+// it: a side before an &&'s final one.
 type SelectionRef struct {
 	Expr    ast.Expression
 	Outcome OutcomeID
+	Tested  bool
 }
 
-// CheckSelections lists the ||s, &&s, and checked reads that a comparison's
-// operands hold below their operators, in source order: a check's selections.
-// An operator is a prefix or an infix that is no comparison, no || and no &&.
-func CheckSelections(cmp *ast.InfixExpression) []ast.Expression {
-	var found []ast.Expression
+// CheckSelections lists the selections a comparison's operands hold below
+// their operators, in source order and with no outcome: a check's selections.
+// An operator is a prefix or an infix that is no comparison, no || and no &&,
+// and an && holds its sides' selections, a side before its final one that is
+// a selection itself one the check only tests.
+func CheckSelections(cmp *ast.InfixExpression) []SelectionRef {
+	var found []SelectionRef
 	for _, operand := range cmp.Operands() {
 		found = appendSelections(found, operand, true)
 	}
 	return found
 }
 
-// HasLogicalSelection reports a comparison one of whose selections is an || or
-// an &&, whose check holds only unmanaged slots until heap-valued firsts and
-// lasts plan (plan §12).
+// HasLogicalSelection reports a comparison whose operands hold an || or an &&
+// below their operators, whose check still holds no heap value (plan §12).
 func HasLogicalSelection(cmp *ast.InfixExpression) bool {
-	return slices.ContainsFunc(CheckSelections(cmp), isLogical)
+	return slices.ContainsFunc(cmp.Operands(), holdsLogical)
+}
+
+// holdsLogical reports an expression that is, or holds below its operators, an
+// || or an &&.
+func holdsLogical(expr ast.Expression) bool {
+	return isLogical(expr) || slices.ContainsFunc(operatorOperands(expr), holdsLogical)
+}
+
+// InPlace returns what stands where expr sits in a check's operands, giving
+// its value: an &&'s final side, and expr itself otherwise.
+func InPlace(expr ast.Expression) ast.Expression {
+	return ast.LastAndOperand(expr)
+}
+
+// AndSides splits an && into its final side and the sides before it, which it
+// tests; any other expression is its own final side, with none before it.
+func AndSides(expr ast.Expression) (final ast.Expression, tested []ast.Expression) {
+	if _, isAnd := ast.IsLogicalAnd(expr); !isAnd {
+		return expr, nil
+	}
+	sides := ast.LogicalSides(expr, token.SYM_COND_AND)
+	return sides[len(sides)-1], sides[:len(sides)-1]
 }
 
 // EvalSelections lists the checked reads that an eval's expression holds below
 // its operators, range literal bounds, or (when expr itself is a checked read)
-// its array and index operands, in source order.
-func EvalSelections(expr ast.Expression) []ast.Expression {
+// its array and index operands, in source order and with no outcome.
+func EvalSelections(expr ast.Expression) []SelectionRef {
 	readExpr, isReadExpr := expr.(*ast.ArrayRangeExpression)
 	if !isReadExpr {
 		return appendSelections(nil, expr, false)
@@ -203,25 +234,49 @@ func EvalSelections(expr ast.Expression) []ast.Expression {
 }
 
 // appendSelections adds the selections expr holds below its operators and
-// range literal bounds, expr itself where it is one: a checked read, and an ||
-// or an && where logical says a check holds them.
-func appendSelections(found []ast.Expression, expr ast.Expression, logical bool) []ast.Expression {
-	if isRead(expr) || logical && isLogical(expr) {
-		return append(found, expr)
+// range literal bounds, expr itself where it is one (isSelection). Where
+// logical says a check holds expr, an && holds its sides' selections, and a
+// side before its final one that is a selection itself is one the check only
+// tests.
+func appendSelections(found []SelectionRef, expr ast.Expression, logical bool) []SelectionRef {
+	if isSelection(expr, logical) {
+		return append(found, SelectionRef{Expr: expr})
 	}
-	switch e := expr.(type) {
-	case *ast.RangeLiteral:
-		for _, child := range ast.ExprChildren(e) {
-			found = appendSelections(found, child, logical)
-		}
-	case ast.Operation:
-		if !isComparison(expr) && !isLogical(expr) {
-			for _, operand := range e.Operands() {
-				found = appendSelections(found, operand, logical)
+	if final, tested := AndSides(expr); logical && tested != nil {
+		for _, side := range tested {
+			if isSelection(side, logical) {
+				found = append(found, SelectionRef{Expr: side, Tested: true})
+				continue
 			}
+			found = appendSelections(found, side, logical)
 		}
+		return appendSelections(found, final, logical)
+	}
+	for _, operand := range operatorOperands(expr) {
+		found = appendSelections(found, operand, logical)
 	}
 	return found
+}
+
+// operatorOperands returns what expr applies its operator to, a range
+// literal's bounds included, and nothing for any other expression, a
+// comparison, an || or an && among them.
+func operatorOperands(expr ast.Expression) []ast.Expression {
+	switch e := expr.(type) {
+	case *ast.RangeLiteral:
+		return ast.ExprChildren(e)
+	case ast.Operation:
+		if !isComparison(expr) && !isLogical(expr) {
+			return e.Operands()
+		}
+	}
+	return nil
+}
+
+// isSelection reports an expression that is a selection itself: a checked
+// read, and, where logical says a check holds it, an || or a comparison.
+func isSelection(expr ast.Expression, logical bool) bool {
+	return isRead(expr) || logical && (isOr(expr) || isComparison(expr))
 }
 
 // isRead reports a checked index read.
@@ -232,9 +287,14 @@ func isRead(expr ast.Expression) bool {
 
 // isLogical reports an || or an &&.
 func isLogical(expr ast.Expression) bool {
-	_, isOr := ast.IsLogicalOr(expr)
 	_, isAnd := ast.IsLogicalAnd(expr)
-	return isOr || isAnd
+	return isOr(expr) || isAnd
+}
+
+// isOr reports an ||.
+func isOr(expr ast.Expression) bool {
+	_, ok := ast.IsLogicalOr(expr)
+	return ok
 }
 
 // SelectionsOf returns the selections node reads, in execution order: an
@@ -249,11 +309,16 @@ func SelectionsOf(node Node) []SelectionRef {
 	return nil
 }
 
-// TakesSelection reports whether reader takes ownership of sel's value as its
-// own outcome: a check whose bare left operand is sel.
-func TakesSelection(reader Node, sel SelectionRef) bool {
+// TakenExpr returns the expression whose value reader takes ownership of as
+// its own outcome, from the selection that is it: a check's bare left operand,
+// in place, and nil for any other node. InPlace walks an && chain, so callers
+// find it once per reader, not once per selection.
+func TakenExpr(reader Node) ast.Expression {
 	ch, isCheck := reader.(*Check)
-	return isCheck && ch.Expr.Left == sel.Expr
+	if !isCheck {
+		return nil
+	}
+	return InPlace(ch.Expr.Left)
 }
 
 // isComparison reports a comparison, whose operands are its own check's.
@@ -430,18 +495,40 @@ func leaves(node Node) []Supplier {
 	return sups
 }
 
-// appendRegionLeaves adds those evals and checks of a region that is only
-// tested, whose node at source gives its value: every one of that node and
-// those after it, and of each node before it, a selection whose value the
-// check reads, only those it tests itself.
+// appendRegionLeaves adds those evals and checks of a region that are only
+// tested, whose node at source gives its value, or none where source is the
+// region's length: every one of that node and those after it, and of each
+// node before it, a selection, every one where its reader only tests it, and
+// otherwise, whose value its reader reads, only those it tests itself.
 func appendRegionLeaves(tested []Supplier, region []Node, source int) []Supplier {
+	_, children, _, _ := regionChildren(region)
+	only := testedSelections(children)
 	for _, node := range region[:source] {
+		if only[node] {
+			tested = append(tested, leaves(node)...)
+			continue
+		}
 		tested = appendTested(tested, node)
 	}
 	for _, node := range region[source:] {
 		tested = append(tested, leaves(node)...)
 	}
 	return tested
+}
+
+// testedSelections returns the selections of the selection tree children
+// gives whose readers only test them.
+func testedSelections(children map[Node][]Node) map[Node]bool {
+	only := make(map[Node]bool)
+	for reader, direct := range children {
+		sels := SelectionsOf(reader)
+		for j, sel := range direct {
+			if sels[j].Tested {
+				only[sel] = true
+			}
+		}
+	}
+	return only
 }
 
 // sidesOf returns the sides of a first or a last, and none for any other node.
@@ -471,9 +558,28 @@ func holds(node Node, id OutcomeID) bool {
 	return false
 }
 
-// Find returns the node of the plan that binds id, nil when none does.
-func (p *AssignPlan) Find(id OutcomeID) Node {
-	return find(p.Execute, id)
+// NodeIndex holds a plan's nodes by the outcome each binds.
+type NodeIndex map[OutcomeID]Node
+
+// Index returns the plan's nodes that bind an outcome, those inside another's
+// region included, by that outcome.
+func (p *AssignPlan) Index() NodeIndex {
+	index := make(NodeIndex)
+	index.add(p.Execute)
+	return index
+}
+
+// add adds each of nodes that binds an outcome, and each such node inside one
+// of them.
+func (index NodeIndex) add(nodes []Node) {
+	for _, node := range nodes {
+		if bound, binds := result(node); binds {
+			index[bound] = node
+		}
+		for _, nested := range nestedRegions(node) {
+			index.add(nested)
+		}
+	}
 }
 
 // find returns the node among nodes, or inside one of them, that binds id,
@@ -677,14 +783,13 @@ func (p *AssignPlan) tests() []Supplier {
 		tested = appendRegionLeaves(tested, cond, len(cond)-1)
 	}
 
-	for _, node := range p.valueRegion() {
-		tested = appendTested(tested, node)
-	}
-	return tested
+	values := p.valueRegion()
+	return appendRegionLeaves(tested, values, len(values))
 }
 
 // appendTested adds the evals and checks of node that are only tested: those
-// of every side before the final one of a last, wherever the last sits.
+// of every side before the final one of a last, wherever the last sits, and
+// those a side's region tests.
 func appendTested(tested []Supplier, node Node) []Supplier {
 	switch n := node.(type) {
 	case *Last:
@@ -701,14 +806,11 @@ func appendTested(tested []Supplier, node Node) []Supplier {
 }
 
 // appendTestedSide adds the evals and checks of a side whose value a mapping
-// takes that are only tested, as appendTested adds a node's: of the node an
-// align repeats, which passes its value on, and of each check's selection,
-// whose value the check reads.
+// takes that are only tested, as appendRegionLeaves adds a region's that gives
+// no value of its own: of the node an align repeats, which passes its value
+// on, and of each check's selection.
 func appendTestedSide(tested []Supplier, side []Node) []Supplier {
-	for _, node := range side {
-		tested = appendTested(tested, node)
-	}
-	return tested
+	return appendRegionLeaves(tested, side, len(side))
 }
 
 // Values returns the nodes whose outcomes the commit maps: those of the value
@@ -783,16 +885,21 @@ func appendRegionSelectionDrops(region []Node, read, exit *[]OutcomeRef) {
 }
 
 // appendReaderDrops records a Read drop for each owned slot of reader's direct
-// selections that reader does not take, and an Exit drop for each one that a
-// later selection of reader may fail beside, keeping reader from running. A
-// selection's own MayFail covers its subtree: only evals with selections and
-// checks read selections, and both may fail.
+// selections that reader reads and does not take, and an Exit drop for each
+// one that a later selection of reader may fail beside, keeping reader from
+// running. One reader only tests is released where it ran, as Tested lists
+// it. A selection's own MayFail covers its subtree: only evals with
+// selections and checks read selections, and both may fail.
 func appendReaderDrops(reader Node, direct []Node, read, exit *[]OutcomeRef) {
 	sels := SelectionsOf(reader)
+	takenExpr := TakenExpr(reader)
 	lastFailing := lastMayFail(direct)
 	for j, sel := range direct {
+		if sels[j].Tested {
+			continue
+		}
 		owned := ownedSlots(sel)
-		if !TakesSelection(reader, sels[j]) {
+		if sels[j].Expr != takenExpr {
 			*read = append(*read, owned...)
 		}
 		if j < lastFailing {
@@ -812,8 +919,8 @@ func lastMayFail(nodes []Node) int {
 	return -1
 }
 
-// ownedSlots returns the owned slots of a selection: an eval's, since a first
-// or a last a selection names holds no heap value.
+// ownedSlots returns the owned slots of a selection its reader reads: an
+// eval's, since a first or a check a reader reads holds no heap value.
 func ownedSlots(sel Node) []OutcomeRef {
 	ev, isEval := sel.(*Eval)
 	if !isEval {
@@ -853,6 +960,7 @@ func selectionSites(children map[Node][]Node, exitSet map[OutcomeRef]bool) map[N
 	sites := make(map[Node]selectionSite)
 	for reader, direct := range children {
 		sels := SelectionsOf(reader)
+		takenExpr := TakenExpr(reader)
 		var taken, exits []OutcomeRef
 		var rest [][]OutcomeRef
 		for j, sel := range direct {
@@ -866,7 +974,7 @@ func selectionSites(children map[Node][]Node, exitSet map[OutcomeRef]bool) map[N
 			if len(owned) == 0 {
 				continue
 			}
-			if TakesSelection(reader, sels[j]) {
+			if sels[j].Expr == takenExpr {
 				taken = append(taken, owned...)
 			} else {
 				rest = append(rest, owned)
@@ -923,15 +1031,15 @@ func (p *AssignPlan) sources(ref OutcomeRef) []source {
 
 // BuildsTogether reports a supplier whose slots come from no operator, a call
 // that builds them all at once, so it runs whole whatever its context needs:
-// an eval's expression, or a check's left operand. An operator combines each
-// slot on its own.
+// an eval's expression, or a check's left operand, in place. An operator
+// combines each slot on its own.
 func BuildsTogether(sup Supplier) bool {
 	expr := ast.Expression(nil)
 	switch n := sup.(type) {
 	case *Eval:
 		expr = n.Expr
 	case *Check:
-		expr = n.Expr.Left
+		expr = InPlace(n.Expr.Left)
 	}
 	_, isOperation := expr.(ast.Operation)
 	return !isOperation

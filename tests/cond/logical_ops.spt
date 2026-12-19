@@ -697,8 +697,8 @@ cngA = 4
 cngA = (cnN > 9 || 2) > 3  7
 "NamedGate: -cngA"
 
-# A comparison's own work runs only where the && it names yielded: the &&
-# fails, so Loud never runs and nothing divides.
+# A comparison's own work runs only where the side its && tests yielded: the
+# side fails, so Loud never runs and nothing divides.
 cnwA = 6
 cnwA = (Loud(10) ÷ (cnN > 9 && 1)) > 0
 "NamedSkipsWork: -cnwA"
@@ -1028,10 +1028,84 @@ cfM1, cfM2 = Pair(1, 2) > Pair(5, 0) && (LoudPairStr(3, 2) > cfSArr[1])
 "MixedSlotFail: -cfM1 -cfM2"
 
 # Failing-first ordering of a check's selections, without array reads: the
-# failing && runs before the non-failing ||, suppressing Loud(2) silently.
+# &&'s failing test runs before the non-failing ||, suppressing Loud(2) silently.
 cfCmp = 7
 cfCmp = (((1 > 9) || Loud(2)) + ((1 > 2) && 1)) > 0
 "ChecksFirstCmpSilent: -cfCmp"
 cfCmp2 = 7
 cfCmp2 = (((1 > 9) || Loud(3)) + ((2 > 1) && 1)) > 0
 "ChecksFirstCmpPass: -cfCmp2"
+
+# A check takes an && apart: the test runs with the check's tests and the
+# final side as the check's work, as does an || that cannot fail, so each
+# order calls Loud in source order.
+cfAnd = 7
+cfAnd = (((1 > 9) || Loud(2)) + ((1 > 0) && Loud(3))) > 0
+cfAndRev = 7
+cfAndRev = (((1 > 0) && Loud(3)) + ((1 > 9) || Loud(2))) > 0
+"ChecksFirstAndLast: -cfAnd -cfAndRev"
+
+# The final side runs in source order with the check's other work.
+cfAndWork = 7
+cfAndWork = (Loud(8) + ((1 > 0) && Loud(9))) > 0
+"ChecksFirstAndWork: -cfAndWork"
+
+# A read after the && fails the check before its final side runs: the OOB
+# read keeps 7 without calling Loud or dividing by zero.
+cfAndOob = 7
+cfAndOob = (((1 > 0) && Loud(5)) + cfD[9]) > 0
+cfAndDiv = 7
+cfAndDiv = (((1 > 0) && (7 ÷ cfN)) + cfD[9]) > 0
+"ChecksFirstAndSkip: -cfAndOob -cfAndDiv"
+
+# An && whose final side is a comparison: the comparison is a check of the
+# scope, so it runs before the work beside it and, failing, skips that work.
+cfAndCmpFail = 8
+cfAndCmpFail = (Loud(11) + ((1 > 0) && (Loud(12) > 50))) > 0
+cfAndCmpPass = 9
+cfAndCmpPass = (Loud(13) + ((1 > 0) && (Loud(14) > 1))) > 0
+"ChecksFirstAndCmp: -cfAndCmpFail -cfAndCmpPass"
+
+# A one-slot final side stands in for an && of two slots, feeding the slot
+# whose test passed.
+cfAndW1, cfAndW2 = 9, 9
+cfAndW1, cfAndW2 = (((Pair(1, 2) > Pair(0, 5)) && 7) + Pair(10, 20)) > Pair(0, 0)
+"ChecksFirstAndWidths: -cfAndW1 -cfAndW2"
+
+# A heap test the check takes from an && is freed where it ran, whether it
+# passes, fails or is a read (leak-checked).
+cfAndStr = 9
+cfAndStr = ((MkStr(1) > "a" && Loud(6)) + 1) > 0
+cfAndStrFail = 9
+cfAndStrFail = ((MkStr(1) > "z" && Loud(7)) + 1) > 0
+cfAndStrRead = 9
+cfAndStrRead = ((cfStrs[1] && Loud(10)) + 1) > 0
+"ChecksFirstAndHeapTest: -cfAndStr -cfAndStrFail -cfAndStrRead"
+
+# A side before an &&'s final one may be work over a read, not a read itself.
+cfAndSum = 9
+cfAndSum = (((cfArr[0] + 1) && Loud(15)) + cfArr[1]) > 0
+"ChecksFirstAndSum: -cfAndSum"
+
+# Such a side's reads are the check's selections, and the rest of it runs as
+# the check's own work, in source order, freeing what it built (leak-checked).
+cfAndOrder = 9
+cfAndOrder = (((1 > 0) && Loud(16)) + ((LoudStr(17) ⊕ cfStrs[1]) && Loud(18))) > 0
+"ChecksFirstAndOrder: -cfAndOrder"
+
+# One of two slots runs such a side, past the test that fails the other, and
+# frees what that slot built (leak-checked).
+cfAndPairX, cfAndPairY = 9, 9
+cfAndPairX, cfAndPairY = (((Pair(1, 2) > Pair(0, 5)) && (PairStr(1, 2) ⊕ cfStrs[1]) && Pair(3, 4)) + Pair(10, 20)) > Pair(0, 0)
+"ChecksFirstAndPairSide: -cfAndPairX -cfAndPairY"
+
+# Such sides of one slot, before the final side of an && of two slots, run
+# once each, in source order.
+cfAndWorkW1, cfAndWorkW2 = 9, 9
+cfAndWorkW1, cfAndWorkW2 = (((cfArr[0] + Loud(19)) && (cfArr[1] + Loud(20)) && Pair(3, 4)) + Pair(10, 20)) > Pair(0, 0)
+"ChecksFirstAndWorkWidths: -cfAndWorkW1 -cfAndWorkW2"
+
+# A check that takes an && apart inside an ||'s side frees the heap test it
+# ran there too (leak-checked).
+cfAndSide = (((MkStr(1) > "a" && 5) + 1) > 0) || 7
+"ChecksFirstAndSide: -cfAndSide"

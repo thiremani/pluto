@@ -556,10 +556,16 @@ later checks and other work don't run. An out-of-bounds read is a condition
 wherever one is tested, and where PIR plans its statement it is a check that
 runs first, so `x = Loud(1) + arr[oob]` calls no `Loud`. Elsewhere, as in a
 value whose top is an operator over a condition, it is tested where it is
-read. An `&&` runs whole among the checks, its final side included, so
-`(((1 > 0) && Loud(5)) + arr[oob]) > 0` calls `Loud`. An `||` runs
+read. An `&&` in a planned comparison's operands splits: the checks in the
+sides before its final one are checks of the comparison, and the rest of it
+is work, so `(((1 > 0) && Loud(5)) + arr[oob]) > 0` calls no `Loud`, and
+`(((1 > 0) && Loud(1)) + ((arr[0] + Loud(2)) && Loud(3))) > 0` calls its
+`Loud`s in source order. An `||` runs
 where it stands among the checks, so `((1 > 9) || Loud(2)) + (1 > 2)` calls
-`Loud`. A comparison with no range runs before the loop of a ranged check beside
+`Loud`, and one that cannot fail runs as a planned comparison's other work,
+in source order, so `(Loud(1) + ((1 > 9) || Loud(2))) > 0` calls `Loud(1)`
+first. A
+comparison with no range runs before the loop of a ranged check beside
 it. A zero divisor stops the program unless a check of its own scope and slot has
 failed by then, so `(arr[oob] + 1) + ((7 ÷ n) > 0)` stops. PIR Step 6 makes
 non-ranged statements and prints check first, and ranged statements and
