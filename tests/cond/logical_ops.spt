@@ -1066,6 +1066,12 @@ cfAndCmpPass = 9
 cfAndCmpPass = (Loud(13) + ((1 > 0) && (Loud(14) > 1))) > 0
 "ChecksFirstAndCmp: -cfAndCmpFail -cfAndCmpPass"
 
+# An && whose final side is an || that cannot fail: the || stands in the &&'s
+# place, its value read, and only the side before it is tested.
+cfAndFinalOr = 7
+cfAndFinalOr = (((1 > 0) && ((1 > 9) || 5)) + 1) > 0
+"ChecksFirstAndFinalOr: -cfAndFinalOr"
+
 # A one-slot final side stands in for an && of two slots, feeding the slot
 # whose test passed.
 cfAndW1, cfAndW2 = 9, 9
