@@ -189,7 +189,7 @@ type SelectionRef struct {
 func CheckSelections(cmp *ast.InfixExpression) []SelectionRef {
 	var found []SelectionRef
 	for _, operand := range cmp.Operands() {
-		found = appendSelections(found, operand, true)
+		found = appendSelections(found, operand, true, false)
 	}
 	return found
 }
@@ -228,32 +228,29 @@ func AndSides(expr ast.Expression) (final ast.Expression, tested []ast.Expressio
 func EvalSelections(expr ast.Expression) []SelectionRef {
 	readExpr, isReadExpr := expr.(*ast.ArrayRangeExpression)
 	if !isReadExpr {
-		return appendSelections(nil, expr, false)
+		return appendSelections(nil, expr, false, false)
 	}
-	return appendSelections(appendSelections(nil, readExpr.Array, false), readExpr.Range, false)
+	found := appendSelections(nil, readExpr.Array, false, false)
+	return appendSelections(found, readExpr.Range, false, false)
 }
 
 // appendSelections adds the selections expr holds below its operators and
 // range literal bounds, expr itself where it is one (isSelection). Where
-// logical says a check holds expr, an && holds its sides' selections, and a
-// side before its final one that is a selection itself is one the check only
-// tests.
-func appendSelections(found []SelectionRef, expr ast.Expression, logical bool) []SelectionRef {
+// logical says a check holds expr, an && holds its sides' selections, and
+// tested says expr is a side before an &&'s final one, which the check only
+// tests where it is a selection itself.
+func appendSelections(found []SelectionRef, expr ast.Expression, logical, tested bool) []SelectionRef {
 	if isSelection(expr, logical) {
-		return append(found, SelectionRef{Expr: expr})
+		return append(found, SelectionRef{Expr: expr, Tested: tested})
 	}
-	if final, tested := AndSides(expr); logical && tested != nil {
-		for _, side := range tested {
-			if isSelection(side, logical) {
-				found = append(found, SelectionRef{Expr: side, Tested: true})
-				continue
-			}
-			found = appendSelections(found, side, logical)
+	if final, sides := AndSides(expr); logical && sides != nil {
+		for _, side := range sides {
+			found = appendSelections(found, side, logical, true)
 		}
-		return appendSelections(found, final, logical)
+		return appendSelections(found, final, logical, false)
 	}
 	for _, operand := range operatorOperands(expr) {
-		found = appendSelections(found, operand, logical)
+		found = appendSelections(found, operand, logical, false)
 	}
 	return found
 }
