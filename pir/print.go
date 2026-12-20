@@ -16,17 +16,18 @@ import (
 func (p *AssignPlan) Render(expanded bool) string {
 	var b strings.Builder
 	writeHead(&b, p.Head)
-	var exitSet map[OutcomeRef]bool
+	index := p.Index()
+	var drops ReleaseIndex
 	if expanded {
-		exitSet = outcomeRefSet(p.Exit)
+		drops = p.ReleaseIndex()
 	}
-	p.writeNodes(&b, executeIndent, p.Execute, resolvedBySkip, expanded, exitSet)
+	p.writeNodes(&b, executeIndent, p.Execute, resolvedBySkip, expanded, index, drops)
 
 	b.WriteString("\n    commit\n")
 	for _, m := range p.Commit {
-		fmt.Fprintf(&b, "        %s = %s", targetString(m.Target), p.refString(m.Outcome))
+		fmt.Fprintf(&b, "        %s = %s", targetString(m.Target), refString(index, m.Outcome))
 		if expanded {
-			b.WriteString(p.transfersString(m))
+			b.WriteString(p.transfersString(m, index))
 		}
 		if m.OnSkip != NoSkipPolicy {
 			fmt.Fprintf(&b, " [on-skip=%s]", m.OnSkip)
@@ -34,7 +35,7 @@ func (p *AssignPlan) Render(expanded bool) string {
 		b.WriteString("\n")
 	}
 	if expanded {
-		p.writeReleaseBlock(&b)
+		p.writeReleaseBlock(&b, index)
 	}
 
 	return placed(b.String(), p.Func)
@@ -92,23 +93,23 @@ const (
 )
 
 // writeNodes writes a region's nodes at indent; by is what resolves a failure
-// in the region. In expanded mode, each inline drop prints right after the
-// node where it runs (plan §12), and exitSet holds p's Exit drops. An align
+// in the region, and index holds p's nodes. In expanded mode, each inline drop
+// in drops prints right after the node where it runs (plan §12). An align
 // and an all build nothing, so they print no ownership word, and an all
 // prints no type, having no value.
-func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool, exitSet map[OutcomeRef]bool) {
+func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool, index NodeIndex, drops ReleaseIndex) {
 	var children map[Node][]Node
 	var sites map[Node]selectionSite
 	if expanded {
 		_, children, _, _ = regionChildren(nodes)
-		sites = selectionSites(children, exitSet)
+		sites = selectionSites(children, drops.Exit)
 	}
 	for _, node := range nodes {
 		switch n := node.(type) {
 		case *Eval:
 			writeEval(b, indent, n, by, expanded)
 		case *First, *Last:
-			p.writeSelection(b, indent, selectionOf(n), by, expanded, exitSet)
+			p.writeSelection(b, indent, selectionOf(n), by, expanded, index, drops)
 		case *Check:
 			fmt.Fprintf(b, "%s%s\n", indent, outcomeLine(n.Result, "check", n.Slots, spelledOperand(n.Expr, n.Selections), false, by, expanded))
 		case *Align:
@@ -117,10 +118,10 @@ func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node,
 			fmt.Fprintf(b, "%s%%t%d = all %%t%d\n", indent, n.Result, n.Source)
 		case *Gate:
 			fmt.Fprintf(b, "%sgate %%t%d\n", indent, n.Cond)
-			p.writeNodes(b, indent+level, n.Body, by, expanded, exitSet)
+			p.writeNodes(b, indent+level, n.Body, by, expanded, index, drops)
 		}
 		if expanded {
-			p.writeNodeDrops(b, indent, node, children, sites, by)
+			writeNodeDrops(b, indent, node, children, sites, by, index, drops)
 		}
 	}
 }
@@ -132,32 +133,25 @@ func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node,
 // innermost first, then, where node may fail, for each reader its failure
 // keeps from running, innermost first, the failure-exit drops of the earlier
 // owned selections that reader leaves unread.
-func (p *AssignPlan) writeNodeDrops(b *strings.Builder, indent string, node Node, children map[Node][]Node, sites map[Node]selectionSite, by resolver) {
+func writeNodeDrops(b *strings.Builder, indent string, node Node, children map[Node][]Node, sites map[Node]selectionSite, by resolver, index NodeIndex, drops ReleaseIndex) {
 	id, binds := result(node)
 	if !binds {
 		return
 	}
 	direct := children[node]
-	for _, ref := range p.Skipped {
-		if ref.Outcome == id {
-			fmt.Fprintf(b, "%sdrop %s [on-%s]\n", indent, p.refString(ref), by)
-		}
+	for _, slot := range drops.Skipped[id] {
+		fmt.Fprintf(b, "%sdrop %s [on-%s]\n", indent, refString(index, OutcomeRef{Outcome: id, Slot: slot}), by)
 	}
-	for _, ref := range p.Unneeded {
-		if ref.Outcome == id {
-			fmt.Fprintf(b, "%sdrop %s [unneeded]\n", indent, p.refString(ref))
-		}
+	for _, slot := range drops.Unneeded[id] {
+		fmt.Fprintf(b, "%sdrop %s [unneeded]\n", indent, refString(index, OutcomeRef{Outcome: id, Slot: slot}))
 	}
-	for _, ref := range p.Tested {
-		if ref.Outcome == id {
-			fmt.Fprintf(b, "%sdrop %s\n", indent, p.refString(ref))
-		}
+	for _, slot := range drops.Tested[id] {
+		fmt.Fprintf(b, "%sdrop %s\n", indent, refString(index, OutcomeRef{Outcome: id, Slot: slot}))
 	}
 	for k := len(direct) - 1; k >= 0; k-- {
-		selID, _ := result(direct[k])
-		for _, ref := range p.Read {
-			if ref.Outcome == selID {
-				fmt.Fprintf(b, "%sdrop %s\n", indent, p.refString(ref))
+		for _, ref := range ownedSlots(direct[k]) {
+			if drops.Read[ref] {
+				fmt.Fprintf(b, "%sdrop %s\n", indent, refString(index, ref))
 			}
 		}
 	}
@@ -166,7 +160,7 @@ func (p *AssignPlan) writeNodeDrops(b *strings.Builder, indent string, node Node
 	}
 	for site, isSelection := sites[node]; isSelection; site, isSelection = sites[site.reader] {
 		for _, ref := range site.exits {
-			fmt.Fprintf(b, "%sdrop %s [on-%s]\n", indent, p.refString(ref), by)
+			fmt.Fprintf(b, "%sdrop %s [on-%s]\n", indent, refString(index, ref), by)
 		}
 	}
 }
@@ -275,7 +269,7 @@ func (sel selection) sideResolver(i int, by resolver) resolver {
 // every side after the first. A selection that binds no outcome prints its head where the
 // outcome line would have gone, so its sides stay one level in from it. by is
 // what resolves a failure of the selection.
-func (p *AssignPlan) writeSelection(b *strings.Builder, indent string, sel selection, by resolver, expanded bool, exitSet map[OutcomeRef]bool) {
+func (p *AssignPlan) writeSelection(b *strings.Builder, indent string, sel selection, by resolver, expanded bool, index NodeIndex, drops ReleaseIndex) {
 	head := indent
 	if sel.id != NoOutcome {
 		fmt.Fprintf(b, "%s%%t%d =\n", indent, sel.id)
@@ -287,7 +281,7 @@ func (p *AssignPlan) writeSelection(b *strings.Builder, indent string, sel selec
 		if i > 0 {
 			fmt.Fprintf(b, "%s%s\n", head, sel.clause)
 		}
-		p.writeNodes(b, head+level, side, sel.sideResolver(i, by), expanded, exitSet)
+		p.writeNodes(b, head+level, side, sel.sideResolver(i, by), expanded, index, drops)
 	}
 }
 
@@ -447,10 +441,10 @@ func outcomeString(ev *Eval, i int) string {
 	return fmt.Sprintf("%%t%d", ev.Result)
 }
 
-// refString names what ref refers to: a slot of any node of the plan, with a
-// slot selector where the node's outcome has several.
-func (p *AssignPlan) refString(ref OutcomeRef) string {
-	if SlotCount(find(p.Execute, ref.Outcome)) > 1 {
+// refString names what ref refers to: a slot of the node index holds for its
+// outcome, with a slot selector where that outcome has several.
+func refString(index NodeIndex, ref OutcomeRef) string {
+	if SlotCount(index[ref.Outcome]) > 1 {
 		return fmt.Sprintf("%%t%d#%d", ref.Outcome, ref.Slot)
 	}
 	return fmt.Sprintf("%%t%d", ref.Outcome)
@@ -459,7 +453,7 @@ func (p *AssignPlan) refString(ref OutcomeRef) string {
 // transfersString spells how a mapping's target acquires its value: one word
 // where every eval that can supply it agrees, nothing for a plain store, and
 // otherwise a word for each, beside the eval it applies to.
-func (p *AssignPlan) transfersString(m Mapping) string {
+func (p *AssignPlan) transfersString(m Mapping, index NodeIndex) string {
 	if len(slices.Compact(slices.Clone(m.Transfers))) == 1 {
 		if m.Transfers[0] == Store {
 			return ""
@@ -469,7 +463,7 @@ func (p *AssignPlan) transfersString(m Mapping) string {
 
 	var b strings.Builder
 	for i, src := range p.sources(m.Outcome) {
-		fmt.Fprintf(&b, " [%s %s]", m.Transfers[i], p.refString(src.ref))
+		fmt.Fprintf(&b, " [%s %s]", m.Transfers[i], refString(index, src.ref))
 	}
 	return b.String()
 }
@@ -495,13 +489,13 @@ func (policy SkipPolicy) String() string {
 
 // writeReleaseBlock writes the commit-decided releases after commit (plan §12):
 // discarded owned outcomes and replaced targets' old values.
-func (p *AssignPlan) writeReleaseBlock(b *strings.Builder) {
+func (p *AssignPlan) writeReleaseBlock(b *strings.Builder, index NodeIndex) {
 	if len(p.Discarded) == 0 && len(p.Replaced) == 0 {
 		return
 	}
 	b.WriteString("\n    release\n")
 	for _, ref := range p.Discarded {
-		fmt.Fprintf(b, "        drop %s\n", p.refString(ref))
+		fmt.Fprintf(b, "        drop %s\n", refString(index, ref))
 	}
 	for _, name := range p.Replaced {
 		fmt.Fprintf(b, "        drop %s [old]\n", name)

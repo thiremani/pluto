@@ -566,22 +566,6 @@ func (index NodeIndex) add(nodes []Node) {
 	}
 }
 
-// find returns the node among nodes, or inside one of them, that binds id,
-// nil when none does.
-func find(nodes []Node, id OutcomeID) Node {
-	for _, node := range nodes {
-		if bound, binds := result(node); binds && bound == id {
-			return node
-		}
-		for _, nested := range nestedRegions(node) {
-			if found := find(nested, id); found != nil {
-				return found
-			}
-		}
-	}
-	return nil
-}
-
 // nestedRegions returns the regions inside node: a gate's body, or a first's
 // or a last's sides.
 func nestedRegions(node Node) [][]Node {
