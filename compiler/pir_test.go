@@ -3574,18 +3574,22 @@ x`)
 	require.Contains(t, irBlock(ir, "sel_if"), "add i64 3, %")
 }
 
-// BenchmarkCompileReadChain compiles `x = (a[0] + … + a[0]) > 0` and its
-// string twin for growing chains, to show how compile time and allocations
-// grow with the reads.
+// BenchmarkCompileReadChain compiles `x = (a[0] + … + a[0]) > 0`, its string
+// twin, `x = (a[0] > "a" && … && a[0])`, whose && tests every string it reads
+// but the last, and `_ = (a[0] > "a" || … || a[0])`, which discards every
+// string it reads, for growing chains, to show how compile time and
+// allocations grow with the reads.
 func BenchmarkCompileReadChain(b *testing.B) {
-	chains := []struct{ name, setup, op, bound string }{
-		{"I64", "a = [1 2]\nx = 7\n", " + ", "0"},
-		{"Str", "a = [\"p\" \"q\"]\nx = \"z\"\n", " ⊕ ", `"a"`},
+	chains := []struct{ name, setup, target, op, tail string }{
+		{"I64", "a = [1 2]\nx = 7\n", "x", " + ", " > 0"},
+		{"Str", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", " ⊕ ", ` > "a"`},
+		{"And", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", ` > "a" && `, ""},
+		{"Or", "a = [\"p\" \"q\"]\nx = \"z\"\n", "_", ` > "a" || `, ""},
 	}
 	for _, chain := range chains {
 		for _, n := range []int{1024, 2048, 4096, 8192} {
 			reads := strings.Repeat("a[0]"+chain.op, n-1) + "a[0]"
-			script := chain.setup + "x = (" + reads + ") > " + chain.bound + "\nx"
+			script := chain.setup + chain.target + " = (" + reads + ")" + chain.tail + "\nx"
 			b.Run(fmt.Sprintf("%s/%d", chain.name, n), func(b *testing.B) {
 				b.ReportAllocs()
 				for range b.N {
@@ -3596,10 +3600,36 @@ func BenchmarkCompileReadChain(b *testing.B) {
 	}
 }
 
+// BenchmarkRenderReadChain prints the expanded plans of the && and || chains
+// BenchmarkCompileReadChain compiles, which print a drop for each side, to show
+// how printing time grows with the sides. The I64 chain prints no drops, and
+// the Str chain prints, after each read, the exit drops of every read before
+// it, so its output alone grows quadratically.
+func BenchmarkRenderReadChain(b *testing.B) {
+	chains := []struct{ name, setup, target, op string }{
+		{"And", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", ` > "a" && `},
+		{"Or", "a = [\"p\" \"q\"]\nx = \"z\"\n", "_", ` > "a" || `},
+	}
+	for _, chain := range chains {
+		for _, n := range []int{1024, 2048, 4096, 8192} {
+			reads := strings.Repeat("a[0]"+chain.op, n-1) + "a[0]"
+			plans := assignPlans(compileBenchScript(b, chain.setup+chain.target+" = ("+reads+")\nx")[0])
+			plan := plans[len(plans)-1]
+			b.Run(fmt.Sprintf("%s/%d", chain.name, n), func(b *testing.B) {
+				b.ReportAllocs()
+				for range b.N {
+					plan.Render(true)
+				}
+			})
+		}
+	}
+}
+
 // compileBenchScript runs the full script pipeline on script, as compileScript
-// does with no code. Disposing the context leaves the compilers' builders, so
-// it disposes them too.
-func compileBenchScript(b *testing.B, script string) {
+// does with no code, and returns the plans it recorded, which hold no LLVM
+// values and so outlive its context. Disposing the context leaves the
+// compilers' builders, so it disposes them too.
+func compileBenchScript(b *testing.B, script string) [][]pir.Plan {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
 
@@ -3613,6 +3643,7 @@ func compileBenchScript(b *testing.B, script string) {
 	sc := NewScriptCompiler(ctx, "readChain", program, cc)
 	defer sc.Compiler.builder.Dispose()
 	require.Empty(b, sc.Compile())
+	return sc.Compiler.Plans
 }
 
 // For `cell = mat[i][j]` over `[[Str]]`, an OOB outer index allocates and frees
