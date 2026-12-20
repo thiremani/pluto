@@ -512,6 +512,18 @@ func LogicalSides(expr Expression, op string) []Expression {
 	return sides
 }
 
+// LastAndOperand returns the last operand of expr's && chain, however it is
+// grouped: expr itself unless it is an &&, whose right side ends the chain.
+func LastAndOperand(expr Expression) Expression {
+	for {
+		and, ok := IsLogicalAnd(expr)
+		if !ok {
+			return expr
+		}
+		expr = and.Right
+	}
+}
+
 func (ie *InfixExpression) expressionNode()        {}
 func (ie *InfixExpression) Tok() token.Token       { return ie.Token }
 func (ie *InfixExpression) Op() string             { return ie.Operator }

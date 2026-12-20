@@ -729,6 +729,29 @@ func checkSelectionTestedPlan() *AssignPlan {
 	}
 }
 
+// checkAndPlan is `x = ((1 > 9 || Loud(2)) + (MkStr(1) > "a" && Loud(3))) >
+// 0`, before elaboration: the check takes the && apart, only testing the heap
+// string its comparison builds, and its final side stands in its place, work
+// the check runs after the ||.
+func checkAndPlan() *AssignPlan {
+	i64, str := testType("I64"), testType("Str")
+	or := logicalOr(greater(intLit(1), intLit(9)), call("Loud", intLit(2)))
+	tested := greater(call("MkStr", intLit(1)), strLit("a"))
+	and := logicalAnd(tested, call("Loud", intLit(3)))
+	return &AssignPlan{
+		Head: Head{Label: "assign x", Source: `x = ((1 > 9 || Loud(2)) + (MkStr(1) > "a" && Loud(3))) > 0`},
+		Execute: []Node{
+			&Check{Result: 0, Expr: tested, Slots: []Slot{ownedSlot(str)}},
+			&First{Result: 1, Types: []Type{i64}, Sides: [][]Node{
+				{&Check{Result: 2, Expr: or.Left.(*ast.InfixExpression), Slots: i64Slots(1)}},
+				{&Eval{Result: 3, Expr: or.Right, Slots: i64Slots(1)}},
+			}},
+			&Check{Result: 4, Expr: greater(plus(or, and), intLit(0)), Slots: i64Slots(1), Selections: []SelectionRef{{Expr: tested, Outcome: 0, Tested: true}, {Expr: or, Outcome: 1}}},
+		},
+		Commit: []Mapping{{Target: local("x", i64), Outcome: OutcomeRef{Outcome: 4}, OnSkip: KeepOnSkip}},
+	}
+}
+
 // deepLastCheckPlan is `s = n > 0 && (MkStr(a) > "a" && h || sarr[8] > "b")`,
 // before elaboration: a check only tested inside a last nested inside a first
 // inside another last.
@@ -897,6 +920,8 @@ func TestValidateAccepts(t *testing.T) {
 	Elaborate(checkSelection)
 	checkSelectionGate := checkSelectionGatePlan()
 	Elaborate(checkSelectionGate)
+	checkAnd := checkAndPlan()
+	Elaborate(checkAnd)
 	checkedConcat := checkedConcatFallbackPlan()
 	Elaborate(checkedConcat)
 	twoReadCheck := twoReadCheckFallbackPlan()
@@ -919,6 +944,7 @@ func TestValidateAccepts(t *testing.T) {
 		"gate list with all":          gateList,
 		"selection in a last's side":  checkSelection,
 		"gated check with selection":  checkSelectionGate,
+		"check taking an && apart":    checkAnd,
 		"checked concat + fallback":   checkedConcat,
 		"two-read check + fallback":   twoReadCheck,
 		"eval with two checked reads": divideTwoReads,
@@ -2835,10 +2861,11 @@ func TestRenderSlots(t *testing.T) {
 	}
 }
 
-// Plan §4, §14: a check finds each of its selections just before it, a first
-// or a last binding the outcome it names, for each || and && its operands
-// hold below their operators, in source order; each supplies unmanaged slots,
-// one or the check's count, and the check holds no heap value.
+// Plan §4, §14: a check finds each of its selections just before it, a first,
+// a check or a checked eval binding the outcome it names, for each ||,
+// comparison and checked read that its operands hold below their operators,
+// an &&'s sides included; each it reads supplies unmanaged slots, one or the
+// check's count, and the check holds no heap value.
 func TestValidateSelectionsRejects(t *testing.T) {
 	i64, str := testType("I64"), testType("Str")
 	cases := []struct {
@@ -2851,7 +2878,7 @@ func TestValidateSelectionsRejects(t *testing.T) {
 			"check %t3 has 1 selections, and 0 nodes precede it"},
 		{"SelectionIsAnEval", checkSelectionGatePlan, func(p *AssignPlan) {
 			p.Execute[0] = &Eval{Result: 0, Expr: intLit(4), Slots: i64Slots(1)}
-		}, "check %t3 names %t0, and the node in its place is *pir.Eval, no first, last, or checked eval"},
+		}, "check %t3 names %t0, and the node in its place is *pir.Eval, no first, check, or checked eval"},
 		{"SelectionOfAnotherOutcome", checkSelectionPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[1][1].(*Check).Selections[0].Outcome = 3
 		}, "check %t6 names %t3, and the first in its place binds %t2"},
@@ -2870,29 +2897,30 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		{"SelectionOfAnotherOperand", checkSelectionPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[1][1].(*Check).Selections[0].Expr = greater(tuple("Pair", 1, 2), tuple("Pair", 0, 5))
 		}, "check %t6 names %t2 for (Pair(1, 2) > Pair(0, 5)), which its operands do not hold below their operators"},
-		{"FirstSelectionForAnAnd", checkSelectionGatePlan, func(p *AssignPlan) {
-			and := logicalAnd(greater(ident("a"), intLit(9)), intLit(4))
-			ch := p.Execute[1].(*Check)
-			ch.Expr, ch.Selections[0].Expr = greater(and, intLit(3)), and
-		}, "check %t3 names first %t0 for ((a > 9) && 4)"},
-		{"EvalSelectionForAnAnd", checkSelectionGatePlan, func(p *AssignPlan) {
-			and := logicalAnd(greater(ident("a"), intLit(9)), intLit(4))
-			ch := p.Execute[1].(*Check)
-			ch.Result, ch.Expr, ch.Selections = 1, greater(and, intLit(3)), []SelectionRef{{Expr: and, Outcome: 0}}
-			p.Execute = []Node{
-				&Eval{Result: 0, Expr: read("arr", 0), Slots: i64Slots(1), Checked: true},
-				ch,
-				&Gate{Cond: 1, Body: []Node{&Eval{Result: 2, Expr: intLit(7), Slots: i64Slots(1)}}},
-			}
-			p.Commit[0].Outcome.Outcome = 2
-		}, "check %t1 names eval %t0 for ((a > 9) && 4)"},
+		{"EvalSelectionForAComparison", checkAndPlan, func(p *AssignPlan) {
+			p.Execute[0] = &Eval{Result: 0, Expr: p.Execute[0].(*Check).Expr, Slots: []Slot{ownedSlot(str)}}
+		}, "check %t4 names %t0, and the node in its place is *pir.Eval, no first, check, or checked eval"},
+		{"CheckSelectionForAnOr", checkAndPlan, func(p *AssignPlan) {
+			ch := p.Execute[2].(*Check)
+			ch.Selections[0].Expr, ch.Selections[1].Expr = ch.Selections[1].Expr, ch.Selections[0].Expr
+			ch.Selections[0].Tested, ch.Selections[1].Tested = false, true
+		}, `check %t4 names check %t0 for ((1 > 9) || Loud(2))`},
+		{"CheckOfAnotherComparison", checkAndPlan, func(p *AssignPlan) {
+			p.Execute[0].(*Check).Expr = greater(call("MkStr", intLit(2)), strLit("a"))
+		}, `check %t4 binds %t0 to (MkStr(1) > "a"), where check %t0 evaluates (MkStr(2) > "a")`},
+		{"TestedSideUnmarked", checkAndPlan, func(p *AssignPlan) {
+			p.Execute[2].(*Check).Selections[0].Tested = false
+		}, `check %t4 only tests %t0, (MkStr(1) > "a"), which does not say so`},
+		{"EvalMarksItsRead", divideTwoReadsPlan, func(p *AssignPlan) {
+			p.Execute[2].(*Eval).Selections[0].Tested = true
+		}, "eval %t2 says it only tests %t0, a[i], no side before an &&'s final one"},
 		{"MapsASelection", checkSelectionTestedPlan, func(p *AssignPlan) {
 			p.Commit[0].Outcome.Outcome = 0
 		}, "commit references unknown outcome %t0"},
 		{"SelectionUnderAComparison", checkSelectionGatePlan, func(p *AssignPlan) {
 			or := p.Execute[1].(*Check).Selections[0].Expr
 			p.Execute[1].(*Check).Expr = greater(plus(greater(ident("b"), or), intLit(1)), intLit(3))
-		}, "check %t3 has 1 selections, and its operands hold 0 selections below their operators"},
+		}, "check %t3 names %t0 for ((a > 9) || 4), which its operands do not hold below their operators"},
 		{"SelectionOfAnotherCount", checkSelectionPlan, func(p *AssignPlan) {
 			f := lastAt(p, 0).Sides[1][0].(*First)
 			f.Types = []Type{i64, i64, i64}
@@ -2901,7 +2929,11 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		}, "check %t6 names %t2 of 3 slots, and has 2"},
 		{"CheckWithSelectionHoldsHeap", checkSelectionGatePlan, func(p *AssignPlan) {
 			p.Execute[1].(*Check).Slots = []Slot{ownedSlot(str)}
-		}, "check %t3 has a selection and its slot 0 is not unmanaged"},
+		}, "check %t3 holds an || or an && and its slot 0 is not unmanaged"},
+		{"CheckWithAndHoldsHeap", checkPlan, func(p *AssignPlan) {
+			ch := p.Execute[0].(*Check)
+			ch.Expr = greater(ch.Expr.Left, logicalAnd(plus(ident("n"), intLit(1)), ch.Expr.Right))
+		}, "check %t0 holds an || or an && and its slot 0 is not unmanaged"},
 		{"SwappedTwoReadsInEval", divideTwoReadsPlan, func(p *AssignPlan) {
 			ev := p.Execute[2].(*Eval)
 			ev.Selections[0].Outcome, ev.Selections[1].Outcome = 1, 0
@@ -3080,6 +3112,29 @@ func TestRenderSelections(t *testing.T) {
 `
 	if got := checkSelectionTested.Render(true); got != want {
 		t.Fatalf("render mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+
+	checkAnd := checkAndPlan()
+	Elaborate(checkAnd)
+	want = `assign x
+    source
+        x = ((1 > 9 || Loud(2)) + (MkStr(1) > "a" && Loud(3))) > 0
+
+    execute
+        %t0 = check owned Str MkStr(1) > "a"
+        drop %t0
+        %t1 =
+            first I64
+                %t2 = check I64 1 > 9
+            fallback
+                %t3 = eval I64 Loud(2)
+        %t4 = check I64 (%t1 + (%t0 && Loud(3))) > 0
+
+    commit
+        x = %t4 [on-skip=keep]
+`
+	if got := checkAnd.Render(true); got != want {
+		t.Fatalf("check taking an && apart mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }
 
