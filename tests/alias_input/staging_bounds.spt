@@ -13,3 +13,55 @@ c, cs = ShrinkShared(b)
 d = [10 20 30 40 50 60 70 80]
 d = Shrink(d, d[(0:8) + 0])
 "Script:", d
+
+# Where the loop runs does not change the result (#113). A selection that
+# reads one of its call's destinations, by name, through an expression or in
+# a string's marker, keeps the loop at the caller, which reads the current
+# value on every iteration, as the computed index above does.
+e = [10 20 30 40 50 60 70 80]
+e = Shrink(e, e[0:8])
+"Selection:", e
+i = 0:8
+f = [10 20 30 40 50 60 70 80]
+f = Shrink(f, f[i])
+"NamedRange:", f
+g = [10 20 30 40 50 60 70 80]
+g = Shrink(g, g[0:8] + 0)
+"Operand:", g
+h = [10 20]
+h = Shrink(h, (h ⊕ [100])[0:3])
+"Expression:", h
+k = [10 20]
+k = Shrink(k, (k ⊕ [100])[(0:3) + 0])
+"ExpressionIndex:", k
+w = "x" ⊕ ""
+w, ws = ConcatAfter(w, Twin("-w")[0:2])
+"Marker:", w, ws
+
+# The same holds under a gate, and in a function body whose own output is
+# the destination.
+u = [10 20 30 40 50 60 70 80]
+u = 1 > 0 Shrink(u, u[0:8])
+"Gated:", u
+o = [10 20 30 40 50 60 70 80]
+own = ShrinkOwn(o)
+"Body:", own
+
+# A call writes the names from its own value's position on, one per output,
+# whether or not an argument names them.
+m = [10 20 30 40 50 60 70 80]
+n, m = 5, Shrink(m, m[0:8])
+"LaterValue:", n, m
+p = [1 2 3]
+q, p = ArrayAfter([9], p[0:3])
+"LaterOutput:", q, p
+
+# A selection reading none of the call's destinations keeps the callee's
+# loop, over the array as the call started. Saving first keeps the old value.
+r = [10 20 30 40 50 60 70 80]
+s = Shrink(r, r[0:8])
+"UnsharedSelection:", s
+t = [10 20 30 40 50 60 70 80]
+snap = t
+t = Shrink(t, snap[0:8])
+"Saved:", t

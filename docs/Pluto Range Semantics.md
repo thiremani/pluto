@@ -165,6 +165,14 @@ That descriptor is not a language value: it cannot be stored, returned,
 printed, or otherwise escape the call, and the parameter inside `F` observes
 one yielded element or owned subarray at a time.
 
+A selection that reads one of the call's own destinations keeps the loop at
+the caller, whether it names the destination or reads it through an
+expression. In `a = F(a, a[0:8])` and `a = F(a, (a ⊕ [100])[0:3])`, each
+iteration reads `a` as the previous iteration left it, as
+[Self-Reference: Fold](#self-reference-fold) requires, where a descriptor
+would hold the array the call started with. To iterate over the old array,
+save it first: `snap = a`, then `a = F(a, snap[0:8])`.
+
 Driver identity takes priority over loop placement. When one driver occurs in
 multiple call arguments, as in `F(i, i)`, both arguments must observe the same
 iteration; the current lowering runs that loop caller-side. Distinct drivers,

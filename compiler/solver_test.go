@@ -1907,6 +1907,34 @@ arr[i]`)
 	require.Equal(t, []Type{I64}, printInfo.CallParamTypes)
 }
 
+// A selection reading none of its call's destinations keeps the callee's loop,
+// beside an argument that names a destination or a later value's target. Either
+// placement gives these calls the same result, so only the solver shows it.
+func TestSelectionReadingNoDestinationKeepsCallScopedArrayRange(t *testing.T) {
+	ctx := llvm.NewContext()
+	code := mustParseCode(t, `out = Shrink(arr, v)
+    out = [v + arr[0]]`)
+	cc := NewCodeCompiler(ctx, "keepsCallScopedArrayRange", "", code)
+	require.Empty(t, cc.Compile())
+
+	program := mustParseScript(t, `a = [10 20 30 40 50 60 70 80]
+snap = a
+a = Shrink(a, snap[0:8])
+x, a = Shrink(a, a[0:8]), [5]`)
+	sc := NewScriptCompiler(ctx, t.Name(), program, cc)
+	ts := NewTypeSolver(sc)
+	ts.Solve()
+	require.Emptyf(t, ts.Errors, "unexpected type errors: %v", ts.Errors)
+
+	for _, index := range []int{2, 3} {
+		stmt := program.Statements[index].(*ast.LetStatement)
+		callInfo := ts.ExprCache[key(ts.FuncNameMangled, stmt.Value[0])]
+		require.Truef(t, callInfo.LoopInside, "%s should keep the callee's loop", stmt)
+		_, ok := callInfo.CallParamTypes[1].(ArrayRange)
+		require.Truef(t, ok, "%s should pass an ArrayRange, got %T", stmt, callInfo.CallParamTypes[1])
+	}
+}
+
 func TestArrayIndexRejectsI1(t *testing.T) {
 	ctx := llvm.NewContext()
 	cc := NewCodeCompiler(ctx, "arrayIndexI1", "", ast.NewCode())

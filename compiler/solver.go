@@ -162,6 +162,9 @@ type TypeSolver struct {
 	storageRevision    uint64          // increments when a previously observed binding slot widens
 	previousSlotTypes  map[string]Type // prior walk's slots for the body being inferred
 
+	// A statement's value call -> the statement's names from the call's first slot on.
+	callDests map[*ast.CallExpression][]*ast.Identifier
+
 	recLimit recursionLimit
 }
 
@@ -176,6 +179,7 @@ func NewTypeSolver(sc *ScriptCompiler) *TypeSolver {
 		TmpCounter:         0,
 		PendingAssignments: make(map[pendingAssignment]struct{}),
 		walkedFuncs:        make(map[string]walkedSpecialization),
+		callDests:          make(map[*ast.CallExpression][]*ast.Identifier),
 		recLimit:           newRecursionLimit(maxActiveRecursiveSpecializations),
 	}
 }
@@ -648,12 +652,13 @@ func (ts *TypeSolver) bareRangeDescriptorArg(arg ast.Expression) bool {
 // through a range-specialized variant. A ranged array access is eligible only
 // while it is an immediate call argument; collectCallArgs gives that call site
 // an internal ArrayRange type without exposing it to other expression roots.
-func (ts *TypeSolver) isBareRangeExpr(expr ast.Expression) bool {
+// dests are the bindings that call writes.
+func (ts *TypeSolver) isBareRangeExpr(expr ast.Expression, dests []string) bool {
 	switch e := expr.(type) {
 	case *ast.Identifier, *ast.RangeLiteral:
 		return true
 	case *ast.ArrayRangeExpression:
-		_, _, ok := ts.callScopedArrayRangeType(e)
+		_, _, ok := ts.callScopedArrayRangeType(e, dests)
 		return ok
 	default:
 		return false
@@ -865,7 +870,7 @@ func (ts *TypeSolver) isSelectionDriver(expr ast.Expression) bool {
 	}
 
 	arrInfo := ts.ExprCache[key(ts.FuncNameMangled, sel.Array)]
-	return !arrInfo.HasRangeDrivers() && ts.isBareRangeExpr(sel.Range)
+	return !arrInfo.HasRangeDrivers() && ts.isBareRangeExpr(sel.Range, nil)
 }
 
 // treeCanFail reports whether a value-position expression can propagate a
@@ -1013,6 +1018,9 @@ func (ts *TypeSolver) TypeLetStatement(stmt *ast.LetStatement) {
 	exprIdxs := make([]int, 0, len(stmt.Name))
 	vars := ts.ScriptCompiler.Compiler.FuncCache[ts.FuncNameMangled].Vars
 	for _, expr := range stmt.Value {
+		if ce, ok := expr.(*ast.CallExpression); ok {
+			ts.callDests[ce] = stmt.Name[min(len(types), len(stmt.Name)):]
+		}
 		exprTypes := ts.typeRootExpression(expr, false)
 		ts.resolveBareRangeAssignment(expr, exprTypes, len(stmt.Condition) > 0)
 		ts.mergeCondRangesIntoValue(expr, condRanges)
@@ -2535,23 +2543,26 @@ func (ts *TypeSolver) TypeCallExpression(ce *ast.CallExpression, isRoot bool) []
 	return info.OutTypes
 }
 
-// TypeExprsForIter types a list of expressions and determines whether iteration
+// TypeExprsForIter types a call's arguments and determines whether iteration
 // should happen externally (loopInside=false) or be handled by callees (loopInside=true).
 // When loopInside=false, ensures scalar variants exist for any calls that expected
-// to handle ranges internally. Returns the outer types for each expression.
-func (ts *TypeSolver) TypeExprsForIter(exprs []ast.Expression, isRoot bool) (outerTypes [][]Type, loopInside bool, hasRanges bool) {
-	loopInside = true
+// to handle ranges internally. Returns the outer types for each argument and the
+// bindings the call writes.
+func (ts *TypeSolver) TypeExprsForIter(ce *ast.CallExpression, isRoot bool) (outerTypes [][]Type, dests []string, loopInside bool) {
+	exprs := ce.Arguments
 	outerTypes = make([][]Type, len(exprs))
 	for i, e := range exprs {
 		outerTypes[i] = ts.TypeExpression(e, isRoot)
-		info := ts.ExprCache[key(ts.FuncNameMangled, e)]
+	}
+	// The callee's outputs bound the destinations, and the callee is found by
+	// how many values the arguments yield, so every argument is typed first.
+	dests = ts.callDestinations(ce, outerTypes)
+
+	loopInside = true
+	for _, e := range exprs {
 		// A root call's arguments are typed as roots, so range discovery has
 		// already recorded the drivers typing misses, a format width's among them.
-		if !info.HasRangeDrivers() {
-			continue
-		}
-		hasRanges = true
-		if !ts.isBareRangeExpr(e) {
+		if ts.ExprCache[key(ts.FuncNameMangled, e)].HasRangeDrivers() && !ts.isBareRangeExpr(e, dests) {
 			loopInside = false
 		}
 	}
@@ -2600,9 +2611,37 @@ func callArgsShareRangeDriver(exprs []ast.Expression, cache map[ExprKey]*ExprInf
 	return false
 }
 
+// callDestinations names the bindings a statement's value call writes: the
+// statement's names from the call's first slot on, one per callee output, as
+// lowering binds them (bindRangedTempOutputs). Any other call writes none.
+func (ts *TypeSolver) callDestinations(ce *ast.CallExpression, argTypes [][]Type) []string {
+	targets, ok := ts.callDests[ce]
+	if !ok {
+		return nil
+	}
+
+	arity := 0
+	for _, types := range argTypes {
+		arity += len(types)
+	}
+	template, ok := ts.ScriptCompiler.Compiler.CodeCompiler.lookupFuncTemplate(ce.Function.Value, arity)
+	if !ok {
+		return nil
+	}
+
+	var dests []string
+	for _, target := range targets[:min(len(targets), len(template.Outputs))] {
+		dests = append(dests, target.Value)
+	}
+	return dests
+}
+
 // callScopedArrayRangeType returns the internal parameter type for a bare array
-// selection and the yielded type seen by the function body.
-func (ts *TypeSolver) callScopedArrayRangeType(expr ast.Expression) (ArrayRange, Type, bool) {
+// selection and the yielded type seen by the function body. A selection whose
+// array reads one of dests, the bindings the call writes, declines: the caller's
+// loop reads their current values on each iteration, where the descriptor would
+// keep the array the call started with (#113).
+func (ts *TypeSolver) callScopedArrayRangeType(expr ast.Expression, dests []string) (ArrayRange, Type, bool) {
 	ax, ok := expr.(*ast.ArrayRangeExpression)
 	if !ok {
 		return ArrayRange{}, nil, false
@@ -2616,16 +2655,40 @@ func (ts *TypeSolver) callScopedArrayRangeType(expr ast.Expression) (ArrayRange,
 
 	arrType, arrayOK := arrInfo.OutTypes[0].(Array)
 	rangeType, rangeOK := idxInfo.OutTypes[0].(Range)
-	if !arrayOK || !rangeOK || !ts.isBareRangeExpr(ax.Range) {
+	if !arrayOK || !rangeOK || !ts.isBareRangeExpr(ax.Range, nil) || ts.readsBinding(ax.Array, dests) {
 		return ArrayRange{}, nil, false
 	}
 	return ArrayRange{Array: arrType, Range: rangeType}, arrayIndexResultType(arrType), true
 }
 
+// readsBinding reports whether expr reads one of bindings, directly or through
+// a string's format markers.
+func (ts *TypeSolver) readsBinding(expr ast.Expression, bindings []string) bool {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		return slices.Contains(bindings, e.Value)
+	case *ast.StringLiteral:
+		mains, specs := formatMarkerIdentifiers(e.Token.Literal, ts.isDefined)
+		for _, name := range slices.Concat(mains, specs) {
+			if slices.Contains(bindings, name) {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, child := range ast.ExprChildren(expr) {
+		if ts.readsBinding(child, bindings) {
+			return true
+		}
+	}
+	return false
+}
+
 // collectCallArgs types arguments and builds arg type lists for function lookup.
 // Uses the shared TypeExprsForIter for the core logic.
 func (ts *TypeSolver) collectCallArgs(ce *ast.CallExpression, isRoot bool) (args []Type, innerArgs []Type, loopInside bool) {
-	outerTypesPerArg, loopInside, _ := ts.TypeExprsForIter(ce.Arguments, isRoot)
+	outerTypesPerArg, dests, loopInside := ts.TypeExprsForIter(ce, isRoot)
 
 	// Build args and innerArgs from outer types
 	// If loopInside=false, ALL range args become their inner type (loop outside)
@@ -2634,7 +2697,7 @@ func (ts *TypeSolver) collectCallArgs(ce *ast.CallExpression, isRoot bool) (args
 		outerTypes = yieldedStorage(ts.ExprCache, ts.FuncNameMangled, vars, ce.Arguments[argIndex], outerTypes)
 
 		if loopInside {
-			if arrayRangeType, yieldedType, ok := ts.callScopedArrayRangeType(ce.Arguments[argIndex]); ok {
+			if arrayRangeType, yieldedType, ok := ts.callScopedArrayRangeType(ce.Arguments[argIndex], dests); ok {
 				args = append(args, arrayRangeType)
 				innerArgs = append(innerArgs, yieldedType)
 				continue
