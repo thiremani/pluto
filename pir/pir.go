@@ -194,11 +194,16 @@ func CheckSelections(cmp *ast.InfixExpression) []SelectionRef {
 	return found
 }
 
-// HoldsLogical reports an expression that is, or holds below its operators, an
-// || or an &&. A check whose operands hold one still holds no heap value
-// (plan §12).
-func HoldsLogical(expr ast.Expression) bool {
-	return isLogical(expr) || slices.ContainsFunc(operatorOperands(expr), HoldsLogical)
+// CheckHoldsLogical reports a comparison whose operands hold an || or an &&
+// below their operators: its check still holds no heap value (plan §12).
+func CheckHoldsLogical(cmp *ast.InfixExpression) bool {
+	return holdsLogical(cmp.Left) || holdsLogical(cmp.Right)
+}
+
+// holdsLogical reports an expression that is, or holds below its operators, an
+// || or an &&. It stops at a comparison, whose operands are its own check's.
+func holdsLogical(expr ast.Expression) bool {
+	return isLogical(expr) || slices.ContainsFunc(operatorOperands(expr), holdsLogical)
 }
 
 // AndSides splits an && into its final side and the sides before it, which it

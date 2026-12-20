@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/thiremani/pluto/ast"
@@ -110,7 +109,7 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 			return false
 		}
 	}
-	if slices.ContainsFunc(cmp.Operands(), pir.HoldsLogical) && !c.unmanaged(cmp.Left, types) {
+	if pir.CheckHoldsLogical(cmp) && !c.unmanaged(cmp.Left, types) {
 		return false
 	}
 	return !c.repeatsOwned(cmp.Left, len(types))
