@@ -18,7 +18,7 @@ func (p *AssignPlan) Render(expanded bool) string {
 	writeHead(&b, p.Head)
 	var exitSet map[OutcomeRef]bool
 	if expanded {
-		exitSet = p.exitSet()
+		exitSet = outcomeRefSet(p.Exit)
 	}
 	p.writeNodes(&b, executeIndent, p.Execute, resolvedBySkip, expanded, exitSet)
 

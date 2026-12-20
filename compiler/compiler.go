@@ -150,12 +150,7 @@ type stmtCtx struct {
 	slotChecks        map[ExprKey][]llvm.Value // Checks each slot of a tuple's operators must have passed
 	nodes             pir.NodeIndex            // The plan's nodes by outcome, where a node finds the selections it names
 	holding           map[ast.Expression]bool  // holdsSelection's answers, by the expression asked about
-	readDrops         map[pir.OutcomeRef]bool  // The plan's Read drops as a set
-	exitDrops         map[pir.OutcomeRef]bool  // The plan's Exit drops as a set
-	skippedDrops      map[pir.OutcomeID][]int  // The slots of the plan's Skipped drops, by outcome
-	unneededDrops     map[pir.OutcomeID][]int  // The slots of the plan's Unneeded drops, by outcome
-	testedDrops       map[pir.OutcomeID][]int  // The slots of the plan's Tested drops, by outcome
-	discardedDrops    map[pir.OutcomeID][]int  // The slots of the plan's Discarded drops, by outcome
+	drops             pir.ReleaseIndex         // The plan's releases by outcome, where each node finds what it releases
 }
 
 func NewCompiler(ctx llvm.Context, mangledPath string, cc *CodeCompiler) *Compiler {

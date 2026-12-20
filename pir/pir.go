@@ -710,6 +710,57 @@ type Releases struct {
 	Replaced  []string     // a binding whose old value is released after every mapping, where the mapping that replaces it committed
 }
 
+// ReleaseIndex holds a plan's releases as its lowering and expanded print look
+// them up: the Read and Exit drops as sets, and the slots of the other inline
+// drops and of the discards by outcome, in the order Releases lists them.
+// Releases stay the plan's one form, from which each consumer derives this.
+type ReleaseIndex struct {
+	Read      map[OutcomeRef]bool
+	Exit      map[OutcomeRef]bool
+	Tested    map[OutcomeID][]int
+	Skipped   map[OutcomeID][]int
+	Unneeded  map[OutcomeID][]int
+	Discarded map[OutcomeID][]int
+}
+
+// ReleaseIndex returns p's releases indexed by outcome, a nil map for each
+// empty list.
+func (p *AssignPlan) ReleaseIndex() ReleaseIndex {
+	return ReleaseIndex{
+		Read:      outcomeRefSet(p.Read),
+		Exit:      outcomeRefSet(p.Exit),
+		Tested:    slotsByOutcome(p.Tested),
+		Skipped:   slotsByOutcome(p.Skipped),
+		Unneeded:  slotsByOutcome(p.Unneeded),
+		Discarded: slotsByOutcome(p.Discarded),
+	}
+}
+
+// outcomeRefSet returns refs as a set, nil when there are none.
+func outcomeRefSet(refs []OutcomeRef) map[OutcomeRef]bool {
+	if len(refs) == 0 {
+		return nil
+	}
+	set := make(map[OutcomeRef]bool, len(refs))
+	for _, ref := range refs {
+		set[ref] = true
+	}
+	return set
+}
+
+// slotsByOutcome returns the slots refs names by outcome, each outcome's in
+// the order refs lists them, nil when there are none.
+func slotsByOutcome(refs []OutcomeRef) map[OutcomeID][]int {
+	if len(refs) == 0 {
+		return nil
+	}
+	slots := make(map[OutcomeID][]int, len(refs))
+	for _, ref := range refs {
+		slots[ref.Outcome] = append(slots[ref.Outcome], ref.Slot)
+	}
+	return slots
+}
+
 // Head is what every plan carries.
 type Head struct {
 	Label  string // the header: the plan's kind, then an assignment's targets, e.g. "assign a, b" or "print"; not unique, never referenced
@@ -927,15 +978,6 @@ func ownedSlots(sel Node) []OutcomeRef {
 type selectionSite struct {
 	reader Node
 	exits  []OutcomeRef
-}
-
-// exitSet returns p's Exit drops as a set.
-func (p *AssignPlan) exitSet() map[OutcomeRef]bool {
-	set := make(map[OutcomeRef]bool, len(p.Exit))
-	for _, ref := range p.Exit {
-		set[ref] = true
-	}
-	return set
 }
 
 // selectionSites maps each selection of the selection tree children gives to

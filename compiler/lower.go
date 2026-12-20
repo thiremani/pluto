@@ -140,12 +140,7 @@ func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
 	defer c.popStmtCtx()
 	ctx := c.currentStmtCtx()
 	ctx.nodes = plan.Index()
-	ctx.readDrops = outcomeRefSet(plan.Read)
-	ctx.exitDrops = outcomeRefSet(plan.Exit)
-	ctx.skippedDrops = slotsByOutcome(plan.Skipped)
-	ctx.unneededDrops = slotsByOutcome(plan.Unneeded)
-	ctx.testedDrops = slotsByOutcome(plan.Tested)
-	ctx.discardedDrops = slotsByOutcome(plan.Discarded)
+	ctx.drops = plan.ReleaseIndex()
 
 	// What each commit replaces, by target.
 	replaced := make(map[string]*Symbol)
@@ -525,42 +520,17 @@ func (c *Compiler) lowerSelectionRef(sel pir.SelectionRef, need slotMask) lowere
 func (c *Compiler) continueSelections(sels []pir.SelectionRef, need slotMask, selectionValues valuesByExpr, out []*Symbol, onFail func(), body func(slotMask)) {
 	ctx := c.currentStmtCtx()
 	ref := pir.OutcomeRef{Outcome: sels[0].Outcome}
-	readDrop := ctx.readDrops[ref]
+	readDrop := ctx.drops.Read[ref]
 
 	value := c.derefSlots(out)
 	selectionValues[sels[0].Expr] = selectionValue{sel: sels[0], out: value}
-	if !readDrop && ctx.exitDrops[ref] {
+	if !readDrop && ctx.drops.Exit[ref] {
 		onFail = func() { c.freeSymbolValue(value[0], "sel_exit_free") }
 	}
 	c.withSelections(sels[1:], need, selectionValues, onFail, body)
 	if readDrop {
 		c.freeSymbolValue(value[0], "sel_free")
 	}
-}
-
-// outcomeRefSet returns refs as a set, nil when there are none.
-func outcomeRefSet(refs []pir.OutcomeRef) map[pir.OutcomeRef]bool {
-	if len(refs) == 0 {
-		return nil
-	}
-	set := make(map[pir.OutcomeRef]bool, len(refs))
-	for _, ref := range refs {
-		set[ref] = true
-	}
-	return set
-}
-
-// slotsByOutcome returns the slots refs names by outcome, each outcome's in
-// the order refs lists them, nil when there are none.
-func slotsByOutcome(refs []pir.OutcomeRef) map[pir.OutcomeID][]int {
-	if len(refs) == 0 {
-		return nil
-	}
-	slots := make(map[pir.OutcomeID][]int, len(refs))
-	for _, ref := range refs {
-		slots[ref.Outcome] = append(slots[ref.Outcome], ref.Slot)
-	}
-	return slots
 }
 
 // commitValues lands every node's mappings, then runs the release block
@@ -1466,10 +1436,10 @@ func (c *Compiler) commitSource(plan *pir.AssignPlan, n loweredNode, group []int
 // Unneeded and Tested list, each where nothing takes it, in the order the
 // expanded print lists them.
 func (c *Compiler) dropLeftovers(src loweredSource, need slotMask) {
-	ctx := c.currentStmtCtx()
-	c.dropSkipped(ctx.skippedDrops[src.id], src, need)
-	c.dropUnneeded(ctx.unneededDrops[src.id], src, need)
-	c.dropBuiltSlots(ctx.testedDrops[src.id], src, "check_free")
+	drops := c.currentStmtCtx().drops
+	c.dropSkipped(drops.Skipped[src.id], src, need)
+	c.dropUnneeded(drops.Unneeded[src.id], src, need)
+	c.dropBuiltSlots(drops.Tested[src.id], src, "check_free")
 }
 
 // dropSkipped releases each owned slot of src that skipped names where
@@ -1504,7 +1474,7 @@ func (c *Compiler) dropUnneeded(unneeded []int, src loweredSource, need slotMask
 // as a whole runs only where that one failed, while one after a source that
 // yields slot by slot runs under its own bits.
 func (c *Compiler) dropDiscarded(sources []loweredSource) {
-	discarded := c.currentStmtCtx().discardedDrops
+	discarded := c.currentStmtCtx().drops.Discarded
 	c.dropBuiltSlots(discarded[sources[0].id], sources[0], "discard")
 	rest := sources[1:]
 	for len(rest) > 0 && len(discarded[rest[len(rest)-1].id]) == 0 {
