@@ -148,7 +148,7 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   once per statement. Releasing what each eval or check leaves over scans all
   three today, so a statement with many owned tests, such as string reads an
   `&&` tests, takes time quadratic in them.
-- [ ] Fix [#113](https://github.com/thiremani/pluto/issues/113) in the solver
+- [x] Fix [#113](https://github.com/thiremani/pluto/issues/113) in the solver
   before moving loops. Decline a callee-owned `ArrayRange` when its array
   expression reads a destination of the call. In the issue's `Shrink` fixture,
   both `a[0:8]` and `a[0:8] + 0` must give `[20]`. An explicit snapshot must

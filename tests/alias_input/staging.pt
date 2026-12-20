@@ -24,6 +24,14 @@ out, seen = GateSibStr(current)
 out = Shrink(arr, v)
     out = [v + arr[0]]
 
+out = Twin(s)
+    out = [s s]
+
+# Every iteration indexes the output as the previous iteration left it.
+out = ShrinkOwn(current)
+    out = current
+    out = Shrink(out, out[0:8])
+
 # The loop replaces the output with a shorter array, while every iteration
 # indexes the whole input.
 out, seen = ShrinkShared(current)
