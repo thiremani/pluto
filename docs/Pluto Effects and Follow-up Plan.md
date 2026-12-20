@@ -146,10 +146,12 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   ([#197](https://github.com/thiremani/pluto/pull/197)). Use
   `BenchmarkCompileReadChain` to check allocation growth as the chain doubles.
   Preserve read order, source positions and diagnostics.
-- [ ] Index the plan's `Tested`, `Skipped` and `Unneeded` drops by outcome
-  once per statement. Releasing what each eval or check leaves over scans all
-  three today, so a statement with many owned tests, such as string reads an
-  `&&` tests, takes time quadratic in them.
+- [x] Index the plan's `Tested`, `Skipped` and `Unneeded` drops by outcome
+  once per statement (#197), and `Discarded` with them. Releasing what each
+  eval or check left over scanned all three, so a statement with many owned
+  tests, such as string reads an `&&` tests, took time quadratic in them. The
+  release block scanned `Discarded` for every source, so discarding a long `||`
+  chain took time cubic in its sides.
 - [ ] Fix [#113](https://github.com/thiremani/pluto/issues/113) in the solver
   before moving loops. Decline a callee-owned `ArrayRange` when its array
   expression reads a destination of the call. In the issue's `Shrink` fixture,

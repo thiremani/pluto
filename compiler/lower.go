@@ -139,10 +139,13 @@ func (c *Compiler) lowerAssignPlan(plan *pir.AssignPlan) {
 	c.pushStmtCtx()
 	defer c.popStmtCtx()
 	ctx := c.currentStmtCtx()
-	ctx.plan = plan
 	ctx.nodes = plan.Index()
 	ctx.readDrops = outcomeRefSet(plan.Read)
 	ctx.exitDrops = outcomeRefSet(plan.Exit)
+	ctx.skippedDrops = slotsByOutcome(plan.Skipped)
+	ctx.unneededDrops = slotsByOutcome(plan.Unneeded)
+	ctx.testedDrops = slotsByOutcome(plan.Tested)
+	ctx.discardedDrops = slotsByOutcome(plan.Discarded)
 
 	// What each commit replaces, by target.
 	replaced := make(map[string]*Symbol)
@@ -465,7 +468,7 @@ func (c *Compiler) lowerOwnWork(sup pir.Supplier, need slotMask, selectionValues
 	}
 
 	src := loweredSource{id: id, out: res.out, built: builtSlots(sup, need, res.yielded), yielded: res.yielded}
-	c.dropLeftovers(c.currentStmtCtx().plan, src, need)
+	c.dropLeftovers(src, need)
 	return src
 }
 
@@ -547,6 +550,19 @@ func outcomeRefSet(refs []pir.OutcomeRef) map[pir.OutcomeRef]bool {
 	return set
 }
 
+// slotsByOutcome returns the slots refs names by outcome, each outcome's in
+// the order refs lists them, nil when there are none.
+func slotsByOutcome(refs []pir.OutcomeRef) map[pir.OutcomeID][]int {
+	if len(refs) == 0 {
+		return nil
+	}
+	slots := make(map[pir.OutcomeID][]int, len(refs))
+	for _, ref := range refs {
+		slots[ref.Outcome] = append(slots[ref.Outcome], ref.Slot)
+	}
+	return slots
+}
+
 // commitValues lands every node's mappings, then runs the release block
 // (discards and replaced old values).
 func (c *Compiler) commitValues(plan *pir.AssignPlan, nodes []loweredNode, replaced map[string]*Symbol) {
@@ -557,7 +573,7 @@ func (c *Compiler) commitValues(plan *pir.AssignPlan, nodes []loweredNode, repla
 	}
 
 	for _, n := range nodes {
-		c.dropDiscarded(plan, n, 0)
+		c.dropDiscarded(n.sources)
 	}
 	for _, n := range nodes {
 		for _, group := range n.groups {
@@ -1449,87 +1465,68 @@ func (c *Compiler) commitSource(plan *pir.AssignPlan, n loweredNode, group []int
 // dropLeftovers releases, right after src runs, its owned slots that Skipped,
 // Unneeded and Tested list, each where nothing takes it, in the order the
 // expanded print lists them.
-func (c *Compiler) dropLeftovers(plan *pir.AssignPlan, src loweredSource, need slotMask) {
-	c.dropSkipped(plan.Skipped, src, need)
-	c.dropUnneeded(plan.Unneeded, src, need)
-	c.dropBuiltSlots(plan.Tested, src, "check_free")
+func (c *Compiler) dropLeftovers(src loweredSource, need slotMask) {
+	ctx := c.currentStmtCtx()
+	c.dropSkipped(ctx.skippedDrops[src.id], src, need)
+	c.dropUnneeded(ctx.unneededDrops[src.id], src, need)
+	c.dropBuiltSlots(ctx.testedDrops[src.id], src, "check_free")
 }
 
 // dropSkipped releases each owned slot of src that skipped names where
 // the slot was needed and failed its comparison, immediately after the check
 // runs (before any fallback or sibling).
-func (c *Compiler) dropSkipped(skipped []pir.OutcomeRef, src loweredSource, need slotMask) {
-	for _, ref := range skipped {
-		if ref.Outcome != src.id {
-			continue
-		}
-		failed := c.builder.CreateNot(src.yielded.at(ref.Slot), "check_failed")
-		cond := c.andConds(need.at(ref.Slot), failed, "skip_drop")
+func (c *Compiler) dropSkipped(skipped []int, src loweredSource, need slotMask) {
+	for _, slot := range skipped {
+		failed := c.builder.CreateNot(src.yielded.at(slot), "check_failed")
+		cond := c.andConds(need.at(slot), failed, "skip_drop")
 		c.withCondBranch(cond, "skip_free", func() {
-			c.freeSymbolValue(slotAt(src.out, ref.Slot), "temp_free")
+			c.freeSymbolValue(slotAt(src.out, slot), "temp_free")
 		}, nil)
 	}
 }
 
 // dropUnneeded releases each owned slot of src that unneeded names where
 // the node built all slots together and the context did not need this slot.
-func (c *Compiler) dropUnneeded(unneeded []pir.OutcomeRef, src loweredSource, need slotMask) {
-	for _, ref := range unneeded {
-		if ref.Outcome != src.id {
+func (c *Compiler) dropUnneeded(unneeded []int, src loweredSource, need slotMask) {
+	for _, slot := range unneeded {
+		if need.at(slot).IsNil() {
 			continue
 		}
-		if need.at(ref.Slot).IsNil() {
-			continue
-		}
-		idle := c.builder.CreateNot(need.at(ref.Slot), "slot_idle")
+		idle := c.builder.CreateNot(need.at(slot), "slot_idle")
 		c.withCondBranch(idle, "unneeded", func() {
-			c.freeSymbolValue(slotAt(src.out, ref.Slot), "unneeded_free")
+			c.freeSymbolValue(slotAt(src.out, slot), "unneeded_free")
 		}, nil)
 	}
 }
 
-// dropDiscarded releases what n's sources built for `_`, from index i on, each
-// where it built it. A source after one that yields as a whole runs only where
-// that one failed, while one after a source that yields slot by slot runs
-// under its own bits.
-func (c *Compiler) dropDiscarded(plan *pir.AssignPlan, n loweredNode, i int) {
-	c.dropBuiltSlots(plan.Discarded, n.sources[i], "discard")
-	if !discardsAny(plan, n.sources[i+1:]) {
+// dropDiscarded releases what sources built for `_`, each where it built it,
+// and stops at the last source that discards. A source after one that yields
+// as a whole runs only where that one failed, while one after a source that
+// yields slot by slot runs under its own bits.
+func (c *Compiler) dropDiscarded(sources []loweredSource) {
+	discarded := c.currentStmtCtx().discardedDrops
+	c.dropBuiltSlots(discarded[sources[0].id], sources[0], "discard")
+	rest := sources[1:]
+	for len(rest) > 0 && len(discarded[rest[len(rest)-1].id]) == 0 {
+		rest = rest[:len(rest)-1]
+	}
+	if len(rest) == 0 {
 		return
 	}
-	if n.sources[i].yielded.width > 1 {
-		c.dropDiscarded(plan, n, i+1)
+	if sources[0].yielded.width > 1 {
+		c.dropDiscarded(rest)
 		return
 	}
-	c.withCondBranch(c.builder.CreateNot(n.sources[i].yielded.at(0), "discard_failed"), "discard_fallback", func() {
-		c.dropDiscarded(plan, n, i+1)
+	c.withCondBranch(c.builder.CreateNot(sources[0].yielded.at(0), "discard_failed"), "discard_fallback", func() {
+		c.dropDiscarded(rest)
 	}, nil)
 }
 
-// discardsAny reports whether the plan discards an owned slot of one of the
-// sources.
-func discardsAny(plan *pir.AssignPlan, sources []loweredSource) bool {
-	for _, ref := range plan.Discarded {
-		for _, src := range sources {
-			if ref.Outcome == src.id {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// dropBuiltSlots releases the slots of src that refs names, each where it was
-// built: one branch when all slots share a built bit (a multi-output call or
+// dropBuiltSlots releases the named slots of src, each where it was built:
+// one branch when all slots share a built bit (a multi-output call or
 // whole-node run), and one per slot where built varies by slot (a slotwise
 // operator).
-func (c *Compiler) dropBuiltSlots(refs []pir.OutcomeRef, src loweredSource, loadName string) {
-	var named []int
-	for _, ref := range refs {
-		if ref.Outcome == src.id {
-			named = append(named, ref.Slot)
-		}
-	}
+func (c *Compiler) dropBuiltSlots(named []int, src loweredSource, loadName string) {
 	if len(named) == 0 {
 		return
 	}
