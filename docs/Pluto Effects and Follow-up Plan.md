@@ -129,7 +129,8 @@ and [ABI stability plan](./Pluto%20ABI%20Optimization%20Plan.md).
 
 ### Next compiler changes
 
-As of 2026-12-16, `0dbb845` includes the eighth slice of Step 6. Follow the
+As of 2026-12-20, master `cb4e6f5` includes the ninth slice of Step 6
+(PR #194). Follow the
 [PIR migration roadmap](./Pluto%20IR%20Plan.md#16-migration-roadmap) for the
 scope of each step. Record the resolving PR beside each completed item.
 Start the [prime benchmark](#prime-trial-division) in parallel.
@@ -141,13 +142,16 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   In `continueSelections`, keep #194's `selectionValue{sel: sels[0], out: value}`
   and #195's `readDrops` and `exitDrops` lookups. Compare expanded plans and
   LLVM IR against #194 and run the combined race and leak suites.
-- [ ] Make `CFG.collectReads` append into one list in source order. Use
+- [x] Make `CFG.collectReads` append into one list in source order
+  ([#197](https://github.com/thiremani/pluto/pull/197)). Use
   `BenchmarkCompileReadChain` to check allocation growth as the chain doubles.
   Preserve read order, source positions and diagnostics.
-- [ ] Index the plan's `Tested`, `Skipped` and `Unneeded` drops by outcome
-  once per statement. Releasing what each eval or check leaves over scans all
-  three today, so a statement with many owned tests, such as string reads an
-  `&&` tests, takes time quadratic in them.
+- [x] Index the plan's `Tested`, `Skipped` and `Unneeded` drops by outcome
+  once per statement (#197), and `Discarded` with them. Releasing what each
+  eval or check left over scanned all three, so a statement with many owned
+  tests, such as string reads an `&&` tests, took time quadratic in them. The
+  release block scanned `Discarded` for every source, so discarding a long `||`
+  chain took time cubic in its sides.
 - [ ] Fix [#113](https://github.com/thiremani/pluto/issues/113) in the solver
   before moving loops. Decline a callee-owned `ArrayRange` when its array
   expression reads a destination of the call. In the issue's `Shrink` fixture,

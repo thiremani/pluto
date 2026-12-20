@@ -66,16 +66,17 @@ func (cfg *CFG) PopBlock() {
 	cfg.Blocks = cfg.Blocks[:len(cfg.Blocks)-1]
 }
 
-// collectReads reports formatting errors through cfg.Errors but never publishes
-// bindings. Callers commit statement destinations after all reads are collected.
-func (cfg *CFG) collectReads(expr ast.Expression) []VarEvent {
+// appendReads adds expr's reads to reads in source order. It reports
+// formatting errors through cfg.Errors but never publishes bindings. Callers
+// commit statement destinations after all reads are collected.
+func (cfg *CFG) appendReads(reads []VarEvent, expr ast.Expression) []VarEvent {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral, *ast.FloatLiteral:
-		return nil
+		return reads
 	case *ast.StringLiteral:
-		return cfg.collectStringReads(e.Token.Literal, e.Token)
+		return append(reads, cfg.collectStringReads(e.Token.Literal, e.Token)...)
 	case *ast.Identifier:
-		return []VarEvent{{Name: e.Value, Kind: Read, Token: e.Tok()}}
+		return append(reads, VarEvent{Name: e.Value, Kind: Read, Token: e.Tok()})
 	}
 
 	children := ast.ExprChildren(expr)
@@ -83,9 +84,8 @@ func (cfg *CFG) collectReads(expr ast.Expression) []VarEvent {
 		panic(fmt.Sprintf("unhandled expression type: %T", expr))
 	}
 
-	var reads []VarEvent
 	for _, child := range children {
-		reads = append(reads, cfg.collectReads(child)...)
+		reads = cfg.appendReads(reads, child)
 	}
 	// A sample is typed but never evaluated, so it is not a child; it still
 	// names its variable, as a read does.
@@ -114,7 +114,7 @@ func statementExpressions(stmt ast.Statement) []ast.Expression {
 func (cfg *CFG) collectStatementReads(stmt ast.Statement) []VarEvent {
 	var reads []VarEvent
 	for _, expr := range statementExpressions(stmt) {
-		reads = append(reads, cfg.collectReads(expr)...)
+		reads = cfg.appendReads(reads, expr)
 	}
 
 	return reads
