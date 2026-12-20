@@ -203,7 +203,9 @@ func CheckHoldsLogical(cmp *ast.InfixExpression) bool {
 // holdsLogical reports an expression that is, or holds below its operators, an
 // || or an &&. It stops at a comparison, whose operands are its own check's.
 func holdsLogical(expr ast.Expression) bool {
-	return isLogical(expr) || slices.ContainsFunc(operatorOperands(expr), holdsLogical)
+	_, isOr := ast.IsLogicalOr(expr)
+	_, isAnd := ast.IsLogicalAnd(expr)
+	return isOr || isAnd || slices.ContainsFunc(operatorOperands(expr), holdsLogical)
 }
 
 // AndSides splits an && into its final side and the sides before it, which it
@@ -257,7 +259,9 @@ func operatorOperands(expr ast.Expression) []ast.Expression {
 	case *ast.RangeLiteral:
 		return ast.ExprChildren(e)
 	case ast.Operation:
-		if !isComparison(expr) && !isLogical(expr) {
+		_, isOr := ast.IsLogicalOr(expr)
+		_, isAnd := ast.IsLogicalAnd(expr)
+		if !isComparison(expr) && !isOr && !isAnd {
 			return e.Operands()
 		}
 	}
@@ -267,24 +271,13 @@ func operatorOperands(expr ast.Expression) []ast.Expression {
 // isSelection reports an expression that is a selection itself: a checked
 // read, and, where logical says a check holds it, an || or a comparison.
 func isSelection(expr ast.Expression, logical bool) bool {
-	return isRead(expr) || logical && (isOr(expr) || isComparison(expr))
+	_, isOr := ast.IsLogicalOr(expr)
+	return isRead(expr) || logical && (isOr || isComparison(expr))
 }
 
 // isRead reports a checked index read.
 func isRead(expr ast.Expression) bool {
 	_, ok := expr.(*ast.ArrayRangeExpression)
-	return ok
-}
-
-// isLogical reports an || or an &&.
-func isLogical(expr ast.Expression) bool {
-	_, isAnd := ast.IsLogicalAnd(expr)
-	return isOr(expr) || isAnd
-}
-
-// isOr reports an ||.
-func isOr(expr ast.Expression) bool {
-	_, ok := ast.IsLogicalOr(expr)
 	return ok
 }
 

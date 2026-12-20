@@ -388,8 +388,9 @@ func validateCheckSelectionRefs(plan string, ch *Check, direct []Node, compatibl
 // first or a check that ch reads supplies only unmanaged slots.
 func validateCheckSelectionKind(plan string, ch *Check, sel SelectionRef, node Node, takes bool, compatible func(target, outcome Type) bool) error {
 	want := "eval"
+	_, isOr := ast.IsLogicalOr(sel.Expr)
 	switch {
-	case isOr(sel.Expr):
+	case isOr:
 		want = "first"
 	case isComparison(sel.Expr):
 		want = "check"
