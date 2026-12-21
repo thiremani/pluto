@@ -3699,17 +3699,21 @@ x`)
 // twin, `x = (a[0] > "a" && … && a[0])`, whose && tests every string it reads
 // but the last, and `_ = (a[0] > "a" || … || a[0])`, which discards every
 // string it reads, for growing chains, to show how compile time and
-// allocations grow with the reads.
+// allocations grow with the reads. The Owned chains read (a ⊕ ["w"])[0], a
+// temporary array's element, which each read copies and the plan then drops.
 func BenchmarkCompileReadChain(b *testing.B) {
-	chains := []struct{ name, setup, target, op, tail string }{
-		{"I64", "a = [1 2]\nx = 7\n", "x", " + ", " > 0"},
-		{"Str", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", " ⊕ ", ` > "a"`},
-		{"And", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", ` > "a" && `, ""},
-		{"Or", "a = [\"p\" \"q\"]\nx = \"z\"\n", "_", ` > "a" || `, ""},
+	chains := []struct{ name, setup, target, read, op, tail string }{
+		{"I64", "a = [1 2]\nx = 7\n", "x", "a[0]", " + ", " > 0"},
+		{"Str", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", "a[0]", " ⊕ ", ` > "a"`},
+		{"And", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", "a[0]", ` > "a" && `, ""},
+		{"Or", "a = [\"p\" \"q\"]\nx = \"z\"\n", "_", "a[0]", ` > "a" || `, ""},
+		{"OwnedStr", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", `(a ⊕ ["w"])[0]`, " ⊕ ", ` > "a"`},
+		{"OwnedAnd", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", `(a ⊕ ["w"])[0]`, ` > "a" && `, ""},
+		{"OwnedOr", "a = [\"p\" \"q\"]\nx = \"z\"\n", "_", `(a ⊕ ["w"])[0]`, ` > "a" || `, ""},
 	}
 	for _, chain := range chains {
 		for _, n := range []int{1024, 2048, 4096, 8192} {
-			reads := strings.Repeat("a[0]"+chain.op, n-1) + "a[0]"
+			reads := strings.Repeat(chain.read+chain.op, n-1) + chain.read
 			script := chain.setup + chain.target + " = (" + reads + ")" + chain.tail + "\nx"
 			b.Run(fmt.Sprintf("%s/%d", chain.name, n), func(b *testing.B) {
 				b.ReportAllocs()
@@ -3722,18 +3726,20 @@ func BenchmarkCompileReadChain(b *testing.B) {
 }
 
 // BenchmarkRenderReadChain prints the expanded plans of the && and || chains
-// BenchmarkCompileReadChain compiles, which print a drop for each side, to show
-// how printing time grows with the sides. The I64 chain prints no drops, and
-// the Str chain prints, after each read, the exit drops of every read before
-// it, so its output alone grows quadratically.
+// BenchmarkCompileReadChain compiles, the Owned ones with a drop for each side,
+// to show how printing time grows with the sides. The I64 chain prints no
+// drops, and the OwnedStr chain prints, after each read, the exit drops of
+// every read before it, so its output alone grows quadratically.
 func BenchmarkRenderReadChain(b *testing.B) {
-	chains := []struct{ name, setup, target, op string }{
-		{"And", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", ` > "a" && `},
-		{"Or", "a = [\"p\" \"q\"]\nx = \"z\"\n", "_", ` > "a" || `},
+	chains := []struct{ name, setup, target, read, op string }{
+		{"And", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", "a[0]", ` > "a" && `},
+		{"Or", "a = [\"p\" \"q\"]\nx = \"z\"\n", "_", "a[0]", ` > "a" || `},
+		{"OwnedAnd", "a = [\"p\" \"q\"]\nx = \"z\"\n", "x", `(a ⊕ ["w"])[0]`, ` > "a" && `},
+		{"OwnedOr", "a = [\"p\" \"q\"]\nx = \"z\"\n", "_", `(a ⊕ ["w"])[0]`, ` > "a" || `},
 	}
 	for _, chain := range chains {
 		for _, n := range []int{1024, 2048, 4096, 8192} {
-			reads := strings.Repeat("a[0]"+chain.op, n-1) + "a[0]"
+			reads := strings.Repeat(chain.read+chain.op, n-1) + chain.read
 			plans := assignPlans(compileBenchScript(b, chain.setup+chain.target+" = ("+reads+")\nx")[0])
 			plan := plans[len(plans)-1]
 			b.Run(fmt.Sprintf("%s/%d", chain.name, n), func(b *testing.B) {
