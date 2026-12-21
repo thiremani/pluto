@@ -713,7 +713,8 @@ binding mapped from an outcome that may skip ends with what it holds then,
 pairs with a policy on each binding the skip reaches, while a mapping to
 `_`, which keeps nothing, carries none; a `first` binds its outcome on a line
 of its own, `%t0 =`, and the selection follows one level in: a `first I64`
-line, which names the whole selection and its type, then a `fallback` label
+line, which names the whole selection and its type, or the bare word where it
+is only tested and has no value (decided 2026-12-20), then a `fallback` label
 for each side after the first, with every side one level further in, so the
 labels line up, the sides line up, and no column depends on a name's width;
 no side carries a `yield` line, a side's value being its last outcome; a
@@ -873,14 +874,17 @@ same rule, releasing what an iteration left at that iteration's end, inside
 the domain.
 
 A condition of several slots prints as an eval does (Step 6's seventh slice,
-decided 2026-11-29): a `check`, `first` or `last` lists each slot's type,
-`%t0 = check I64, I64 Pair(1, 2) > Pair(0, 5)` and `first I64, I64`, and a
-mapping or a release names one slot of any outcome of several with `#N`,
-`x = %t0#1` and `drop %t1#0 [on-fallback]`. A side is a region whose last
-node is its value. A side of one slot that pairs with several, as each side of
-a `first` and a `last`'s final side do, ends with `%t3 = align I64, I64 %t2`,
-which repeats the one slot of the node just before it; building nothing, it
-prints no ownership word, and transfers and releases name the node it repeats.
+decided 2026-11-29): a `check` lists each slot's type, as a `first` or `last`
+whose value is read does, `%t0 = check I64, I64 Pair(1, 2) > Pair(0, 5)` and
+`first I64, I64`, and a mapping or a release names one slot of any outcome of
+several with `#N`, `x = %t0#1` and `drop %t1#0 [on-fallback]`. A side is a
+region whose last node is its value. A side of one slot that pairs with
+several, as each side of a `first` and a `last`'s final side do where the
+selection's value is read, ends with `%t3 = align I64, I64 %t2`, which repeats
+the one slot of the node just before it; building nothing, it prints no
+ownership word, and transfers and releases name the node it repeats. Where the
+selection is only tested, such a side's one slot gates every slot, with no
+`align` (decided 2026-12-20).
 In the `last` a gate takes, a side of several slots before a `next` ends with
 `%t2 = all %t1`, the first line that binds a result and prints no type, having
 no value: one bit, set where every slot of the node before it yielded. A
@@ -2355,9 +2359,13 @@ mapping or a gate, so a `first` that is a side of a `last` binds none, as a
 `last` in a `first` binds none (decided 2026-11-26). A gate takes a `first`'s
 own outcome as it takes a `last`'s:
 `x = a > 9 || b > 0 7` prints `%t0 =`, the `first` of two checks, and then
-`gate %t0`. A selection that is only tested still prints the type the solver
-gives its `||` or `&&`, which for an `||` is the one type its sides share:
-the solver holds a gate's `||` to that rule too, though a gate takes no value.
+`gate %t0`. A selection that is only tested has no value (decided 2026-12-20,
+replacing 2026-11-26's head line of the solver's type): the solver gives each
+slot of its `||` or `&&` no type, so its sides need not share one, as in
+`x = n > 0 || f > 0.0 7` with `f` a float, and its head prints the bare word.
+Its sides pair by count alone, so one of a single slot gates every slot with
+no `align`, and the validator rejects a mapping, a check, a side that pairs
+and an `align` that reads its value.
 
 A node no mapping takes from is only tested, whatever its kind: every node of
 a gate's condition, and every node of a side before the final one of a
@@ -2439,7 +2447,7 @@ assign c
 
     execute
         %t0 =
-            last I64
+            last
                 %t1 = eval owned Str sarr[n] [on-oob=skip]
             next
                 %t2 = check I64 n > 0
@@ -2537,7 +2545,8 @@ assign x, y
 ```
 
 Each side of a `first`, and a `last`'s final side, has the selection's slots,
-and one of a single slot ends with an `align` that repeats it: above, `G(7)`
+and one of a single slot ends with an `align` that repeats it where the
+selection's value is read (§12): above, `G(7)`
 runs once, for the slot the check left empty, and that slot takes its value.
 The node an `align` repeats runs as a node of one slot, deciding its own
 fallbacks by its own yield, and the `align` records which slots take its
