@@ -25,15 +25,13 @@ type condTemp struct {
 // bounds. The retained values drive the gate but are not a result, so they are
 // freed here (a heap LHS computed only to test a gate must not leak).
 func (c *Compiler) compileGate(expr ast.Expression) llvm.Value {
-	// The gate is the conjunction of the per-slot conditions the spine
-	// returns: for comparisons "did every cell hold", for a value-position ||
-	// "did every slot yield" — a > 2 || b > 3 gates on a>2 OR b>3, which IS its
-	// yield flag — and for a read, evaluated as a leaf, its in-bounds bit.
+	// The gate is the conjunction of the per-slot conditions the tested side
+	// returns: for comparisons "did every cell hold", for an || "did every slot
+	// yield" — a > 2 || b > 3 gates on a>2 OR b>3, which IS its yield flag —
+	// and for a read, evaluated as a leaf, its in-bounds bit.
 	c.pushCondLHSFrame()
 	defer c.popCondLHSFrame()
-	conds, temps := c.prepareSpine(expr, nil, nil)
-	c.cleanupCondExprElse(temps)
-	if gate := c.foldSlotConds(conds); !gate.IsNil() {
+	if gate := c.foldSlotConds(c.runTestedSide(expr, nil)); !gate.IsNil() {
 		return gate
 	}
 	return llvm.ConstInt(c.Context.Int1Type(), 1, false)
@@ -846,6 +844,10 @@ func (c *Compiler) extractGatingAndSlots(and *ast.InfixExpression, info *ExprInf
 // otherwise defers until a slot commits, so a divide in it still stops the
 // program. It releases what side built and returns side's slot conditions.
 func (c *Compiler) runTestedSide(side ast.Expression, needed []llvm.Value) []llvm.Value {
+	if logical, ok := side.(*ast.InfixExpression); ok && (logical.IsLogicalOr() || logical.IsLogicalAnd()) {
+		return c.testLogical(logical, needed)
+	}
+
 	before := c.frameMaskKeys()
 	conds, temps := c.prepareSpine(side, needed, nil)
 
@@ -865,6 +867,43 @@ func (c *Compiler) runTestedSide(side ast.Expression, needed []llvm.Value) []llv
 
 	c.freeCondTemps(temps)
 	c.freeUnmovedMasksSince(before)
+	return conds
+}
+
+// testLogical runs expr, an || or an && whose value nothing reads, for the
+// slots needed names and returns its slot conditions, building no value. Each
+// side runs as a tested side, the right one as a unit for the needed slots an
+// ||'s left side missed or an &&'s held. A needed slot yields where the right
+// side held it, or where an ||'s left side did.
+func (c *Compiler) testLogical(expr *ast.InfixExpression, needed []llvm.Value) []llvm.Value {
+	info := c.ExprCache[key(c.FuncNameMangled, expr)]
+	needed = c.ownNeed(info, needed)
+	n := len(info.OutTypes)
+
+	lConds := c.runTestedSide(expr.Left, needed)
+	held := c.narrowNeeded(needed, lConds, n)
+	rightNeed := held
+	if expr.IsLogicalOr() {
+		rightNeed = c.narrowNeeded(needed, c.missedConds(lConds), n)
+	}
+
+	i1 := Int{Width: 1}
+	rightHeld := c.clearedFlags("tested_rhs_held.mem", n)
+	c.withCondBranch(c.orSlotConds(rightNeed, "tested_some_needed"), "tested_rhs", func() {
+		c.markSlotChecks(expr.Right, c.slotChecksWith(expr, rightNeed))
+		taken := c.narrowNeeded(rightNeed, c.runTestedSide(expr.Right, rightNeed), n)
+		for i, flag := range rightHeld {
+			c.createStore(c.trueIfNil(slotCondAt(taken, i)), flag, i1)
+		}
+	}, nil)
+
+	conds := make([]llvm.Value, n)
+	for i, flag := range rightHeld {
+		conds[i] = c.createLoad(flag, i1, fmt.Sprintf("tested_rhs_held_%d", i))
+		if expr.IsLogicalOr() {
+			conds[i] = c.orSlotConds([]llvm.Value{slotCondAt(held, i), conds[i]}, fmt.Sprintf("tested_yield_%d", i))
+		}
+	}
 	return conds
 }
 

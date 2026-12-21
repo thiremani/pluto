@@ -334,6 +334,11 @@ func TestCollectionTypeErrors(t *testing.T) {
 			expectError: "table rows require statically sized cells",
 		},
 		{
+			name:        "RangedTableCellInTestedOr",
+			script:      "i = 0:3\nf = 2.5\ntable = [\n  : Value\n    ((i > 1 || f < 0.0) && 7)\n]",
+			expectError: "table rows require statically sized cells",
+		},
+		{
 			name:        "RaggedArrayRow",
 			script:      "arr = [\n    1 0\n    0\n]",
 			expectError: "bracket literal row 2 has 1 cells, expected 2",
@@ -692,6 +697,7 @@ r = Two(a, b)
 		{name: "MismatchInTuple", script: "a, b = Pair(1) + Three(1)\na, b", errors: []string{`operand mismatch: "+" has 2 values on its left but 3 values on its right`}},
 		{name: "AndMismatchInTuple", script: "a, b, c = Pair(1 > 0) && Three(1)\na, b, c", errors: []string{`operand mismatch: "&&" has 2 values on its left but 3 values on its right`}},
 		{name: "AndMismatchUnderOrInGate", script: "a = Pair(1) > 0 && Three(1) > 0 || 1 > 0  7\na", errors: []string{`operand mismatch: "&&" has 2 values on its left but 3 values on its right`}},
+		{name: "OrMismatchInGate", script: "a = Pair(1) > 0 || Three(1) > 0  7\na", errors: []string{`operand mismatch: "||" has 2 values on its left but 3 values on its right`}},
 		{name: "MismatchUnderOperator", script: "a, b = (Pair(1) * Three(1)) + Pair(1)\na, b", errors: []string{`operand mismatch: "*" has 2 values on its left but 3 values on its right`}},
 		{name: "MismatchUnderPrefix", script: "a, b = -(Pair(1) * Three(1))\na, b", errors: []string{`operand mismatch: "*" has 2 values on its left but 3 values on its right`}},
 		{name: "UndefinedCallInArgument", script: "r = Two(Missing(1))\nr", errors: []string{"undefined function: Missing"}},
@@ -1391,6 +1397,13 @@ func TestLogicalAndDiagnostics(t *testing.T) {
 			script:      "a = 1\nx = a > 0 && 10 || \"s\"",
 			expectError: "logical OR value operands must have matching output types, got I64 and Str",
 		},
+		{
+			// An && only tested gates on its final side too, so that side
+			// may not be an array either.
+			name:        "TestedAndArrayFinalRejected",
+			script:      "a = [1 2]\nb = [3 4]\nn = 1\nx = (n > 0 && (a + b[9])) && 7",
+			expectError: "logical AND condition must produce scalar values, not an array",
+		},
 	}
 
 	for _, tc := range cases {
@@ -1487,6 +1500,25 @@ func TestLogicalOrDiagnostics(t *testing.T) {
 			name:        "DeepOrChainUnconditionalFinalArmCannotGate",
 			script:      "a = 1\nb = 2\nc = 3\nx = a > 0 || b > 5 || c 7",
 			expectError: "statement condition can never fail",
+		},
+		{
+			// A comparison reads its operands' values, even as a gate's
+			// condition, so an || there must agree on a type.
+			name:        "ComparedOrTypesMustMatch",
+			script:      "a = [1 2]\nb = [1.5 2.5]\nx = 0\nx = (a[0] || b[0]) > 5  7",
+			expectError: "logical OR value operands must have matching output types, got I64 and F64",
+		},
+		{
+			// An || only tested needs no type its sides agree on, but an
+			// array side yields a mask, a value, which nothing tests.
+			name:        "TestedOrArrayLeftRejected",
+			script:      "a = [1 2]\nb = [3 4]\nn = 1\nx = ((a + b[9]) || n > 0) && 7",
+			expectError: "logical OR condition must produce scalar values, not an array",
+		},
+		{
+			name:        "TestedOrArrayRightRejected",
+			script:      "a = [1 2]\nb = [3 4]\nn = 1\nx = (n > 0 || (a + b[9])) && 7",
+			expectError: "logical OR condition must produce scalar values, not an array",
 		},
 	}
 
@@ -1608,6 +1640,7 @@ func TestLogicalChainGrouping(t *testing.T) {
 		{"UnusedAndGroupedRight", "n = 1\nx = (n > 0 && (n > 1 && 5) || n > 2) && 7\nx", unusedMsg + "5", 22},
 		{"UnusedAndEndsInFallback", "n = 1\nx = ((n > 0 && (n < 0 || 0)) || n < 0) && 7\nx", unusedMsg + "((n < 0) || 0)", 13},
 		{"UnusedAndInGate", "n = 1\nx = n > 9 || n > 0 && n 5\nx", unusedMsg + "n", 20},
+		{"UnusedAndInLastOperand", "n = 1\nx = n > 9 || (n > 0 && (n > 1 || (n > 2 && n))) 7\nx", unusedMsg + "n", 41},
 		{"UsedAndEndsInValue", "n = 1\nx = n > 0 && 5 || 7\nx", "", 0},
 		{"UnusedAndEndsInRead", "arr = [1 2]\nx = (arr[0] > 0 && arr[9] || arr[1] > 0) && 7\nx", "", 0},
 

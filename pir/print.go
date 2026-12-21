@@ -265,10 +265,10 @@ func (sel selection) sideResolver(i int, by resolver) resolver {
 
 // writeSelection writes a first or a last: the line that binds its outcome
 // where it binds one, then the head line naming the selection and its slots'
-// types, each side's nodes one level further in, and the clause word before
-// every side after the first. A selection that binds no outcome prints its head where the
-// outcome line would have gone, so its sides stay one level in from it. by is
-// what resolves a failure of the selection.
+// types where it has a value, each side's nodes one level further in, and the
+// clause word before every side after the first. A selection that binds no
+// outcome prints its head where the outcome line would have gone, so its sides
+// stay one level in from it. by is what resolves a failure of the selection.
 func (p *AssignPlan) writeSelection(b *strings.Builder, indent string, sel selection, by resolver, expanded bool, index NodeIndex, drops ReleaseIndex) {
 	head := indent
 	if sel.id != NoOutcome {
@@ -276,7 +276,11 @@ func (p *AssignPlan) writeSelection(b *strings.Builder, indent string, sel selec
 		head = indent + level
 	}
 
-	fmt.Fprintf(b, "%s%s %s\n", head, sel.word, typesString(sel.types))
+	line := head + sel.word
+	if HasValue(sel.types) {
+		line += " " + typesString(sel.types)
+	}
+	fmt.Fprintf(b, "%s\n", line)
 	for i, side := range sel.sides {
 		if i > 0 {
 			fmt.Fprintf(b, "%s%s\n", head, sel.clause)

@@ -315,7 +315,7 @@ func lastGatePlan() *AssignPlan {
 	return &AssignPlan{
 		Head: Head{Label: "assign s", Source: `s = sarr[1] > "m" && t > "a" u`},
 		Execute: []Node{
-			&Last{Result: 0, Types: []Type{str}, Sides: [][]Node{
+			&Last{Result: 0, Types: []Type{NoValue{}}, Sides: [][]Node{
 				{
 					&Eval{Result: 1, Expr: r1, Slots: []Slot{ownedSlot(str)}, Checked: true},
 					&Check{Result: 2, Expr: greater(r1, strLit("m")), Slots: []Slot{ownedSlot(str)}, Selections: []SelectionRef{{Expr: r1, Outcome: 1}}},
@@ -401,7 +401,7 @@ func firstGatePlan() *AssignPlan {
 	return &AssignPlan{
 		Head: Head{Label: "assign s", Source: `s = sarr[9] > "a" || t > "b" u`},
 		Execute: []Node{
-			&First{Result: 0, Types: []Type{str}, Sides: [][]Node{
+			&First{Result: 0, Types: []Type{NoValue{}}, Sides: [][]Node{
 				{
 					&Eval{Result: 1, Expr: r9, Slots: []Slot{ownedSlot(str)}, Checked: true},
 					&Check{Result: 2, Expr: greater(r9, strLit("a")), Slots: []Slot{ownedSlot(str)}, Selections: []SelectionRef{{Expr: r9, Outcome: 1}}},
@@ -417,14 +417,14 @@ func firstGatePlan() *AssignPlan {
 }
 
 // testedFirstPlan is `x = (sarr[9] || MkStr(b) > "a") && 7`, before
-// elaboration: a first of strings that a last of an integer only tests, its
-// own sides an eval and a check.
+// elaboration: a first with no value that a last of an integer only tests,
+// its own sides an eval and a check of strings.
 func testedFirstPlan() *AssignPlan {
 	i64, str := testType("I64"), testType("Str")
 	return &AssignPlan{
 		Head: Head{Label: "assign x", Source: `x = (sarr[9] || MkStr(b) > "a") && 7`},
 		Execute: []Node{&Last{Result: 0, Types: []Type{i64}, Sides: [][]Node{
-			{&First{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+			{&First{Result: NoOutcome, Types: []Type{NoValue{}}, Sides: [][]Node{
 				{&Eval{Result: 1, Expr: read("sarr", 9), Slots: []Slot{ownedSlot(str)}, Checked: true}},
 				{&Check{Result: 2, Expr: greater(call("MkStr", ident("b")), strLit("a")), Slots: []Slot{ownedSlot(str)}}},
 			}}},
@@ -1763,10 +1763,10 @@ func TestValidateNestedFirstRejects(t *testing.T) {
 }
 
 // Plan §12: a gate takes a first's own outcome, and a first that is a side of
-// a last binds none, as a last in a first does. What resolves a failure is the
-// nearest fallback that follows a side holding the node, however deep, and a
-// release carries that word; what a node that is only tested built is dropped
-// without one.
+// a last binds none, as a last in a first does; one only tested has no value
+// and prints no type. What resolves a failure is the nearest fallback that
+// follows a side holding the node, however deep, and a release carries that
+// word; what a node that is only tested built is dropped without one.
 func TestRenderNestedFirst(t *testing.T) {
 	gated := firstGatePlan()
 	Elaborate(gated)
@@ -1776,7 +1776,7 @@ func TestRenderNestedFirst(t *testing.T) {
 
     execute
         %t0 =
-            first Str
+            first
                 %t1 = eval owned Str sarr[9] [on-oob=fallback]
                 %t2 = check owned Str %t1 > "a"
                 drop %t2
@@ -1867,7 +1867,7 @@ func TestRenderNestedFirst(t *testing.T) {
     execute
         %t0 =
             last I64
-                first Str
+                first
                     %t1 = eval owned Str sarr[9] [on-oob=fallback]
                     drop %t1
                 fallback
@@ -2068,8 +2068,9 @@ func TestValidateLastRejects(t *testing.T) {
 }
 
 // Plan §12: a last prints as a first does, its sides in order under next. A
-// gate takes the last's own outcome, and a mapping takes it by one transfer,
-// the final side's. Each side that was only tested is dropped inline.
+// gate takes the last's own outcome, which has no value, and a mapping takes
+// one by one transfer, the final side's. Each side that was only tested is
+// dropped inline.
 func TestRenderLast(t *testing.T) {
 	gated := lastGatePlan()
 	Elaborate(gated)
@@ -2079,7 +2080,7 @@ func TestRenderLast(t *testing.T) {
 
     execute
         %t0 =
-            last Str
+            last
                 %t1 = eval Str sarr[1] [on-oob=skip]
                 %t2 = check Str %t1 > "m"
             next
@@ -2692,6 +2693,23 @@ func TestValidateSlotsRejects(t *testing.T) {
 				&Align{Result: 2, Types: []Type{i64, i64}, Source: 1},
 			}
 		}, "side %t1 of last %t0 ends with an align, and only a side that pairs repeats a slot"},
+		{"AlignOnSideOfFirstWithNoValue", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Types = []Type{NoValue{}, NoValue{}}
+		}, "side %t2 of first %t0 ends with an align, and only a side that pairs repeats a slot"},
+		{"AlignOnFinalSideOfLastWithNoValue", alignLastPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Types = []Type{NoValue{}, NoValue{}}
+		}, "side %t2 of last %t0 ends with an align, and only a side that pairs repeats a slot"},
+		{"MappedSlotWithNoValue", alignLastPlan, func(p *AssignPlan) {
+			l := lastAt(p, 0)
+			l.Types = []Type{NoValue{}, NoValue{}}
+			l.Sides[1] = l.Sides[1][:1]
+		}, "commit references %t0 slot 0, which has no value"},
+		{"ValueSideWithNoValue", finalFirstPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[1][0].(*First).Types = []Type{NoValue{}}
+		}, "the first in side 2 of last %t0 has no value, and the last takes its value"},
+		{"AlignOfNoValue", alignedFirstPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[1][0].(*First).Types = []Type{NoValue{}}
+		}, "align %t5 repeats %t2, which has no value"},
 		{"AllInValueLast", alignLastPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[0] = append(lastAt(p, 0).Sides[0], &All{Result: 2, Source: 1})
 		}, "side %t1 of last %t0 ends with an all, and only a side before a next in the last a gate takes folds"},
@@ -2882,6 +2900,9 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		{"SelectionOfAnotherOutcome", checkSelectionPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[1][1].(*Check).Selections[0].Outcome = 3
 		}, "check %t6 names %t3, and the first in its place binds %t2"},
+		{"SelectionWithNoValue", checkSelectionGatePlan, func(p *AssignPlan) {
+			firstAt(p, 0).Types = []Type{NoValue{}}
+		}, "check %t3 reads %t0, ((a > 9) || 4), which has no value"},
 		{"SelectionBindsNone", checkSelectionPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[1][0].(*First).Result = NoOutcome
 		}, "check %t6 names %t2, and the first in its place binds no outcome"},

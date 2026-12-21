@@ -25,6 +25,7 @@ const (
 	TableKind
 	ArrayRangeKind
 	StructKind
+	NoValueKind
 )
 
 // Type is the interface for all types in our language.
@@ -86,6 +87,16 @@ func (u Unresolved) Kind() Kind     { return UnresolvedKind }
 func (u Unresolved) String() string { return "?" } // human-friendly
 func (u Unresolved) Mangle() string { return "X" } // placeholder for unresolved
 func (u Unresolved) Key() Type      { return u }
+
+// NoValue is the type of each slot of an || or an && whose value nothing
+// reads, only whether it yields, so its sides' types need not agree. It never
+// types a binding or an argument, so it has no mangled name.
+type NoValue struct{}
+
+func (n NoValue) Kind() Kind     { return NoValueKind }
+func (n NoValue) String() string { return "no value" }
+func (n NoValue) Mangle() string { panic("internal: a slot with no value has no mangled name") }
+func (n NoValue) Key() Type      { return n }
 
 // Int represents an integer type with a given bit width.
 type Int struct {
@@ -279,7 +290,7 @@ func IsFullyResolvedType(t Type) bool {
 	switch tt := t.(type) {
 	case Unresolved:
 		return false
-	case Int, Float, StrG, StrH:
+	case Int, Float, StrG, StrH, NoValue:
 		return true
 	case Ptr:
 		return IsFullyResolvedType(tt.Elem)
@@ -715,7 +726,7 @@ func canRefineStruct(oldStruct, newStruct Struct) bool {
 
 func typeComparer(k Kind) func(a, b Type) bool {
 	switch k {
-	case UnresolvedKind:
+	case UnresolvedKind, NoValueKind:
 		return eqUnresolved
 	case IntKind:
 		return eqInt

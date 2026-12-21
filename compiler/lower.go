@@ -192,8 +192,8 @@ func (c *Compiler) lowerTested(node pir.Node, need slotMask) slotMask {
 // mask of need's width saying which requested slots yielded: an align repeats
 // a one-slot node entered whole and spreads its yield only to requesting
 // slots, an all runs its multi-slot node whole and folds all slots into one
-// bit gating need, and a one-slot side in a multi-slot last runs whole and
-// spreads its yield to need.
+// bit gating need, and a one-slot side in a multi-slot first or last runs
+// whole and spreads its yield to need.
 func (c *Compiler) lowerTestedSide(side []pir.Node, need slotMask) slotMask {
 	switch n := side[len(side)-1].(type) {
 	case *pir.Align:
@@ -503,13 +503,17 @@ func (c *Compiler) withSelections(sels []pir.SelectionRef, need slotMask, select
 }
 
 // lowerSelectionRef runs the node sel names under its reader's need and returns
-// its value and the mask of slots that yielded.
+// its value and the mask of slots that yielded. A first its reader only tests
+// gives no value.
 func (c *Compiler) lowerSelectionRef(sel pir.SelectionRef, need slotMask) loweredValue {
 	node := c.currentStmtCtx().nodes[sel.Outcome]
 	need = c.operandNeed(sel.Expr, need)
 	if sup, isSupplier := node.(pir.Supplier); isSupplier {
 		src := c.lowerSource(sup, need)
 		return loweredValue{out: src.out, yielded: src.yielded}
+	}
+	if sel.Tested {
+		return loweredValue{yielded: c.lowerTested(node, need)}
 	}
 	return c.lowerWhole(node, need)
 }

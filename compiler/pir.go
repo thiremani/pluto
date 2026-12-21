@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/thiremani/pluto/ast"
@@ -526,16 +527,17 @@ func (c *Compiler) buildLetPlan(stmt *ast.LetStatement, fn string) *pir.AssignPl
 // buildCondition plans a gate's conditions as the nodes of the region before
 // the gate, the last of them the one it takes, and returns the outcome ID
 // after them: one condition is a check, after its selections, a first or an
-// eval, and the conjuncts of an && are the sides of a last whose slots are
-// the final one's, each side before it folding into one bit. It returns no
-// nodes for a statement without a gate.
+// eval, and the conjuncts of an && are the sides of a last with no value in
+// each of the final one's slots, each side before it folding into one bit. It
+// returns no nodes for a statement without a gate.
 func (c *Compiler) buildCondition(conds []ast.Expression) ([]pir.Node, pir.OutcomeID) {
 	if len(conds) == 0 {
 		return nil, 0
 	}
 
 	if len(conds) > 1 {
-		last := c.buildLast(conds, c.planTypes(conds[len(conds)-1]), 0, 1, true)
+		n := len(c.ExprCache[key(c.FuncNameMangled, conds[len(conds)-1])].OutTypes)
+		last := c.buildLast(conds, slices.Repeat([]pir.Type{pir.NoValue{}}, n), 0, 1, true)
 		return []pir.Node{last}, pir.OutcomeID(pir.Outcomes(last))
 	}
 	nodes := c.buildNode(conds[0], 0, true)
@@ -568,16 +570,16 @@ func (c *Compiler) buildNode(expr ast.Expression, id pir.OutcomeID, binds bool) 
 
 // buildLast plans sides as one last of types whose outcome is result, its own
 // sides starting at sideStart; result is pir.NoOutcome for a last that is a
-// side of a first, which binds none. Its final side pairs with types; a side
-// before it gates them, or folds into one bit in the last a gate takes, as
-// gateList says this one is.
+// side of a first, which binds none. Its final side pairs with types where
+// they have a value; a side before it gates them, or folds into one bit in
+// the last a gate takes, as gateList says this one is.
 func (c *Compiler) buildLast(sides []ast.Expression, types []pir.Type, result, sideStart pir.OutcomeID, gateList bool) *pir.Last {
 	last := &pir.Last{Result: result, Types: types, Sides: make([][]pir.Node, len(sides))}
 	next := sideStart
 	final := len(sides) - 1
 	for i, side := range sides {
 		var pairWith []pir.Type
-		if i == final {
+		if i == final && pir.HasValue(types) {
 			pairWith = types
 		}
 		last.Sides[i] = c.buildSide(side, next, pairWith, gateList && i < final)
@@ -587,15 +589,20 @@ func (c *Compiler) buildLast(sides []ast.Expression, types []pir.Type, result, s
 }
 
 // buildFirst plans the || expr as one first whose outcome is result, its own
-// sides starting at sideStart, each pairing with its slots; result is
-// pir.NoOutcome for a first that is a side of a last, which binds none.
+// sides starting at sideStart, each pairing with its slots where they have a
+// value; result is pir.NoOutcome for a first that is a side of a last, which
+// binds none.
 func (c *Compiler) buildFirst(expr ast.Expression, result, sideStart pir.OutcomeID) *pir.First {
 	sides := ast.LogicalSides(expr, token.SYM_COND_OR)
 	first := &pir.First{Result: result, Types: c.planTypes(expr), Sides: make([][]pir.Node, len(sides))}
+	var pairWith []pir.Type
+	if pir.HasValue(first.Types) {
+		pairWith = first.Types
+	}
 
 	next := sideStart
 	for i, side := range sides {
-		first.Sides[i] = c.buildSide(side, next, first.Types, false)
+		first.Sides[i] = c.buildSide(side, next, pairWith, false)
 		next += sideOutcomes(first.Sides[i])
 	}
 	return first
@@ -690,12 +697,16 @@ func (c *Compiler) buildSelections(sels []pir.SelectionRef, id pir.OutcomeID) ([
 	return nodes, refs, id
 }
 
-// planTypes lists the solved type of each slot of expr, as a plan carries it.
+// planTypes lists the solved type of each slot of expr, as a plan carries it:
+// a slot with no value as pir's own.
 func (c *Compiler) planTypes(expr ast.Expression) []pir.Type {
 	solved := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
 	types := make([]pir.Type, len(solved))
 	for i, t := range solved {
 		types[i] = t
+		if _, none := t.(NoValue); none {
+			types[i] = pir.NoValue{}
+		}
 	}
 	return types
 }

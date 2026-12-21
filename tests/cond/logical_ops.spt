@@ -892,6 +892,70 @@ roOut = 5
 roOut = (b > 9 || rgArr[9]) && 7
 "ReadEndsTestedOr: -roIn -roOut"
 
+# A gate only tests its ||, so the sides need not share a type, and where
+# neither yields the target keeps its old value.
+tgIn = 5
+tgIn = b < 0 || f > 0.0  7
+tgOut = 5
+tgOut = b < 0 || f < 0.0  7
+"TestedOrGate: -tgIn -tgOut"
+
+# An || before && is only tested too: a number may fall back to a float or
+# to a string, and where neither yields the target keeps its old value.
+taFloats = [1.5 2.5]
+taNum = 5
+taNum = (rgArr[9] || taFloats[0]) && 7
+taStr = 5
+taStr = (rgArr[9] || aoStrs[0]) && 8
+taNone = 5
+taNone = (rgArr[9] || aoStrs[9]) && 9
+"TestedOrAndLeft: -taNum -taStr -taNone"
+
+# A comparison reads its operand's value, but not that of an || an && in the
+# operand only tests.
+tcIn = 5
+tcIn = ((rgArr[9] || aoStrs[0]) && 7) > 5
+tcOut = 5
+tcOut = ((rgArr[9] || aoStrs[9]) && 7) > 5
+"TestedOrSelection: -tcIn -tcOut"
+
+# A side of one slot gates both slots of a gate's || of two, and so does the
+# final side of one slot of an && in it.
+tsIn = 4
+tsIn = (Pair(5, 7) > Pair(1, 8) && b > 0) || b > 0  3
+tsOut = 4
+tsOut = (Pair(5, 7) > Pair(1, 8) && b > 0) || b > 6  3
+"TestedOrOneSlotSide: -tsIn -tsOut"
+
+# A gate before an array of reads tests its || the same way.
+tlGate = [9]
+tlGate = b < 0 || f > 0.0  [rgArr[0] 1]
+"TestedOrGateArray: -tlGate"
+
+# Cells of an array test their ||s the same way, including one an && only
+# tests, and a cell where nothing yields fills with zero.
+tlCells = [((rgArr[0] || aoStrs[9]) && 1) ((rgArr[9] || aoStrs[0]) && 2) ((rgArr[9] || aoStrs[9]) && 3) ((b > 0 && (rgArr[9] || aoStrs[0])) && 4) ((b < 0 && (rgArr[0] || aoStrs[0])) && 5)]
+"TestedOrCells: -tlCells"
+
+# A cell runs its tested ||'s right side only where the left side missed, so
+# Loud does not print.
+tzCell = [((rgArr[0] > 0 || Loud(3) > 0) && 6)]
+"TestedOrLazyCell: -tzCell"
+
+# A tested && of two slots holds only where both sides do: its right side, a
+# one-slot || of mixed types, holds for both slots, but its left side only for
+# slot 1, so slot 0 keeps its old value.
+tpA, tpB = 4, 4
+tpA, tpB = (Pair(rgArr[1], 9) > Pair(5, 5) && (b > 0 || f > 0.0)) && Pair(7, 8)
+"TestedAndPairs: -tpA -tpB"
+
+# A tested && checks its right side only in the slots its left side held: the
+# first comparison fails in slot 1, and slot 0 is not needed, so the call after
+# it never runs and Loud does not print.
+tdA, tdB = 4, 4
+tdA, tdB = (Pair(rgArr[1], 9) > Pair(5, 5) && Pair(9, 1) > Pair(5, 5) > Pair(Loud(1), 0)) && Pair(7, 8)
+"TestedAndNeededChecks: -tdA -tdB"
+
 # A read among a ranged gate's conjuncts is tested on every iteration.
 rlIter = 0:3
 rlCount = 0

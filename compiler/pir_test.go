@@ -1354,7 +1354,7 @@ x, three, t, u, lb`)
 
     execute
         %t0 =
-            last Str
+            last
                 %t1 = check I64 n > 0
             next
                 %t2 = check owned Str MkStr(n) > "a"
@@ -2229,7 +2229,7 @@ x, v, t, u, y`)
 
     execute
         %t0 =
-            first I64
+            first
                 %t1 = check I64 a > 9
             fallback
                 %t2 = check I64 b > 0
@@ -2246,8 +2246,8 @@ x, v, t, u, y`)
 
     execute
         %t0 =
-            first I64
-                last I64
+            first
+                last
                     %t1 = check I64 a > 9
                 next
                     %t2 = check I64 b > 0
@@ -2269,7 +2269,7 @@ x, v, t, u, y`)
     execute
         %t0 =
             last I64
-                first I64
+                first
                     %t1 = check I64 a > 9
                 fallback
                     %t2 = check I64 b > 0
@@ -2286,8 +2286,8 @@ x, v, t, u, y`)
 
     execute
         %t0 =
-            last I64
-                first I64
+            last
+                first
                     %t1 = check I64 a > 9
                 fallback
                     %t2 = check I64 b > 0
@@ -2307,7 +2307,7 @@ x, v, t, u, y`)
 
     execute
         %t0 =
-            first Str
+            first
                 %t1 = eval owned Str sarr[9] [on-oob=fallback]
                 %t2 = check owned Str %t1 > "a"
                 drop %t2
@@ -2381,7 +2381,7 @@ x, v, t, u, y`)
     execute
         %t0 =
             last I64
-                first Str
+                first
                     %t1 = eval owned Str sarr[9] [on-oob=fallback]
                     drop %t1
                 fallback
@@ -2396,9 +2396,10 @@ x, v, t, u, y`)
 }
 
 // A read is a condition wherever one is only tested: an eval that yields
-// where its index is in bounds, as a gate's condition and as a side before
-// the final one of a last, in a gate and in a value, whose type it need not
-// share. What the read built is released whether or not it yielded.
+// where its index is in bounds, as a gate's condition, as a side before the
+// final one of a last, in a gate and in a value, and as a side of a first only
+// tested, whose types it need not share. What the read built is released
+// whether or not it yielded.
 func TestPlanGoldenReadConditions(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
@@ -2409,9 +2410,10 @@ s = "old" ⊕ "!"
 s = sarr[9] "new"
 c = sarr[n] && n > 0 7
 v = sarr[n] && 7
-s, c, v`)
+w = (sarr[n] || n > 0) && 7
+s, c, v, w`)
 
-	require.Equal(t, []string{"assign n", "assign sarr", "assign s", "assign s", "assign c", "assign v"}, planLabels(plans))
+	require.Equal(t, []string{"assign n", "assign sarr", "assign s", "assign s", "assign c", "assign v", "assign w"}, planLabels(plans))
 	require.Equal(t, `assign s
     source
         s = sarr[9] "new"
@@ -2434,7 +2436,7 @@ s, c, v`)
 
     execute
         %t0 =
-            last I64
+            last
                 %t1 = eval owned Str sarr[n] [on-oob=skip]
                 drop %t1
             next
@@ -2460,6 +2462,24 @@ s, c, v`)
     commit
         v = %t0 [on-skip=zero]
 `, plans[5].Render(true))
+	require.Equal(t, `assign w
+    source
+        w = (sarr[n] || n > 0) && 7
+
+    execute
+        %t0 =
+            last I64
+                first
+                    %t1 = eval owned Str sarr[n] [on-oob=fallback]
+                    drop %t1
+                fallback
+                    %t2 = check I64 n > 0
+            next
+                %t3 = eval I64 7
+
+    commit
+        w = %t0 [on-skip=zero]
+`, plans[6].Render(true))
 }
 
 // Plan §4, §12: conditions of several slots plan as checks, firsts and lasts
@@ -2506,11 +2526,13 @@ j = 4
 j = (Pair(1, 2) > Pair(0, 5) && Pair(1, 2) > Pair(0, 5)) || Pair(1, 2) > Pair(5, 0)  7
 hoA, hoB = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
 sx, sy = Pair(1, 2) > Pair(5, 0) && (1 > 2 || Loud(7))
-fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
+q = 4
+q = (Pair(5, 7) > Pair(1, 8) && n > 2) || n > 6  3
+fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy, q`)
 
 	require.Equal(t, []string{"assign fx, fy", "assign g", "assign g", "assign h", "assign h", "assign m",
 		"assign m", "assign n", "assign lx, ly", "assign kx, ky", "assign c", "assign j", "assign j",
-		"assign hoA, hoB", "assign sx, sy"}, planLabels(plans))
+		"assign hoA, hoB", "assign sx, sy", "assign q", "assign q"}, planLabels(plans))
 
 	require.Equal(t, `assign fx, fy
     source
@@ -2546,7 +2568,7 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
 
     execute
         %t0 =
-            last I64, I64, I64
+            last
                 %t1 = check I64, I64 Pair(1, 2) > Pair(0, 1)
                 %t2 = all %t1
             next
@@ -2563,7 +2585,7 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
 
     execute
         %t0 =
-            first I64, I64
+            first
                 %t1 = check I64, I64 Pair(5, 7) > Pair(1, 8)
             fallback
                 %t2 = check I64, I64 Pair(5, 7) > Pair(8, 1)
@@ -2625,8 +2647,8 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
 
     execute
         %t0 =
-            first I64, I64
-                last I64, I64
+            first
+                last
                     %t1 = check I64, I64 Pair(1, 2) > Pair(0, 5)
                 next
                     %t2 = check I64, I64 Pair(1, 2) > Pair(0, 5)
@@ -2677,6 +2699,27 @@ fx, fy, g, h, m, lx, ly, kx, ky, c, j, hoA, hoB, sx, sy`)
         sx = %t0#0 [on-skip=zero]
         sy = %t0#1 [on-skip=zero]
 `, plans[14].Render(false))
+	// A gate only tests its first, whose slots have no value: a side of one
+	// slot, or a last's final side of one, gates every slot with no align.
+	require.Equal(t, `assign q
+    source
+        q = (Pair(5, 7) > Pair(1, 8) && n > 2) || n > 6  3
+
+    execute
+        %t0 =
+            first
+                last
+                    %t1 = check I64, I64 Pair(5, 7) > Pair(1, 8)
+                next
+                    %t2 = check I64 n > 2
+            fallback
+                %t3 = check I64 n > 6
+        gate %t0
+            %t4 = eval I64 3
+
+    commit
+        q = %t4 [on-skip=keep]
+`, plans[16].Render(false))
 }
 
 // Plan §4, §12: an || in a comparison's operand, below its operators, is one
