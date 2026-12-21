@@ -157,8 +157,9 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   expression reads a destination of the call. In the issue's `Shrink` fixture,
   both `a[0:8]` and `a[0:8] + 0` must give `[20]`. An explicit snapshot must
   still give `[370]`. Cover computed array expressions too.
-- [ ] Borrow string elements. Copy an escaping element before releasing its
-  owner, including when the same assignment replaces the array.
+- [x] Borrow string elements ([#199](https://github.com/thiremani/pluto/pull/199)).
+  Copy an escaping element before releasing its owner, including when the
+  same assignment replaces the array.
 - [ ] Read a matrix cell in place. `m[i][j]` copies row `i` out of the flat
   buffer, reads cell `j` out of the copy and releases the row, so a cell that
   is only compared still allocates. Index the buffer directly, and borrow a
