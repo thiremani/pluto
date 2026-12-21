@@ -40,6 +40,9 @@ modified
 world
 ["hello" "world"]
 a b c
+seed!
+old1
+["new0"]
 func
 ["func" "test"]
 print

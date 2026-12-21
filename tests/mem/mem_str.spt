@@ -111,7 +111,7 @@ arrSlot
 
 # ============================================
 # Array string element tests
-# arr[i] returns an owned StrH copy
+# a binding assigned arr[i] holds its own StrH copy
 # ============================================
 
 # Create array and assign element to variable
@@ -137,6 +137,16 @@ p = arr3[0]
 q = arr3[1]
 r2 = arr3[2]
 p, q, r2
+
+# An element of an array the same statement replaces is copied before the
+# old array is released, so it outlives the array it came from
+arr6 = ["old0" "old1"]
+arr7 = ["new0"]
+aw = "seed" ⊕ "!"
+aw
+arr6, aw = arr7, arr6[1]
+aw
+arr6
 
 # ============================================
 # Array element as function argument

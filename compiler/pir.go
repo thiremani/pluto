@@ -441,8 +441,14 @@ func (c *Compiler) widenedRead(ident *ast.Identifier) bool {
 }
 
 // planSlot keeps the solver's type as the slot type and takes ownership from
-// effective storage: a name's own heap value is borrowed whole.
+// effective storage: a named array's string element is borrowed from the
+// array, and a name's own heap value is borrowed whole.
 func (c *Compiler) planSlot(expr ast.Expression, t Type) pir.Slot {
+	if read, isRead := expr.(*ast.ArrayRangeExpression); isRead && t.Kind() == StrKind {
+		if array, named := read.Array.(*ast.Identifier); named {
+			return pir.Slot{Type: t, Ownership: pir.Borrowed, Owner: array.Value}
+		}
+	}
 	ident, isIdent := expr.(*ast.Identifier)
 	storage := t
 	if isIdent {
