@@ -3617,6 +3617,18 @@ x`)
 	require.Contains(t, irBlock(ir, "sel_if"), "add i64 3, %")
 }
 
+// In `x = ((a[9] || a[1]) && 7) > 5` the check only tests the || that its &&
+// reads first: the first runs for its outcome alone, and no select builds the
+// value nothing reads, though its sides' types match and that value builds.
+func TestPlanTestedSelectionIR(t *testing.T) {
+	ir, _ := compileScriptAndCodeIR(t, "planTestedSelection", "", `a = [3 4]
+x = 2
+x = ((a[9] || a[1]) && 7) > 5
+x`)
+	require.Contains(t, ir, "%first_tested = ")
+	require.NotContains(t, ir, "whole_select")
+}
+
 // BenchmarkCompileReadChain compiles `x = (a[0] + … + a[0]) > 0`, its string
 // twin, `x = (a[0] > "a" && … && a[0])`, whose && tests every string it reads
 // but the last, and `_ = (a[0] > "a" || … || a[0])`, which discards every
