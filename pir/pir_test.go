@@ -20,7 +20,14 @@ func (unknownNode) node() {}
 
 // sameSpelling stands in for the compiler's binding-compatibility relation;
 // these tests exercise the plan invariants, not the type system.
-func sameSpelling(target, outcome Type) bool { return target.String() == outcome.String() }
+// sameSpelling stands in for the compiler's binding relation, which takes only
+// types a binding can have and panics on a NoValue.
+func sameSpelling(target, outcome Type) bool {
+	if target == (NoValue{}) || outcome == (NoValue{}) {
+		panic("internal: a slot with no value is no binding type")
+	}
+	return target.String() == outcome.String()
+}
 
 func intLit(value int64) ast.Expression {
 	lit := strconv.FormatInt(value, 10)
@@ -555,7 +562,7 @@ func gateListPlan() *AssignPlan {
 	return &AssignPlan{
 		Head: Head{Label: "assign h", Source: "h = Pair(1, 2) > Pair(0, 1) && Triple(1, 2, 3) > Triple(0, 5, 2) 7"},
 		Execute: []Node{
-			&Last{Result: 0, Types: []Type{i64, i64, i64}, Sides: [][]Node{
+			&Last{Result: 0, Types: []Type{NoValue{}, NoValue{}, NoValue{}}, Sides: [][]Node{
 				{&Check{Result: 1, Expr: greater(tuple("Pair", 1, 2), tuple("Pair", 0, 1)), Slots: i64Slots(2)}, &All{Result: 2, Source: 1}},
 				{&Check{Result: 3, Expr: greater(tuple("Triple", 1, 2, 3), tuple("Triple", 0, 5, 2)), Slots: i64Slots(3)}},
 			}},
@@ -1727,7 +1734,7 @@ func TestValidateNestedFirstRejects(t *testing.T) {
 			lastFirstAt(p, 0, 0).Sides[1] = []Node{&Eval{Result: 2, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}}
 		}, "the first in side 1 of last %t0 cannot fail, so the next after it would always run"},
 		{"TestedSideEndsInEvalThatCannotFail", testedFirstPlan, func(p *AssignPlan) {
-			lastFirstAt(p, 0, 0).Sides[1] = []Node{&Last{Result: NoOutcome, Types: []Type{str}, Sides: [][]Node{
+			lastFirstAt(p, 0, 0).Sides[1] = []Node{&Last{Result: NoOutcome, Types: []Type{NoValue{}}, Sides: [][]Node{
 				{&Check{Result: 2, Expr: greater(call("MkStr", ident("b")), strLit("a")), Slots: []Slot{ownedSlot(str)}}},
 				{&Eval{Result: 3, Expr: ident("t"), Slots: []Slot{borrowedSlot(str, "t")}}},
 			}}}
@@ -2210,6 +2217,7 @@ func TestValidatePrint(t *testing.T) {
 		{"MaySkip", func(p *PrintPlan) {
 			p.Evals[0].Expr, p.Evals[0].Checked = read("arr", 0), true
 		}, "print takes %t0, which may fail"},
+		{"SlotWithNoValue", func(p *PrintPlan) { p.Evals[0].Slots[0].Type = NoValue{} }, "eval %t0 slot 0 has no value, and only a first or a last that is only tested has none"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2703,13 +2711,31 @@ func TestValidateSlotsRejects(t *testing.T) {
 			l := lastAt(p, 0)
 			l.Types = []Type{NoValue{}, NoValue{}}
 			l.Sides[1] = l.Sides[1][:1]
-		}, "commit references %t0 slot 0, which has no value"},
+		}, "last %t0 has no value in slot 0, and the commit takes its value"},
 		{"ValueSideWithNoValue", finalFirstPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[1][0].(*First).Types = []Type{NoValue{}}
-		}, "the first in side 2 of last %t0 has no value, and the last takes its value"},
+		}, "the first in side 2 of last %t0 has no value in slot 0, and the last takes its value"},
 		{"AlignOfNoValue", alignedFirstPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[1][0].(*First).Types = []Type{NoValue{}}
-		}, "align %t5 repeats %t2, which has no value"},
+		}, "the first in side 2 of last %t0 has no value in slot 0, and the last takes its value"},
+		{"AlignTypeWithNoValue", alignFirstPlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[1][1].(*Align).Types = []Type{NoValue{}, i64}
+		}, "align %t3 has a slot with no value, and repeats a value"},
+		{"GateTakesSelectionWithValue", lastGatePlan, func(p *AssignPlan) {
+			lastAt(p, 0).Types = []Type{testType("Str")}
+		}, "last %t0 has a value in slot 0, and the gate only tests it"},
+		{"TestedSelectionWithValueInLaterSlot", gateListPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Types = []Type{NoValue{}, NoValue{}, i64}
+		}, "last %t0 has a value in slot 2, and the gate only tests it"},
+		{"TestedSideWithValue", testedFirstPlan, func(p *AssignPlan) {
+			lastAt(p, 0).Sides[0][0].(*First).Types = []Type{testType("Str")}
+		}, "the first in side 1 of last %t0 has a value in slot 0, and the last only tests it"},
+		{"FirstWiderThanItsSides", firstGatePlan, func(p *AssignPlan) {
+			firstAt(p, 0).Types = []Type{NoValue{}, NoValue{}}
+		}, "first %t0 has 2 slots, and its widest side has 1"},
+		{"LastWiderThanItsSides", lastGatePlan, func(p *AssignPlan) {
+			lastAt(p, 0).Types = []Type{NoValue{}, NoValue{}}
+		}, "last %t0 has 2 slots, and its widest side has 1"},
 		{"AllInValueLast", alignLastPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[0] = append(lastAt(p, 0).Sides[0], &All{Result: 2, Source: 1})
 		}, "side %t1 of last %t0 ends with an all, and only a side before a next in the last a gate takes folds"},
@@ -2838,7 +2864,7 @@ func TestRenderSlots(t *testing.T) {
 
     execute
         %t0 =
-            last I64, I64, I64
+            last
                 %t1 = check I64, I64 Pair(1, 2) > Pair(0, 1)
                 %t2 = all %t1
             next
@@ -2902,7 +2928,15 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		}, "check %t6 names %t3, and the first in its place binds %t2"},
 		{"SelectionWithNoValue", checkSelectionGatePlan, func(p *AssignPlan) {
 			firstAt(p, 0).Types = []Type{NoValue{}}
-		}, "check %t3 reads %t0, ((a > 9) || 4), which has no value"},
+		}, "first %t0 has no value in slot 0, and check %t3 takes its value"},
+		{"TestedSelectionWithValue", checkSelectionGatePlan, func(p *AssignPlan) {
+			ch := p.Execute[1].(*Check)
+			or := ch.Selections[0].Expr.(*ast.InfixExpression)
+			or.Right = greater(ident("b"), intLit(4))
+			firstAt(p, 0).Sides[1] = []Node{&Check{Result: 2, Expr: or.Right.(*ast.InfixExpression), Slots: i64Slots(1)}}
+			ch.Expr = greater(logicalAnd(or, intLit(5)), intLit(3))
+			ch.Selections[0].Tested = true
+		}, "first %t0 has a value in slot 0, and check %t3 only tests it"},
 		{"SelectionBindsNone", checkSelectionPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[1][0].(*First).Result = NoOutcome
 		}, "check %t6 names %t2, and the first in its place binds no outcome"},

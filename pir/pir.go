@@ -17,14 +17,15 @@ type Type interface {
 }
 
 // NoValue is the type of each slot of a first or a last that is only tested,
-// a condition or a side before an &&'s final one: nothing reads its value, so
-// its sides need not agree on a type, and one of one slot needs no align.
+// a condition or a side before an &&'s final one, and of no other node:
+// nothing reads its value, so its sides need not agree on a type, and one of
+// one slot needs no align.
 type NoValue struct{}
 
 func (NoValue) String() string { return "no value" }
 
-// HasValue reports whether a first or a last of types has a value, as one
-// whose value is read does: none of its slots is NoValue.
+// HasValue reports whether a node of types has a value: none of its slots is
+// NoValue.
 func HasValue(types []Type) bool { return !slices.Contains(types, Type(NoValue{})) }
 
 // OutcomeID identifies one node's result (%t<N>); IDs are dense in execution

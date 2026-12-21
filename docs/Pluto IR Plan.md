@@ -2364,8 +2364,11 @@ replacing 2026-11-26's head line of the solver's type): the solver gives each
 slot of its `||` or `&&` no type, so its sides need not share one, as in
 `x = n > 0 || f > 0.0 7` with `f` a float, and its head prints the bare word.
 Its sides pair by count alone, so one of a single slot gates every slot with
-no `align`, and the validator rejects a mapping, a check, a side that pairs
-and an `align` that reads its value.
+no `align`. The validator holds each slot of a `first` or a `last` to no
+value where a gate, a check or a side only tests it, and to a value where a
+mapping, a check, a side that pairs or an `align` takes its value; it holds
+the selection to as many slots as its widest side, and gives no other node
+a slot with no value.
 
 A node no mapping takes from is only tested, whatever its kind: every node of
 a gate's condition, and every node of a side before the final one of a
