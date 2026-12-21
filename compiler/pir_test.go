@@ -2985,8 +2985,8 @@ n, s, sarr`)
 
 // A last's final side runs only where the checks before it held (plan §8, §12):
 //   - A discarded final side releases in the release block behind %last_ran.
-//   - A failed checked read builds nothing on OOB, freeing its read only on the
-//     in-bounds path where the concatenation ran.
+//   - A failed checked read builds nothing on OOB; on the in-bounds path the
+//     concatenation reads the borrowed element in place and frees nothing.
 //   - A failed check releases inline right after comparing inside last_next_if.
 //   - Each side of a final || releases inline right after its own comparison.
 func TestPlanLastReleasesFinalSideWhereItRan(t *testing.T) {
@@ -3800,7 +3800,7 @@ cell`)
 // For `mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])`, the
 // bounds check on sarr[i] runs before PairStr(3, 1); an OOB read skips the
 // call and all releases, while an in-bounds read runs PairStr once and frees
-// its unneeded slot and sarr[i] inline inside sel_if.
+// its unneeded slot inline inside sel_if.
 func TestPlanMixedSlotCheckReadIR(t *testing.T) {
 	ir, _ := compileScriptAndCodeIR(t, "planMixedSlotCheckRead", `a, b = Pair(x, y)
     a = x
