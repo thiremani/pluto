@@ -454,7 +454,7 @@ func validateTakenRead(plan string, ch *Check, ev *Eval, compatible func(target,
 		return fmt.Errorf("plan %s: check %%t%d repeats owned selection %%t%d across %d slots", plan, ch.Result, ev.Result, len(ch.Slots))
 	}
 	for s, slot := range ch.Slots {
-		if slot.Ownership != read.Ownership || slot.Owner != read.Owner {
+		if slot.Ownership != read.Ownership || slot.Owner != read.Owner || slot.Whole != read.Whole {
 			return fmt.Errorf("plan %s: check %%t%d takes %%t%d as its left operand with mismatched ownership", plan, ch.Result, ev.Result)
 		}
 		if !compatible(slot.Type, read.Type) {
@@ -886,7 +886,8 @@ func validateHead(h Head) error {
 // validateEval checks an eval whose outcome is i, with direct, its direct
 // selection nodes: well-formed slots, valid checked-eval selections, Checked
 // matching whether Expr is itself a checked read, one slot for a checked read,
-// and no un-split checked accesses outside Selections.
+// borrowed only from the array it names, and no un-split checked accesses
+// outside Selections.
 func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	if ev.Result != OutcomeID(i) {
 		return fmt.Errorf("plan %s: eval %d has result ID %d; IDs must be dense in execution order", plan, i, ev.Result)
@@ -917,6 +918,9 @@ func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 		if len(ev.Slots) != 1 {
 			return fmt.Errorf("plan %s: %s has %d slots, and a checked read has 1", plan, node, len(ev.Slots))
 		}
+		if err := validateReadBorrow(plan, node, readExpr, ev.Slots[0]); err != nil {
+			return err
+		}
 		if err := validateNoAccesses(plan, node, readExpr.Array, selections); err != nil {
 			return err
 		}
@@ -926,6 +930,22 @@ func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 		return fmt.Errorf("plan %s: %s is marked checked and is not a checked read", plan, node)
 	}
 	return validateNoAccesses(plan, node, ev.Expr, selections)
+}
+
+// validateReadBorrow checks slot, the one slot of node, a read: a borrow views
+// one element of the named array the read indexes, so a temporary array's
+// element, which dies with the read, is never borrowed.
+func validateReadBorrow(plan, node string, read *ast.ArrayRangeExpression, slot Slot) error {
+	if slot.Ownership != Borrowed {
+		return nil
+	}
+	if array, named := read.Array.(*ast.Identifier); !named || array.Value != slot.Owner {
+		return fmt.Errorf("plan %s: %s borrows from %s, which is not the named array it reads", plan, node, slot.Owner)
+	}
+	if slot.Whole {
+		return fmt.Errorf("plan %s: %s reads one element of %s and marks its borrow whole", plan, node, slot.Owner)
+	}
+	return nil
 }
 
 // validateEvalSelectionRefs checks that an eval's selections are the checked
@@ -953,8 +973,8 @@ func validateEvalSelectionRefs(plan string, ev *Eval, direct []Node) error {
 }
 
 // validateSlots checks the slots of node, an eval or a check named as an
-// error names it: each has a type, which is a value, and names an owner
-// exactly when borrowed.
+// error names it: each has a type, which is a value, and names an owner and
+// is marked whole only when borrowed.
 func validateSlots(plan, node string, slots []Slot) error {
 	for s, slot := range slots {
 		if slot.Type == nil {
@@ -967,6 +987,9 @@ func validateSlots(plan, node string, slots []Slot) error {
 		case Unmanaged, Owned:
 			if slot.Owner != "" {
 				return fmt.Errorf("plan %s: %s slot %d names owner %s but is not borrowed", plan, node, s, slot.Owner)
+			}
+			if slot.Whole {
+				return fmt.Errorf("plan %s: %s slot %d is marked whole but is not borrowed", plan, node, s)
 			}
 		case Borrowed:
 			if slot.Owner == "" {
@@ -1135,6 +1158,9 @@ func (p *AssignPlan) validateSourceTransfer(m Mapping, src source, transfer Tran
 		want = Move
 	case Borrowed:
 		if transfer == Move {
+			if !slot.Whole {
+				return fmt.Errorf("plan %s: target %s takes %s's old value through %%t%d, which borrows only part of it", p.Label, m.Target.Name, slot.Owner, src.ref.Outcome)
+			}
 			if !alone {
 				return fmt.Errorf("plan %s: target %s takes %s's old value from %%t%d, one side of a first, which supplies it on one path only", p.Label, m.Target.Name, slot.Owner, src.ref.Outcome)
 			}

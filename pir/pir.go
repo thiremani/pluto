@@ -57,6 +57,9 @@ type Slot struct {
 	Type      Type
 	Ownership Ownership
 	Owner     string // the borrowed-from binding; empty unless Borrowed
+	// Whole says a borrow views all of Owner's value, not one element of it.
+	// Only a whole borrow can take Owner's old value where Owner is replaced.
+	Whole bool
 }
 
 // Eval evaluates one solved source expression; the builder splits out
