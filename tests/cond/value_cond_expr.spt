@@ -981,8 +981,8 @@ _, hoE = PairStr(3, 1) > PairStr(1, 5) || PairStr(9, 9)
 hoF, hoG = PairStr(3, 1) > PairStr(1, 5) || (PairStr(9, 9) ⊕ "?")
 "HeapTupleOrCombine: -hoF -hoG"
 
-# A gate's || repeats a string check of one slot over a pair, and releases the
-# string the check built once (leak-checked).
+# A gate's || gates both slots of a pair on a string check of one slot, and
+# releases the string the check built once (leak-checked).
 grA = 4
 grA = MkStr(1) > "a" || PairStr(3, 1) > PairStr(2, 0)  7
 "GateRepeatsHeapCheck: -grA"

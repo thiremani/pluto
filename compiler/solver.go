@@ -165,6 +165,11 @@ type TypeSolver struct {
 	// A statement's value call -> the statement's names from the call's first slot on.
 	callDests map[*ast.CallExpression][]*ast.Identifier
 
+	// The expressions whose value nothing reads, only whether they yield: a
+	// condition, the left side of an &&, and both sides of an || or an && so
+	// used. Only an || or an && asks about itself.
+	tested map[ast.Expression]bool
+
 	recLimit recursionLimit
 }
 
@@ -180,6 +185,7 @@ func NewTypeSolver(sc *ScriptCompiler) *TypeSolver {
 		PendingAssignments: make(map[pendingAssignment]struct{}),
 		walkedFuncs:        make(map[string]walkedSpecialization),
 		callDests:          make(map[*ast.CallExpression][]*ast.Identifier),
+		tested:             make(map[ast.Expression]bool),
 		recLimit:           newRecursionLimit(maxActiveRecursiveSpecializations),
 	}
 }
@@ -356,6 +362,9 @@ func (ts *TypeSolver) HandleRangeLiteral(rangeLit *ast.RangeLiteral) (ranges []*
 	info := ts.ExprCache[key(ts.FuncNameMangled, rangeLit)]
 	info.Ranges = append([]*RangeInfo(nil), ranges...)
 	info.Rewrite = rew
+	// Lowering reads the facts of every node in a rewrite: the iterator is the
+	// scalar each iteration binds.
+	ts.ExprCache[key(ts.FuncNameMangled, iter)] = &ExprInfo{OutTypes: []Type{I64}, ExprLen: 1}
 	return
 }
 
@@ -2039,6 +2048,18 @@ func (ts *TypeSolver) typeLogicalOrExpression(expr *ast.InfixExpression, left, r
 		})
 	}
 
+	// Only a value needs its sides' types to agree. A mask is a value, not a
+	// condition, so a side only tested must not be an array.
+	if ts.tested[expr] {
+		if typesResolved(left) && anyArrayCell(left) || typesResolved(right) && anyArrayCell(right) {
+			ts.Errors = append(ts.Errors, &token.CompileError{
+				Token: expr.Token,
+				Msg:   "logical OR condition must produce scalar values, not an array",
+			})
+		}
+		return ts.typeTestedLogical(expr, max(len(left), len(right)), CondOr)
+	}
+
 	vars := ts.ScriptCompiler.Compiler.FuncCache[ts.FuncNameMangled].Vars
 	left = yieldedStorage(ts.ExprCache, ts.FuncNameMangled, vars, expr.Left, left)
 	right = yieldedStorage(ts.ExprCache, ts.FuncNameMangled, vars, expr.Right, right)
@@ -2080,8 +2101,9 @@ func (ts *TypeSolver) typeLogicalAndExpression(expr *ast.InfixExpression, left, 
 
 	// An array lane is a mask — a value, not a boolean — so it cannot gate:
 	// folding or zipping would silently ignore it (the same rule anyArrayCell
-	// enforces for statement gates).
-	if typesResolved(left) && anyArrayCell(left) {
+	// enforces for statement gates). The right side gates where the && is only
+	// tested.
+	if typesResolved(left) && anyArrayCell(left) || ts.tested[expr] && typesResolved(right) && anyArrayCell(right) {
 		ts.Errors = append(ts.Errors, &token.CompileError{
 			Token: expr.Token,
 			Msg:   "logical AND condition must produce scalar values, not an array",
@@ -2098,6 +2120,10 @@ func (ts *TypeSolver) typeLogicalAndExpression(expr *ast.InfixExpression, left, 
 			Token: expr.Token,
 			Msg:   "logical AND in value position requires a conditional left operand",
 		})
+	}
+
+	if ts.tested[expr] {
+		return ts.typeTestedLogical(expr, max(len(left), len(right)), CondAnd)
 	}
 
 	vars := ts.ScriptCompiler.Compiler.FuncCache[ts.FuncNameMangled].Vars
@@ -2123,6 +2149,21 @@ func (ts *TypeSolver) typeLogicalAndExpression(expr *ast.InfixExpression, left, 
 	return types
 }
 
+// typeTestedLogical types expr, an || or an && of mode with n slots whose
+// value nothing reads, only whether it yields: no slot has a value, whatever
+// its sides' types.
+func (ts *TypeSolver) typeTestedLogical(expr *ast.InfixExpression, n int, mode CondMode) []Type {
+	types := slices.Repeat([]Type{NoValue{}}, n)
+	compareModes := slices.Repeat([]CondMode{mode}, n)
+	ts.ExprCache[key(ts.FuncNameMangled, expr)] = &ExprInfo{
+		OutTypes:     types,
+		ExprLen:      len(types),
+		HasRanges:    ts.ExprCache[key(ts.FuncNameMangled, expr.Left)].HasRanges || ts.ExprCache[key(ts.FuncNameMangled, expr.Right)].HasRanges,
+		CompareModes: compareModes,
+	}
+	return types
+}
+
 // finalAnd returns the && of and's chain whose right side is the chain's last
 // operand.
 func finalAnd(and *ast.InfixExpression) *ast.InfixExpression {
@@ -2138,10 +2179,13 @@ func finalAnd(and *ast.InfixExpression) *ast.InfixExpression {
 // operand can never fail. tested says the root's own value is never used, as a
 // condition's is.
 func (ts *TypeSolver) typeRootExpression(expr ast.Expression, tested bool) []Type {
+	if tested {
+		ts.tested[expr] = true
+	}
 	errs := len(ts.Errors)
 	types := ts.TypeExpression(expr, true)
 	if len(ts.Errors) == errs {
-		ts.validateTestedAnds(expr, tested)
+		ts.validateTestedAnds(expr)
 	}
 	return types
 }
@@ -2150,35 +2194,29 @@ func (ts *TypeSolver) typeRootExpression(expr ast.Expression, tested bool) []Typ
 // used, only whether it yields, to being able to fail: a condition, or a read,
 // which fails where its index is out of bounds. One that always yields decides
 // nothing, as 5 does in (a > 2 && 5 || b > 5) && 7, unless it reads a range,
-// as a range driver does in a gate. tested says only whether expr yields is
-// used.
-func (ts *TypeSolver) validateTestedAnds(expr ast.Expression, tested bool) {
-	if and, ok := ast.IsLogicalAnd(expr); ok {
-		sides := ast.LogicalSides(expr, token.SYM_COND_AND)
-		for _, side := range sides[:len(sides)-1] {
-			ts.validateTestedAnds(side, true)
+// as a range driver does in a gate.
+func (ts *TypeSolver) validateTestedAnds(expr ast.Expression) {
+	and, ok := ast.IsLogicalAnd(expr)
+	if !ok {
+		for _, child := range ast.ExprChildren(expr) {
+			ts.validateTestedAnds(child)
 		}
-
-		final := finalAnd(and)
-		if tested && !ts.readsRange(final.Right) && !ts.expressionCanFail(final.Right) {
-			ts.Errors = append(ts.Errors, &token.CompileError{
-				Token: final.Token,
-				Msg:   fmt.Sprintf("logical AND whose value is never used requires a conditional last operand, but its last operand is %s", final.Right),
-			})
-		}
-		ts.validateTestedAnds(final.Right, tested)
 		return
 	}
 
-	if or, ok := ast.IsLogicalOr(expr); ok {
-		ts.validateTestedAnds(or.Left, tested)
-		ts.validateTestedAnds(or.Right, tested)
-		return
+	sides := ast.LogicalSides(expr, token.SYM_COND_AND)
+	for _, side := range sides[:len(sides)-1] {
+		ts.validateTestedAnds(side)
 	}
 
-	for _, child := range ast.ExprChildren(expr) {
-		ts.validateTestedAnds(child, false)
+	final := finalAnd(and)
+	if ts.tested[and] && !ts.readsRange(final.Right) && !ts.expressionCanFail(final.Right) {
+		ts.Errors = append(ts.Errors, &token.CompileError{
+			Token: final.Token,
+			Msg:   fmt.Sprintf("logical AND whose value is never used requires a conditional last operand, but its last operand is %s", final.Right),
+		})
 	}
+	ts.validateTestedAnds(final.Right)
 }
 
 // readsRange reports whether expr reads a range outside every array literal
@@ -2217,6 +2255,15 @@ func (ts *TypeSolver) invalidCount(expr ast.Expression) []Type {
 // If either left or right operands are pointers, it will dereference them
 // This is because pointers are automatically dereferenced
 func (ts *TypeSolver) TypeInfixExpression(expr *ast.InfixExpression) (types []Type) {
+	// An && tests its left side, and an || or an && only tested tests both.
+	if expr.IsLogicalAnd() {
+		ts.tested[expr.Left] = true
+	}
+	if (expr.IsLogicalAnd() || expr.IsLogicalOr()) && ts.tested[expr] {
+		ts.tested[expr.Left] = true
+		ts.tested[expr.Right] = true
+	}
+
 	left := ts.TypeExpression(expr.Left, false)
 	right := ts.TypeExpression(expr.Right, false)
 	if ts.countInvalid(expr.Left) || ts.countInvalid(expr.Right) {

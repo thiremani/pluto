@@ -115,9 +115,13 @@ Because the chain binds to the **leftmost** operand (the value-position rule),
 `i > 2 < 8` means `i > 2 AND i < 8`, but the math-natural `2 < i < 8` means just
 `2 < i` — the `< 8` chains onto the constant `2` (`2 < 8`, always true), not onto
 `i`. **Put the variable first** (`i > 2 < 8`), or use `&&` (`i > 2 && i < 8`),
-for a two-sided bound. A `||` in a condition is an OR gate (`a > 2 || b > 2`);
-its operands must have matching types and it must be able to fail (a `|| value`
-fallback that always yields cannot gate).
+for a two-sided bound. A `||` in a condition is an OR gate (`a > 2 || b > 2`)
+that must be able to fail (a `|| value` fallback that always yields cannot
+gate). Only whether it yields is read, so its sides need not share a type, as
+in `n > 0 || f > 0.0` with `f` a float, and neither need those of an `||` an
+`&&` only tests, as in `(nums[0] || names[0]) && 7`; their slot counts pair as
+any operator's do. An `||` whose value is read, a comparison's operand
+included, needs one type for its sides.
 
 An index read is a condition too, wherever one is tested: as a gate or one of
 its conjuncts, as an `&&` left side, and as the last side of an `||` that is
