@@ -215,6 +215,8 @@ TestedOrCells: [1 2 0 4 0]
 TestedOrLazyCell: [6]
 TestedAndPairs: 4 8
 TestedAndNeededChecks: 4 4
+TestedOrRangeCell: [7 7 7 7]
+TestedOrRangeGate: 7
 RangedReadGate: 3 0
 PrintReadAnd: 7
 ChecksFirstDivideSkip: 5 9 9 9 9

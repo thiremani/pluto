@@ -362,6 +362,9 @@ func (ts *TypeSolver) HandleRangeLiteral(rangeLit *ast.RangeLiteral) (ranges []*
 	info := ts.ExprCache[key(ts.FuncNameMangled, rangeLit)]
 	info.Ranges = append([]*RangeInfo(nil), ranges...)
 	info.Rewrite = rew
+	// Lowering reads the facts of every node in a rewrite: the iterator is the
+	// scalar each iteration binds.
+	ts.ExprCache[key(ts.FuncNameMangled, iter)] = &ExprInfo{OutTypes: []Type{I64}, ExprLen: 1}
 	return
 }
 

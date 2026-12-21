@@ -956,6 +956,16 @@ tdA, tdB = 4, 4
 tdA, tdB = (Pair(rgArr[1], 9) > Pair(5, 5) && Pair(9, 1) > Pair(5, 5) > Pair(Loud(1), 0)) && Pair(7, 8)
 "TestedAndNeededChecks: -tdA -tdB"
 
+# An inline range in a side of a tested || drives a cell as a named range does:
+# the cell yields 7 on each of four iterations.
+trCell = [((b > 0 && 0:4) || f < 0.0) && 7]
+"TestedOrRangeCell: -trCell"
+
+# A gate's tested || drives its statement's loop the same way.
+trGate = 5
+trGate = (b > 0 && 0:4) || f < 0.0  7
+"TestedOrRangeGate: -trGate"
+
 # A read among a ranged gate's conjuncts is tested on every iteration.
 rlIter = 0:3
 rlCount = 0
