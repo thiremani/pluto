@@ -966,6 +966,12 @@ trGate = 5
 trGate = (b > 0 && 0:4) || f < 0.0  7
 "TestedOrRangeGate: -trGate"
 
+# So does an inline range under arithmetic: the sum adds one on each of the
+# two iterations whose tested || yields.
+trSum = 7
+trSum = (((0:4) > 1 || f < 0.0) && trSum) + 1
+"TestedOrRangeSum: -trSum"
+
 # A read among a ranged gate's conjuncts is tested on every iteration.
 rlIter = 0:3
 rlCount = 0

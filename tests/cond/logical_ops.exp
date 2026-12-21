@@ -217,6 +217,7 @@ TestedAndPairs: 4 8
 TestedAndNeededChecks: 4 4
 TestedOrRangeCell: [7 7 7 7]
 TestedOrRangeGate: 7
+TestedOrRangeSum: 9
 RangedReadGate: 3 0
 PrintReadAnd: 7
 ChecksFirstDivideSkip: 5 9 9 9 9

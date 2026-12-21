@@ -352,6 +352,9 @@ func (c *Compiler) commitStageTempOutputs(commit []OutputSlot, stage []OutputSlo
 
 func (c *Compiler) stageCondRangedExpr(expr ast.Expression, stage []OutputSlot) {
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
+	// With every range bound, lowering reads the solver's rewrite, so the
+	// extraction below must key that tree's nodes, not the source's.
+	expr = c.compileTreeFor(expr)
 	stageAliases := c.aliasCondDests(stage)
 	defer c.restoreCondDests(stageAliases)
 
