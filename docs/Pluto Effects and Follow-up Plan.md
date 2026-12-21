@@ -159,6 +159,10 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   still give `[370]`. Cover computed array expressions too.
 - [ ] Borrow string elements. Copy an escaping element before releasing its
   owner, including when the same assignment replaces the array.
+- [ ] Read a matrix cell in place. `m[i][j]` copies row `i` out of the flat
+  buffer, reads cell `j` out of the copy and releases the row, so a cell that
+  is only compared still allocates. Index the buffer directly, and borrow a
+  string cell from `m` as a string element read borrows from its array.
 - [ ] Finish Step 6 and the outstanding Step 4 and 5 cases as their dependencies
   land. Cover heap-valued conditionals and operators over conditions
   ([#161](https://github.com/thiremani/pluto/issues/161), rows 2–3), then

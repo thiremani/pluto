@@ -5,8 +5,8 @@ in progress (five slices landed: heap values and ownership elaboration,
 calls and multi-output outcomes, function bodies and output targets,
 ordinary prints, then block-layout literals), Step 5 in progress (two
 slices landed: assignments whose value holds a checked index read, then the
-fallback after one), Step 6 in progress (eight slices landed, the latest
-running checked reads first and each release where its value dies)
+fallback after one), Step 6 in progress (ten slices landed, the latest
+borrowing string element reads)
 
 **Scope:** A typed, structured execution plan for one Pluto statement
 
@@ -494,27 +494,31 @@ it still owns its release and is not a borrow — but it is not `unique`, and
 an in-place update must first detach into a private copy. Borrows stay
 strictly non-owning. Expanded PIR prints both annotations.
 
-**Planned: string element reads borrow.** A read of a named array's string
-element is planned to borrow from that array, printed `borrowed(sarr)`, as a
-read of a binding already borrows from it: a comparison, a print, an `⊕`
-operand or a call argument reads the element in place, and only a consumer
-that stores it copies it. Integer and float elements are unmanaged values
+**String element reads borrow.** A read of a named array's string element
+borrows from that array, printed `borrowed(sarr)`, as a read of a binding
+borrows from it: a comparison or an `⊕` operand reads the element in place,
+and only a consumer that stores it copies it. A print or a call argument
+that holds a read stays on legacy lowering (matrix rows 31 and 6c), which
+still copies the element. Integer and float elements are unmanaged values
 already, and a matrix row, which a read builds out of the flat buffer, stays
-a copy. Today every string element read is copied (`arr_str_get`) into an
-owned outcome, released where nothing took it, so a failed `sarr[i] > "a"`
-allocates and frees a string it only compared. Borrowed, it allocates
-nothing, and where it holds, `s = (sarr[i] > "a") || h` copies the element
-once, at the commit, as today it copies it once, at the read. An element of
-a temporary array, a call's result or `(sarr ⊕ ["z"])[i]`, is copied as any
-borrow that would outlive its owner is. Promotion takes a whole owner's old
-value, so an element borrow is never promoted: where the statement also
-replaces `sarr`, promoting `sarr[0]` would move one string out of the old
-array and skip that array's release, leaking the rest. The skip rule would
-block it while every read can fail, since a mapping that may skip is never
-promoted, but a read proven in bounds (Step 10) cannot fail. In a domain
-(Step 7), an element borrow ends before its iteration's `advance`, which may
-reallocate a carried array. Step 8's array cells take the same rule: a named
-array used as a row is borrowed, and a fresh one moves in.
+a copy. Before Step 6's tenth slice every string element read was copied
+(`arr_str_get`) into an owned outcome, released where nothing took it, so a
+failed `sarr[i] > "a"` allocated and freed a string it only compared.
+Borrowed, it allocates nothing, and where it holds,
+`s = (sarr[i] > "a") || h` copies the element once, at the commit. An
+element of a temporary array, a call's result or `(sarr ⊕ ["z"])[i]`, is
+still copied at the read, since its array dies with the read. Promotion
+takes a whole owner's old value, so only a borrow of a whole value, which
+its slot marks `Whole`, is promoted, and an element borrow never is: where
+the statement also replaces `sarr`, promoting `sarr[0]` would move one
+string out of the old array and skip that array's release, leaking the
+rest. The skip rule blocks it while every read can fail, since a mapping
+that may skip is never promoted, but a read proven in bounds (Step 10)
+cannot fail, so the validator rejects a move through an element borrow on
+its own. In a domain (Step 7), an element borrow ends before its
+iteration's `advance`, which may reallocate a carried array. Step 8's array
+cells take the same rule: a named array used as a row is borrowed, and a
+fresh one moves in.
 
 Elaboration is new analysis, not a port: ownership does not exist before LLVM
 today. `ExprInfo` carries type, range, and conditional facts only, while
@@ -863,9 +867,9 @@ assign s
 Two paths reach `h` and only one of them owns a string: `%t2` runs on both
 paths where the read is in bounds, and only its failure runs the drop, so
 the drop follows the check rather than heading the fallback. A `drop` binds
-nothing, so the side's value is still the check. The read is
-drawn borrowed, as §8 plans, and a comparison of the element itself,
-`s = (sarr[i] > "a") || h`, then releases only `s`'s old value. `drop` stays
+nothing, so the side's value is still the check. The read borrows its
+element (§8), so a comparison of the element itself,
+`s = (sarr[i] > "a") || h`, releases only `s`'s old value. `drop` stays
 the instruction wherever it sits, as `eval` does, and `discard` stays the
 word for the `_` sink. The lowering runs each release where it
 prints since Step 6's eighth slice, which removed the placeholder rather
@@ -1975,10 +1979,10 @@ and at run time by `array/oob_fallback`.
   concatenation's result; and `x = c > 0 && s || F()` copies `s` when the
   left side yields and moves `F()`'s result otherwise, choosing by the yield
   flags rather than a runtime ownership bit.
-- String element reads borrow (§8), in their own PR after the checks-first
-  split: the placeholder the eighth slice removed would have left a read
-  borrowed in bounds and owning an empty string out of bounds. The
-  acceptance tests count copies
+- String element reads borrow (§8), the tenth slice, in its own PR after the
+  checks-first split: the placeholder the eighth slice removed would have
+  left a read borrowed in bounds and owning an empty string out of bounds.
+  The acceptance tests count copies
   with `s = (sarr[i] > "a") || h`: its plan's only `drop` is `drop s [old]`,
   its IR allocates nothing but the copy into `s` on any path, and a leak
   check runs its three paths. That statement cannot catch a promoted element
@@ -2865,6 +2869,73 @@ not plan), on hand-built plans by `pir`'s `TestValidateAccepts`,
 with leak checks, by `cond/logical_ops`' `ChecksFirstAndLast` to
 `ChecksFirstAndSide`.
 
+**Tenth slice landed — string element reads borrow.** A read of a named
+array's string element borrows from that array (§8). Its eval prints
+`borrowed(sarr)`, as a check that takes it as its bare left operand does, a
+commit copies it and nothing releases it, so `s = (sarr[i] > "a") || h`
+allocates only the copy into `s`, on whichever path supplies it:
+
+```text
+assign s
+    source
+        s = (sarr[i] > "a") || h
+
+    execute
+        %t0 =
+            first Str
+                %t1 = eval borrowed(sarr) Str sarr[i] [on-oob=fallback]
+                %t2 = check borrowed(sarr) Str %t1 > "a"
+            fallback
+                %t3 = eval borrowed Str h
+
+    commit
+        s = %t0 [copy]
+
+    release
+        drop s [old]
+```
+
+A slot marks a borrow of a binding's whole value `Whole`, and only such a
+borrow takes its owner's old value where the statement replaces the owner,
+so `a, b, s = b, a, a[0]` still moves both arrays, and copies `a[0]` out of
+the old `a`, which `b` holds by then. The validator holds a read's borrow to
+the named array it indexes, never whole, and moves only whole borrows. An
+element of a temporary array, `(a ⊕ ["w"])[0]`, stays an owned copy that
+its node releases where nothing takes it. The lowering reads a borrowed
+element in place (`arr_str_borrow`), only where the read is in bounds.
+
+Two shapes the router kept legacy now plan, since the slot they repeat is
+borrowed rather than owned: a comparison of several slots whose left
+operand is a string read, `x, y = sarr[1] > Pair("a", "z")`, and a string
+read as an `||`'s side repeated across several slots,
+`x, y = Pair("c", "a") > Pair("b", "b") || sarr[1]`. A print or a call
+argument that holds a read stays legacy (rows 31 and 6c), copying the
+element as before, and a ranged read waits for Step 7.
+
+Over the fixtures, the 4631 statements that planned on master still plan,
+and so do those two shapes (`logical_ops`' `RepeatedStrLeft` and
+`RepeatedStrFallback`); every program prints the same, and the five
+benchmarks' IR is unchanged. The 64 plans that differ change only where a
+string read now borrows: 75 read evals, and 9 checks that take a read bare,
+print `borrowed(...)` for `owned`; the 53 drops of those values go; and 33
+mappings copy where they moved the read's copy. Seven scripts' IR differs:
+a read borrows its element where it copied it, a commit copies it where it
+moved the copy, the copy's release goes, and `logical_ops` lowers the two
+newly planned shapes. The elements still copied (`arr_str_get`) are a
+matrix row's cells and reads on legacy lowering. Pinned by
+`TestPlanBorrowedElementAllocatesOnlyTheCopy`,
+`TestPlanGoldenSwapBesideElement`, the goldens of the checked reads,
+fallbacks, first conditions, nested selections, read conditions and checks
+first, `TestPlanExitDropsFollowLoweringIR` and `TestPlanRouterRejections`
+(`wo, wp` and `wl, wm` plan), on hand-built plans by `pir`'s
+`TestElaborateCopiesElementOfReplacedArray`, `TestValidateRejects`
+(`WholeWithoutBorrow`, `ReadBorrowedFromAnotherOwner`,
+`ReadOfTemporaryBorrowed`, `ReadBorrowedWhole`) and
+`TestValidateSelectionsRejects` (`CheckBareLeftWholeMismatch`), and at run
+time, with leak checks, by `cond/logical_ops`' `BorrowedCheck` blocks,
+`RepeatedStrLeft` and `RepeatedStrFallback`, and `mem/mem_str`'s replaced
+array.
+
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 
 - RHS-local ranges and carries first: `domain` nodes, iteration snapshots, and
@@ -3212,7 +3283,13 @@ The statement plan can grow without becoming a machine IR:
   and `r.items, r.items[i] = shorter, v`, `i` was checked against the
   container the sibling replaces. Disjoint places, such as `r.left` and
   `r.right`, are allowed, and whether `a[i], a[j]` with `i == j` at run time
-  is an error, a skip or the last write winning stays open. A replaced
+  is an error, a skip or the last write winning stays open. A borrowed slot
+  then names the place it views, a binding, an element or a range of
+  elements, in place of `Whole`, which says only whether a borrow views all
+  of its owner (§8). Comparing the places a statement borrows with the
+  places it writes then decides what it copies or stages, and, with §11's
+  affine facts, lets tasks that each read and write their own range of one
+  array run concurrently. A replaced
   element is released after every mapping, as a replaced binding is, where
   today's string setters free the displaced string at once: a string-element
   swap, `sarr[i], sarr[j] = sarr[j], sarr[i]`, needs both old strings until
