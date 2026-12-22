@@ -512,10 +512,13 @@ dies with it.
 
 A print or a call argument that holds an index read, and any ranged
 statement, stays on legacy lowering (matrix rows 31 and 6c, and Step 7). It
-reads a column, and the row a cell is in, in place as well. It still copies
-a string element, and a row read for itself: out of bounds it builds a
-placeholder, an empty string or a zero row of the matrix's row length, so
-what either read gives is owned on every path.
+reads a string element, a column, and the row a cell is in, in place as well.
+Out of bounds a string read gives a static empty string, so no path
+allocates. Over a range, `x = sarr[i]` and `x = mat[i]` copy what they read,
+since `x` keeps it. A row read for itself is otherwise borrowed in a loop
+whose range is known to fit the matrix, and copied elsewhere: out of bounds
+it builds a zero row of the matrix's row length, so what that read gives is
+owned on every path.
 
 Promotion takes a whole owner's old value, so only a borrow of a whole
 value, which its slot marks `Whole`, is promoted, and a borrow of a part
@@ -2944,6 +2947,15 @@ of it fails its own check. A callee that loops over a matrix's rows gets each
 one as a view too, and a named table's column is read in place on both
 routes.
 
+Legacy lowering borrows a named array's string element too, so a call
+argument, a print and a ranged comparison such as `n = words[i] == "b" i`
+copy no string. A loop whose range is known to fit its arrays reads only
+named ones, so it borrows a whole row as well. A ranged comparison that
+yields its left operand, `x = words[i] > "b"`, copies what a binding still
+owns before `x` takes it. That also fixes `x = (held > "a") > words[i]`,
+which stored `held`'s own string in `x`, freed it on the next iteration, and
+crashed.
+
 Reading an array's length or an element is now a load in the compiled code,
 on both routes, where it called the runtime. LLVM can then keep a length or a
 buffer's address out of a loop that can't change it, and drops a view's
@@ -2971,7 +2983,7 @@ stops the program, and `x, y = Pair("c", "a") > sarr[Loud(1)] || sarr[0]`
 calls `Loud` before `Pair`. The values they give don't change, and with a name
 in place of `sarr[0]` they already ran this way.
 
-Over the fixtures, the 4639 statements that planned on master still plan,
+Over the fixtures, the 4652 statements that planned on master still plan,
 and so do three that repeat an element (two in `logical_ops`'
 `RepeatedStrLeft` and one in its `RepeatedStrFallback`). Every fixture
 prints the same, since the functions those three call don't print. The 84
@@ -2980,20 +2992,20 @@ string elements, 18 of rows and 3 of columns), and 9 checks that take a read
 bare, print `borrowed(...)` for `owned`; the 70 drops of those values go; and
 43 mappings copy where they moved the read's copy. The 52 scripts that read
 an array, and the `primes` benchmark, load where they called the runtime.
-Fourteen of the scripts differ in more than that: a read borrows where it
+Sixteen of the scripts differ in more than that: a read borrows where it
 copied, a commit copies where it moved the copy, the copy's release goes,
 `logical_ops` lowers the three newly planned statements, and legacy lowering
 views the row a cell is in and copies a row it keeps in one call, where it
 set the row's cells one by one. The strings still copied where they are read
-are elements of temporary arrays and reads on legacy lowering. Pinned by
+are elements of temporary arrays and what a ranged assignment keeps. Pinned by
 `TestPlanBorrowedElementAllocatesOnlyTheCopy`,
 `TestPlanGoldenSwapBesideElement`, the goldens of the checked reads,
 fallbacks, first conditions, nested selections, read conditions, checks first
 (`cell`), and struct and table values (`col`),
 `TestPlanExitDropsFollowLoweringIR` and `TestPlanRouterRejections`
 (`wo, wp`, `wl, wm`, `wa, wb` and `wc, wd` plan); on legacy lowering by
-`TestMatrixCellLoopReadsRowsInPlace` and
-`TestRankTwoArrayRangeCallUsesOneIndirectVariant`; on hand-built plans by
+`TestLegacyReadsBorrowFromNamedArrays`, `TestMatrixCellLoopReadsRowsInPlace`
+and `TestRankTwoArrayRangeCallUsesOneIndirectVariant`; on hand-built plans by
 `pir`'s `TestElaborateCopiesElementOfReplacedArray`, `TestValidateRejects`
 (`ReadBorrowedFromAnotherOwner`, `ReadOfTemporaryBorrowed`,
 `ReadBorrowedWhole`, `NameBorrowedInPart`) and
@@ -3001,7 +3013,9 @@ fallbacks, first conditions, nested selections, read conditions, checks first
 `BorrowThroughOwnedRow`); and at run time, with leak checks, by
 `cond/logical_ops`' `BorrowedCheck` blocks, `RepeatedStrLeft` and
 `RepeatedStrFallback` (each gives two slots their own copy of one element),
-`mem/mem_str`'s replaced array, `array/array`'s mask over a column, and
+`mem/mem_str`'s replaced array and ranged comparisons (`RangeCondElement`,
+`RangeCondChain`, `RangeGatedElement`), `mem/leak/oob_paths`'
+`LeakCompareStrOOB`, `array/array`'s mask over a column, and
 `array/oob_skip`'s `RowOOBSkipsCall` and `RowFarOOB` (a cell of a row out of
 bounds runs no call and reads no memory).
 

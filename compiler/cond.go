@@ -1660,9 +1660,11 @@ func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Va
 	before := c.branchBorrowedMarks(temps)
 	c.builder.SetInsertPointAtEnd(ifBlock)
 	syms := c.compileExpression(expr, nil)
+	loaded := make([]*Symbol, len(info.OutTypes))
 	for i, outType := range info.OutTypes {
 		coerced := c.coerceSymbolForType(syms[i], outType, fmt.Sprintf("spine_leaf_val_%d", i))
 		c.createStore(coerced.Val, slots[i], coerced.Type)
+		loaded[i] = &Symbol{Type: outType, Borrowed: coerced.Borrowed}
 	}
 	afterTrue := c.branchBorrowedMarks(temps)
 	c.builder.CreateBr(contBlock)
@@ -1684,9 +1686,8 @@ func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Va
 	}
 	c.popBoundsGuard()
 
-	loaded := make([]*Symbol, len(info.OutTypes))
 	for i, outType := range info.OutTypes {
-		loaded[i] = &Symbol{Val: c.createLoad(slots[i], outType, fmt.Sprintf("spine_leaf_%d", i)), Type: outType}
+		loaded[i].Val = c.createLoad(slots[i], outType, fmt.Sprintf("spine_leaf_%d", i))
 	}
 	frame[key(c.FuncNameMangled, expr)] = loaded
 	temps = append(temps, condTemp{expr: expr, syms: loaded})

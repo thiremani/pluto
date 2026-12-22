@@ -1133,31 +1133,32 @@ func (c *Compiler) compileArrayRangeBasic(expr *ast.ArrayRangeExpression) []*Sym
 	if idxSym.Type.Kind() == RangeKind {
 		panic("internal: ranged array access reached scalar lowering without an iterator loop")
 	}
-	// Scalar element access does not retain the source array pointer.
-	// Release temporary array sources on all scalar return paths; a consumed
-	// frame mask ((arr > 1)[i]) is recorded so the sweep skips it.
+	// A temporary source array is released on every return path, so what is read
+	// from it is copied out; a consumed frame mask ((arr > 1)[i]) is recorded so
+	// the sweep skips it.
 	defer c.freeConsumedTemporary(expr.Array, []*Symbol{arraySym})
 
 	// Scalar index - element access
-	arrElemType := arrType.ElemType
-	resultType := arrayIndexResultType(arrType)
 	idxVal := c.normalizeArrayIndex(idxSym)
 
 	// Bounds are checked in IR before get. OOB reads materialize a zero value
 	// for expression evaluation; assignment/condition guards decide whether the
-	// enclosing statement commits.
+	// enclosing statement commits. A fast loop reads only named arrays.
 	if c.currentLoopBoundsMode() == loopBoundsModeAffineFast && c.isFastAffineAccess(expr) {
-		return []*Symbol{c.arrayElementAt(arraySym, idxVal)}
+		return []*Symbol{c.borrowElementAt(arraySym, idxVal)}
 	}
 
 	inBounds := c.arrayIndexInBounds(arraySym, idxVal)
 	c.recordStmtBoundsCheck(inBounds)
 	if arrType.Rank > 1 {
-		return []*Symbol{{Type: resultType, Val: c.checkedArraySubarray(arraySym, idxVal, inBounds)}}
+		return []*Symbol{{Type: arrayIndexResultType(arrType), Val: c.checkedArraySubarray(arraySym, idxVal, inBounds)}}
 	}
-	elemVal := c.checkedArrayGet(arraySym, arrElemType, resultType, idxVal, inBounds)
 
-	return []*Symbol{{Type: resultType, Val: elemVal}}
+	element := c.checkedArrayGet(arraySym, idxVal, inBounds)
+	if _, bound := pir.OwnerOf(expr); !bound {
+		element = c.deepCopyIfNeeded(element)
+	}
+	return []*Symbol{element}
 }
 
 // arrayElementAt reads the element, or a matrix's row, at idx, which the

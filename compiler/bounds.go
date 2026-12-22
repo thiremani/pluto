@@ -191,25 +191,30 @@ func (c *Compiler) arrayIndexInBounds(arr *Symbol, idx llvm.Value) llvm.Value {
 	return c.builder.CreateICmp(llvm.IntULT, idx, length, "idx_in_bounds")
 }
 
-// checkedArrayGet loads arr[idx] when idx is in bounds; otherwise returns zero
-// value for resultType. Assignment-level guards decide whether writes commit.
-func (c *Compiler) checkedArrayGet(arr *Symbol, arrElem Type, resultType Type, idx llvm.Value, inBounds llvm.Value) llvm.Value {
+// checkedArrayGet reads arr[idx] in place when idx is in bounds, and a zero
+// value otherwise: for a string, a static empty one, so that no path allocates.
+// Assignment-level guards decide whether writes commit.
+func (c *Compiler) checkedArrayGet(arr *Symbol, idx llvm.Value, inBounds llvm.Value) *Symbol {
+	resultType := arrayIndexResultType(arr.Type.(Array))
 	outPtr := c.createEntryBlockAlloca(c.mapToLLVMType(resultType), "arr_get_checked_mem")
 
 	getBlock, missBlock, contBlock := c.createIfElseCont(inBounds, "arr_get_in_bounds", "arr_get_oob", "arr_get_cont")
 
 	c.builder.SetInsertPointAtEnd(getBlock)
-	value := c.ArrayGet(arr, arrElem, idx)
-	c.createStore(value, outPtr, resultType)
+	c.createStore(c.borrowElementAt(arr, idx).Val, outPtr, resultType)
 	c.builder.CreateBr(contBlock)
 
 	c.builder.SetInsertPointAtEnd(missBlock)
-	zero := c.makeZeroValue(resultType)
+	zeroType := resultType
+	if IsStrH(resultType) {
+		zeroType = StrG{}
+	}
+	zero := c.makeZeroValue(zeroType)
 	c.createStore(zero.Val, outPtr, zero.Type)
 	c.builder.CreateBr(contBlock)
 
 	c.builder.SetInsertPointAtEnd(contBlock)
-	return c.createLoad(outPtr, resultType, "arr_get_checked")
+	return &Symbol{Type: resultType, Val: c.createLoad(outPtr, resultType, "arr_get_checked"), Borrowed: true}
 }
 
 type affineIndexForm struct {

@@ -159,13 +159,15 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   still give `[370]`. Cover computed array expressions too.
 - [x] Borrow string elements ([#199](https://github.com/thiremani/pluto/pull/199)).
   Copy an escaping element before releasing its owner, including when the
-  same assignment replaces the array.
+  same assignment replaces the array. Loops, prints and call arguments borrow
+  them too.
 - [x] Read a matrix cell in place (#199). `m[i][j]` copied row `i` out of the
   flat buffer to read cell `j` out of the copy. It now reads the row through a
   view of the buffer, in loops too, and borrows a string cell from `m` as a
   string element read borrows from its array. A planned statement borrows a
-  whole row or a table column the same way. A loop, a print or a call argument
-  still copies a row it reads for itself.
+  whole row or a table column the same way. A print or a call argument still
+  copies a row it reads for itself, except in a loop whose range is known to
+  fit the matrix.
 - [ ] Finish Step 6 and the outstanding Step 4 and 5 cases as their dependencies
   land. Cover heap-valued conditionals and operators over conditions
   ([#161](https://github.com/thiremani/pluto/issues/161), rows 2–3), then

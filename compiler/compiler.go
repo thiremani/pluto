@@ -57,11 +57,11 @@ type Symbol struct {
 //     - Borrowed symbols are skipped (owner is outside current scope)
 //
 // Example: x = f(arr[0])
-//   1. Caller: arr[0] returns owned copy, stored in temp alloca
+//   1. Caller: arr[0] reads arr's own string in place, stored in temp alloca
 //   2. Caller: passes Ptr to temp (input) and Ptr to x (output)
 //   3. Function: computes result and writes to output slot
 //   4. Function: cleanup skips borrowed params (caller owns slots)
-//   5. Caller: frees temp; x now owns the function's result
+//   5. Caller: x now owns the function's result; arr still owns its string
 //
 // Flags:
 //   - FuncArg tracks argument provenance (input/output params and iterator-derived values).
@@ -2199,10 +2199,10 @@ func (c *Compiler) storeRangeCondScalar(op string, leftSym *Symbol, rightSym *Sy
 
 	c.builder.SetInsertPointAtEnd(ifBlock)
 	toStore := lSym
-	if !leftTempsHandledInline {
-		// Identifier LHS values are borrowed from live bindings. Copy before
-		// releasing the loop-carried output, especially for self-reference
-		// where both values can currently point at the same payload.
+	if !leftTempsHandledInline || lSym.Borrowed {
+		// A binding still owns this LHS value. Copy before releasing the
+		// loop-carried output, especially for self-reference where both values
+		// can currently point at the same payload.
 		toStore = c.deepCopyIfNeeded(lSym)
 	}
 	c.freeSymbolValue(output, "old_output")

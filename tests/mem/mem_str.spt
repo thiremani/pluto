@@ -241,3 +241,23 @@ rangeCompareOut = rangeCompareSource > "item -rangeCompare"
 rangeCompareSelf = "z" ⊕ "_self"
 rangeCompareSelf = rangeCompareSelf > "item -rangeCompare"
 "RangeCondSelf: -rangeCompareSelf"
+
+# The left side can also be an element, which its array still owns, or an inner
+# comparison that passes on a name's value. The output needs its own copy of each.
+rangeCompareWords = ["mango" "apple" "zebra"]
+rangeCompareElem = "none"
+rangeCompareElem = rangeCompareWords[rangeCompare] > "b"
+"RangeCondElement: -rangeCompareElem"
+rangeCompareWords
+
+rangeCompareChain = "none"
+rangeCompareChain = (rangeCompareSource > "a") > rangeCompareWords[rangeCompare]
+"RangeCondChain: -rangeCompareChain -rangeCompareSource"
+
+# A read whose index holds a comparison runs only where that comparison holds,
+# and still leaves the element with its array.
+gatedIndex = 0:2
+gatedElem = "none"
+gatedElem = rangeCompareWords[0] > "z" || rangeCompareWords[(gatedIndex > 0)]
+"RangeGatedElement: -gatedElem"
+rangeCompareWords

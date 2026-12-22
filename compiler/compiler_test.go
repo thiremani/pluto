@@ -1032,6 +1032,48 @@ sum`)
 	require.Len(t, rowChecks.FindAllString(scriptIR, -1), 1, "only the checked loop tests the row's bounds")
 }
 
+// Legacy lowering reads a named array's string in place too, and a matrix's row
+// in a loop whose range is known to fit it. An element of a temporary array is
+// copied out, since that array is freed right after the read.
+func TestLegacyReadsBorrowFromNamedArrays(t *testing.T) {
+	code := `n = Same(s, t)
+    n = 0
+    n = s == t 1
+
+n = First(row)
+    n = 0
+    n = row[0]`
+	readCopies := regexp.MustCompile(`@(strdup|arr_i64_copy)\(ptr %(array_element|arr_get_checked|array_subarray_view)\d*\)`)
+	for _, tc := range []struct {
+		name      string
+		statement string
+		copies    int
+	}{
+		{"CallArgument", `n = Same(words[1], "b")`, 0},
+		{"Print", `words[1]`, 0},
+		{"RangedComparison", `n = words[i] == "b" i`, 0},
+		{"RangedOperand", `x = words[i] ⊕ "!"`, 0},
+		{"TemporaryArray", `x = (words ⊕ ["d"])[i] ⊕ "!"`, 1},
+		{"RowInCheckedLoopOnly", `n = n + First(matrix[i])`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scriptIR, _ := compileScriptAndCodeIR(t, "legacyRead"+tc.name, code, `words = ["a" "b"]
+matrix = [
+    1 2
+    3 4
+]
+i = 0:2
+x = "old"
+n = 0
+words, x, n, i
+matrix
+`+tc.statement+`
+x, n`)
+			require.Len(t, readCopies.FindAllString(scriptIR, -1), tc.copies)
+		})
+	}
+}
+
 // Shared drivers must advance in lockstep. Until callee specializations encode
 // driver identity, keep the shared loop at the caller and invoke a scalar call.
 func TestSharedDriverUsesScalarCall(t *testing.T) {
