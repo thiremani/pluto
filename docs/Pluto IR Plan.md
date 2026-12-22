@@ -2988,8 +2988,8 @@ fallbacks, first conditions, nested selections, read conditions, checks first
 `TestMatrixCellLoopReadsRowsInPlace` and
 `TestRankTwoArrayRangeCallUsesOneIndirectVariant`; on hand-built plans by
 `pir`'s `TestElaborateCopiesElementOfReplacedArray`, `TestValidateRejects`
-(`WholeWithoutBorrow`, `ReadBorrowedFromAnotherOwner`,
-`ReadOfTemporaryBorrowed`, `ReadBorrowedWhole`, `NameBorrowedInPart`) and
+(`ReadBorrowedFromAnotherOwner`, `ReadOfTemporaryBorrowed`,
+`ReadBorrowedWhole`, `NameBorrowedInPart`) and
 `TestValidateSelectionsRejects` (`CheckBareLeftWholeMismatch`,
 `BorrowThroughOwnedRow`); and at run time, with leak checks, by
 `cond/logical_ops`' `BorrowedCheck` blocks, `RepeatedStrLeft` and

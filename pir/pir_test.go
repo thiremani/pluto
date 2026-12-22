@@ -1300,7 +1300,6 @@ func TestValidateRejects(t *testing.T) {
 		}, "slot 0 has no type"},
 		{"OwnerWithoutBorrow", func(p *AssignPlan) { evalAt(p, 0).Slots[0].Owner = "b" }, "names owner b but is not borrowed"},
 		{"BorrowWithoutOwner", func(p *AssignPlan) { evalAt(p, 0).Slots[0].Ownership = Borrowed }, "borrowed from no owner"},
-		{"WholeWithoutBorrow", func(p *AssignPlan) { evalAt(p, 0).Slots[0].Whole = true }, "slot 0 is marked whole but is not borrowed"},
 		{"ReadBorrowedFromAnotherOwner", func(p *AssignPlan) {
 			evalAt(p, 0).Expr, evalAt(p, 0).Checked = read("arr", 0), true
 			evalAt(p, 0).Slots[0] = elementSlot(testType("I64"), "b")

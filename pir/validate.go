@@ -988,8 +988,8 @@ func validateEvalSelectionRefs(plan string, ev *Eval, direct []Node) error {
 }
 
 // validateSlots checks the slots of node, an eval or a check named as an
-// error names it: each has a type, which is a value, and names an owner and
-// is marked whole only when borrowed.
+// error names it: each has a type, which is a value, and names an owner
+// exactly when borrowed.
 func validateSlots(plan, node string, slots []Slot) error {
 	for s, slot := range slots {
 		if slot.Type == nil {
@@ -1002,9 +1002,6 @@ func validateSlots(plan, node string, slots []Slot) error {
 		case Unmanaged, Owned:
 			if slot.Owner != "" {
 				return fmt.Errorf("plan %s: %s slot %d names owner %s but is not borrowed", plan, node, s, slot.Owner)
-			}
-			if slot.Whole {
-				return fmt.Errorf("plan %s: %s slot %d is marked whole but is not borrowed", plan, node, s)
 			}
 		case Borrowed:
 			if slot.Owner == "" {
