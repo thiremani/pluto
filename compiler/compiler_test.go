@@ -1033,8 +1033,9 @@ sum`)
 }
 
 // Legacy lowering reads a named array's string in place too, and a matrix's row
-// in a loop whose range is known to fit it. An element of a temporary array is
-// copied out, since that array is freed right after the read.
+// in a loop whose range is known to fit it. A comparison that repeats the string
+// shares it. An element of a temporary array is copied out, since that array is
+// freed right after the read.
 func TestLegacyReadsBorrowFromNamedArrays(t *testing.T) {
 	code := `n = Same(s, t)
     n = 0
@@ -1042,7 +1043,11 @@ func TestLegacyReadsBorrowFromNamedArrays(t *testing.T) {
 
 n = First(row)
     n = 0
-    n = row[0]`
+    n = row[0]
+
+p, q = Pair(a, b)
+    p = a
+    q = b`
 	readCopies := regexp.MustCompile(`@(strdup|arr_i64_copy)\(ptr %(array_element|arr_get_checked|array_subarray_view)\d*\)`)
 	for _, tc := range []struct {
 		name      string
@@ -1053,6 +1058,7 @@ n = First(row)
 		{"Print", `words[1]`, 0},
 		{"RangedComparison", `n = words[i] == "b" i`, 0},
 		{"RangedOperand", `x = words[i] ⊕ "!"`, 0},
+		{"RepeatedOperand", `n = Same(words[1] > Pair("a", "aa"))`, 0},
 		{"TemporaryArray", `x = (words ⊕ ["d"])[i] ⊕ "!"`, 1},
 		{"RowInCheckedLoopOnly", `n = n + First(matrix[i])`, 1},
 	} {

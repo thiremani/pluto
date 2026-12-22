@@ -1980,19 +1980,20 @@ func (c *Compiler) compileShortCircuitAnd(left llvm.Value, compileRight func() l
 
 // repeatSlots spreads a single-slot operand over n result slots for lowering
 // that consumes or retains the operand slot by slot. A temporary gets a deep
-// copy for every slot after the first, so each slot owns its payload; a named
-// binding's value is shared, since no slot owns it.
+// copy for every slot after the first, so each slot owns its payload; a value
+// that a binding owns is shared, since no slot owns it.
 func (c *Compiler) repeatSlots(expr ast.Expression, syms []*Symbol, n int) []*Symbol {
 	if len(syms) == n {
 		return syms
 	}
 
 	_, isIdent := expr.(*ast.Identifier)
+	shared := isIdent || syms[0].Borrowed
 	repeated := make([]*Symbol, n)
 	repeated[0] = syms[0]
 	for i := 1; i < n; i++ {
 		repeated[i] = syms[0]
-		if !isIdent {
+		if !shared {
 			repeated[i] = c.deepCopyIfNeeded(c.derefIfPointer(syms[0], fmt.Sprintf("repeat_slot_%d", i)))
 		}
 	}

@@ -2956,10 +2956,11 @@ owns before `x` takes it. That also fixes `x = (held > "a") > words[i]`,
 which stored `held`'s own string in `x`, freed it on the next iteration, and
 crashed.
 
-A ranged statement now frees the values it replaced once every target is
-stored. It used to free each one right away, so in
-`x, y = x > Pair(words[i], words[i])` the comparison for `y` read `x`'s freed
-string, and `y` could keep a wrong value.
+With several targets, `x, y = words[i] > Pair("a", "b")` shares the string it
+read, and only a target that stores it copies it. A ranged statement now frees
+the values it replaced once every target is stored. It used to free each one
+right away, so in `x, y = x > Pair(words[i], words[i])` the comparison for `y`
+read `x`'s freed string, and `y` could keep a wrong value.
 
 Reading an array's length or an element is now a load in the compiled code,
 on both routes, where it called the runtime. LLVM can then keep a length or a
