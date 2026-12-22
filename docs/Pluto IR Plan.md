@@ -2912,16 +2912,17 @@ read as an `||`'s side repeated across several slots,
 argument that holds a read stays legacy (rows 31 and 6c), copying the
 element as before, and a ranged read waits for Step 7.
 
-Over the fixtures, the 4631 statements that planned on master still plan,
-and so do those two shapes (`logical_ops`' `RepeatedStrLeft` and
-`RepeatedStrFallback`); every program prints the same, and the five
+Over the fixtures, the 4630 statements that planned on master still plan,
+and so do three statements of those two shapes (two in `logical_ops`'
+`RepeatedStrLeft` and one in its `RepeatedStrFallback`); every program
+prints the same, and the five
 benchmarks' IR is unchanged. The 64 plans that differ change only where a
 string read now borrows: 75 read evals, and 9 checks that take a read bare,
 print `borrowed(...)` for `owned`; the 53 drops of those values go; and 33
 mappings copy where they moved the read's copy. Seven scripts' IR differs:
 a read borrows its element where it copied it, a commit copies it where it
-moved the copy, the copy's release goes, and `logical_ops` lowers the two
-newly planned shapes. The elements still copied (`arr_str_get`) are a
+moved the copy, the copy's release goes, and `logical_ops` lowers the three
+newly planned statements. The elements still copied (`arr_str_get`) are a
 matrix row's cells and reads on legacy lowering. Pinned by
 `TestPlanBorrowedElementAllocatesOnlyTheCopy`,
 `TestPlanGoldenSwapBesideElement`, the goldens of the checked reads,
@@ -2933,7 +2934,8 @@ first, `TestPlanExitDropsFollowLoweringIR` and `TestPlanRouterRejections`
 `ReadOfTemporaryBorrowed`, `ReadBorrowedWhole`) and
 `TestValidateSelectionsRejects` (`CheckBareLeftWholeMismatch`), and at run
 time, with leak checks, by `cond/logical_ops`' `BorrowedCheck` blocks,
-`RepeatedStrLeft` and `RepeatedStrFallback`, and `mem/mem_str`'s replaced
+`RepeatedStrLeft` (whose first statement gives both slots their own copy
+of one element) and `RepeatedStrFallback`, and `mem/mem_str`'s replaced
 array.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)

@@ -1024,7 +1024,7 @@ cfRepA, cfRepB = cfD[1] > Pair(5, 1)
 
 # Heap-valued checked-eval selection with fallback across all 3 paths (OOB,
 # failed comparison, passing comparison; leak-checked).
-cfStrs = ["0" "b"]
+cfStrs = ["0" "b" "t0!"]
 cfS = "init" ⊕ "!"
 "CheckedConcatInit: -cfS"
 cfS = ((cfStrs[9] ⊕ "!") > "a") || MkStr(1)
@@ -1048,8 +1048,9 @@ cfB = (cfStrs[1] > "a") || cfFallback
 "BorrowedCheckPass: -cfB -cfFallback"
 
 # A string read on the left of a comparison of two slots borrows its element
-# for both: the first slot holds and takes "b", the second fails and keeps.
-cfRepS, cfRepT = "s0" ⊕ "!", "t0" ⊕ "!"
+# for both: both slots first take their own copy of "t0!", then the first holds
+# and takes "b", and the second fails and keeps its copy.
+cfRepS, cfRepT = cfStrs[2] > Pair("a", "b")
 cfRepS, cfRepT = cfStrs[1] > Pair("a", "z")
 "RepeatedStrLeft: -cfRepS -cfRepT"
 
