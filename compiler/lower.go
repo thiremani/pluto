@@ -642,16 +642,17 @@ func (c *Compiler) lowerEval(ev *pir.Eval, need slotMask, selectionValues values
 	if !ev.Checked {
 		return loweredValue{out: c.evalSlots(ev, need, selectionValues), yielded: need}
 	}
-	return c.lowerCheckedRead(ev.Expr.(*ast.ArrayRangeExpression), ev.Slots[0].Ownership == pir.Borrowed, selectionValues)
+	return c.lowerCheckedRead(ev, selectionValues)
 }
 
 // lowerCheckedRead lowers one checked array index read: evaluates Array and
 // Range recursively reusing any split selections in selectionValues, checks
 // bounds, and fetches the element or subarray only on the in-bounds path into
 // entry-block storage (building nothing on OOB), borrowing the element in
-// place where borrow says so. Temporary array sources not owned by a split
-// selection are released on both paths.
-func (c *Compiler) lowerCheckedRead(expr *ast.ArrayRangeExpression, borrow bool, selectionValues valuesByExpr) loweredValue {
+// place where its slot is borrowed. Temporary array sources not owned by a
+// split selection are released on both paths.
+func (c *Compiler) lowerCheckedRead(ev *pir.Eval, selectionValues valuesByExpr) loweredValue {
+	expr := ev.Expr.(*ast.ArrayRangeExpression)
 	arraySym := c.selectedScalar(expr.Array, selectionValues)
 	idxSym := c.selectedScalar(expr.Range, selectionValues)
 
@@ -664,7 +665,7 @@ func (c *Compiler) lowerCheckedRead(expr *ast.ArrayRangeExpression, borrow bool,
 	inBounds := c.arrayIndexInBounds(arraySym, arrType.ElemType, idxVal)
 	outPtr := c.createEntryBlockAlloca(c.mapToLLVMType(resultType), "arr_get.mem")
 	c.withCondBranch(inBounds, "arr_get", func() {
-		if borrow {
+		if ev.Slots[0].Ownership == pir.Borrowed {
 			c.createStore(c.ArrayGetBorrowed(arraySym, arrType.ElemType, idxVal), outPtr, resultType)
 			return
 		}
