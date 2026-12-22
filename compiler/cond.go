@@ -681,11 +681,11 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 		case CondArray:
 			// compileArrayMask handles deref internally. The mask copies the
 			// elements it keeps, so an owned left operand (call result, literal,
-			// inner mask) is consumed here — but a named variable's loaded value
-			// is the variable's live payload and must survive.
+			// inner mask) is consumed here — but a value a binding holds, a
+			// named variable's or a column's, must survive.
 			lhsSyms[i] = c.compileArrayMask(infix.Operator, left[i], slotAt(right, i), info.OutTypes[i])
 			if _, isIdent := infix.Left.(*ast.Identifier); !isIdent {
-				c.freeSymbolValue(left[i], "")
+				c.freeTemporarySymbol(left[i], "")
 				left[i].Borrowed = true
 			}
 			conds[i] = operandCond

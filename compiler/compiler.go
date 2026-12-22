@@ -1736,7 +1736,8 @@ func (c *Compiler) compileDotBasic(expr *ast.DotExpression) []*Symbol {
 }
 
 // compileFieldRead reads expr's field off its compiled receiver. A column is
-// copied, so the receiver stays the caller's to release.
+// read in place where a binding owns the table, and copied out of any other,
+// which stays the caller's to release.
 func (c *Compiler) compileFieldRead(expr *ast.DotExpression, leftSym *Symbol) *Symbol {
 	switch leftType := leftSym.Type.(type) {
 	case Struct:
@@ -1765,10 +1766,11 @@ func (c *Compiler) compileFieldRead(expr *ast.DotExpression, leftSym *Symbol) *S
 				}
 			}
 
-			return &Symbol{
-				Type: columnType,
-				Val:  c.copyArray(c.tableColumnValue(leftSym.Val, i), column.ElemType),
+			values := c.tableColumnValue(leftSym.Val, i)
+			if _, bound := pir.OwnerOf(expr); bound {
+				return &Symbol{Type: columnType, Val: values, Borrowed: true}
 			}
+			return &Symbol{Type: columnType, Val: c.copyArray(values, column.ElemType)}
 		}
 		c.Errors = append(c.Errors, &token.CompileError{
 			Token: expr.Token,

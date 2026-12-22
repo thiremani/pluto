@@ -779,10 +779,10 @@ arr1, arr2`)
 }
 
 // Plan §16 Step 4, §17: a struct field read (matrix row 2b) and a struct
-// value copy (35b) are unmanaged; a table column read (36g) is an owned
-// copy and a table value copy (36b) a borrow. The table literal (36) is a
-// block-layout literal: its operand is the source spelling with each line
-// break escaped (plan §12), and its value an owned outcome that moves.
+// value copy (35b) are unmanaged; a table column read (36g) and a table
+// value copy (36b) are borrows. The table literal (36) is a block-layout
+// literal: its operand is the source spelling with each line break escaped
+// (plan §12), and its value an owned outcome that moves.
 func TestPlanGoldenStructAndTable(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
@@ -839,10 +839,10 @@ n, a, s2.age, col, t2`)
         col = scores.Score
 
     execute
-        %t0 = eval owned [I64] scores.Score
+        %t0 = eval borrowed(scores) [I64] scores.Score
 
     commit
-        col = %t0 [move]
+        col = %t0 [copy]
 `, plans[4].Render(true))
 	require.Equal(t, `assign t2
     source
@@ -956,10 +956,10 @@ col, direct, taken, headerOnly`)
         col = taken.Value
 
     execute
-        %t0 = eval owned [I64] taken.Value
+        %t0 = eval borrowed(taken) [I64] taken.Value
 
     commit
-        col = %t0 [move]
+        col = %t0 [copy]
 `, plans[4].Render(true))
 }
 
@@ -3515,12 +3515,11 @@ x, s, v, r, mx, my, c, d, cell, p, q`)
         cell = mat[i][j]
 
     execute
-        %t0 = eval owned [Str] mat[i] [on-oob=skip]
-        %t1 = eval owned Str %t0[j] [on-oob=skip]
-        drop %t0
+        %t0 = eval borrowed(mat) [Str] mat[i] [on-oob=skip]
+        %t1 = eval borrowed(mat) Str %t0[j] [on-oob=skip]
 
     commit
-        cell = %t1 [move] [on-skip=keep]
+        cell = %t1 [copy] [on-skip=keep]
 
     release
         drop cell [old]
@@ -3775,10 +3774,10 @@ func compileBenchScript(b *testing.B, script string) [][]pir.Plan {
 	return sc.Compiler.Plans
 }
 
-// For `cell = mat[i][j]` over `[[Str]]`, an OOB outer index allocates and frees
-// zero rows; an in-bounds outer index fetches the row inside arr_get_if,
-// indexes it inside sel_if, and frees the row once inside sel_if whether j hits
-// or misses.
+// For `cell = (mat ⊕ mat)[i][j]` over `[[Str]]`, whose rows no binding owns, an
+// OOB outer index allocates and frees zero rows; an in-bounds outer index
+// copies the row inside arr_get_if, indexes it inside sel_if, and frees the row
+// once inside sel_if whether j hits or misses.
 func TestPlanMatrixReadStagingIR(t *testing.T) {
 	ir, _ := compileScriptAndCodeIR(t, "planMatrixRead", "", `mat = [
     "p" "q"
@@ -3787,7 +3786,7 @@ func TestPlanMatrixReadStagingIR(t *testing.T) {
 i = 0
 j = 9
 cell = "c0" ⊕ "!"
-cell = mat[i][j]
+cell = (mat ⊕ mat)[i][j]
 cell`)
 	require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_copy(", "row allocation must happen only inside arr_get_if")
 	selIf := irBlock(ir, "sel_if")

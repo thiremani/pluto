@@ -143,6 +143,9 @@ scores = [
 ]
 "replacement table: -scores"
 "saved table scores: -scoreColumn"
+
+# a mask over a column leaves the table's values alone
+"high scores:", savedScores.Score > 10
 "saved table: -savedScores"
 
 # a table literal printed directly is released once its line is written
