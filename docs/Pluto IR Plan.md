@@ -2904,19 +2904,31 @@ element of a temporary array, `(a ⊕ ["w"])[0]`, stays an owned copy that
 its node releases where nothing takes it. The lowering reads a borrowed
 element in place (`arr_str_borrow`), only where the read is in bounds.
 
-Two shapes the router kept legacy now plan, since the slot they repeat is
-borrowed rather than owned: a comparison of several slots whose left
-operand is a string read, `x, y = sarr[1] > Pair("a", "z")`, and a string
-read as an `||`'s side repeated across several slots,
-`x, y = Pair("c", "a") > Pair("b", "b") || sarr[1]`. A print or a call
+A statement that repeats one string element across several slots now plans,
+where the router kept it legacy, since the slot it repeats is borrowed
+rather than owned. The element may be the left operand of a comparison,
+`x, y = sarr[1] > Pair("a", "z")`, or what a side of an `||` or the final
+side of an `&&` supplies, as in
+`x, y = Pair("c", "a") > Pair("b", "b") || sarr[1]` and
+`x, y = Pair(1, 2) > Pair(0, 5) && sarr[1]`: the read itself, an `||` or an
+`&&` that yields it, or a comparison with it on the left. A print or a call
 argument that holds a read stays legacy (rows 31 and 6c), copying the
 element as before, and a ranged read waits for Step 7.
 
+Planning these statements changes which calls run and in what order, since a
+plan runs its checks first (§3): a read in a comparison, with any call in its
+index, now runs before the comparison's other calls and divisions. With index
+9 out of bounds and `z` zero, `x, y = Pair("c", "a") > sarr[9] || sarr[0]` no
+longer calls `Pair`, `x, y = Pair(7 ÷ z, 1) > arr[9] && sarr[0]` no longer
+stops the program, and `x, y = Pair("c", "a") > sarr[Loud(1)] || sarr[0]`
+calls `Loud` before `Pair`. The values they give don't change, and with a name
+in place of `sarr[0]` they already ran this way.
+
 Over the fixtures, the 4633 statements that planned on master still plan,
-and so do three statements of those two shapes (two in `logical_ops`'
-`RepeatedStrLeft` and one in its `RepeatedStrFallback`); every program
-prints the same, and the five
-benchmarks' IR is unchanged. The 64 plans that differ change only where a
+and so do three that repeat an element (two in `logical_ops`'
+`RepeatedStrLeft` and one in its `RepeatedStrFallback`). Every fixture
+prints the same, since the functions those three call don't print, and the
+five benchmarks' IR is unchanged. The 64 plans that differ change only where a
 string read now borrows: 75 read evals, and 9 checks that take a read bare,
 print `borrowed(...)` for `owned`; the 53 drops of those values go; and 33
 mappings copy where they moved the read's copy. Seven scripts' IR differs:
