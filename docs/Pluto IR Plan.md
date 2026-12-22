@@ -2956,6 +2956,11 @@ owns before `x` takes it. That also fixes `x = (held > "a") > words[i]`,
 which stored `held`'s own string in `x`, freed it on the next iteration, and
 crashed.
 
+A ranged statement now frees the values it replaced once every target is
+stored. It used to free each one right away, so in
+`x, y = x > Pair(words[i], words[i])` the comparison for `y` read `x`'s freed
+string, and `y` could keep a wrong value.
+
 Reading an array's length or an element is now a load in the compiled code,
 on both routes, where it called the runtime. LLVM can then keep a length or a
 buffer's address out of a loop that can't change it, and drops a view's
@@ -2983,10 +2988,10 @@ stops the program, and `x, y = Pair("c", "a") > sarr[Loud(1)] || sarr[0]`
 calls `Loud` before `Pair`. The values they give don't change, and with a name
 in place of `sarr[0]` they already ran this way.
 
-Over the fixtures, the 4652 statements that planned on master still plan,
+Over the fixtures, the 4665 statements that planned on master still plan,
 and so do three that repeat an element (two in `logical_ops`'
-`RepeatedStrLeft` and one in its `RepeatedStrFallback`). Every fixture
-prints the same, since the functions those three call don't print. The 84
+`RepeatedStrLeft` and one in its `RepeatedStrFallback`). Those three print
+the same, since the functions they call don't print. The 84
 plans that differ change only where a read now borrows: 102 read evals (81 of
 string elements, 18 of rows and 3 of columns), and 9 checks that take a read
 bare, print `borrowed(...)` for `owned`; the 70 drops of those values go; and
@@ -3014,10 +3019,11 @@ and `TestRankTwoArrayRangeCallUsesOneIndirectVariant`; on hand-built plans by
 `cond/logical_ops`' `BorrowedCheck` blocks, `RepeatedStrLeft` and
 `RepeatedStrFallback` (each gives two slots their own copy of one element),
 `mem/mem_str`'s replaced array and ranged comparisons (`RangeCondElement`,
-`RangeCondChain`, `RangeGatedElement`), `mem/leak/oob_paths`'
-`LeakCompareStrOOB`, `array/array`'s mask over a column, and
-`array/oob_skip`'s `RowOOBSkipsCall` and `RowFarOOB` (a cell of a row out of
-bounds runs no call and reads no memory).
+`RangeCondChain`, `RangeGatedElement`), `cond/value_cond_expr`'s replaced
+targets (`RangeOldMatrix`, `RangeOldString`, `RangeOldTable`),
+`mem/leak/oob_paths`' `LeakCompareStrOOB`, `array/array`'s mask over a column,
+and `array/oob_skip`'s `RowOOBSkipsCall` and `RowFarOOB` (a cell of a row out
+of bounds runs no call and reads no memory).
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

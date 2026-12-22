@@ -404,3 +404,6 @@ PosArgLogical: 7 5 9 9
 called 2
 PosNotYet: 9 9
 HelperPattern: [0 0 2 3 4] [2 3 4] [2 3 4]
+RangeOldMatrix [5 6] [5 6]
+RangeOldString: nn nn
+RangeOldTable 3 1

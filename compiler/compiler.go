@@ -2127,6 +2127,8 @@ func (c *Compiler) compileInfixRanges(expr *ast.InfixExpression, info *ExprInfo,
 			if leftTempsHandledInline {
 				slotLeft = c.repeatSlots(leftRew, left, len(info.OutTypes))
 			}
+
+			old := c.loadOutputValues(outputs, "old_output")
 			for i, outType := range info.OutTypes {
 				c.compileRangeInfixSlot(
 					expr.Operator,
@@ -2138,6 +2140,7 @@ func (c *Compiler) compileInfixRanges(expr *ast.InfixExpression, info *ExprInfo,
 					leftTempsHandledInline,
 				)
 			}
+			c.freeReplacedOutputs(outputs, old)
 
 			c.cleanupRangeInfixTemps(leftRew, rightRew, left, right, leftTempsHandledInline)
 		})
@@ -2169,8 +2172,6 @@ func (c *Compiler) compileRangeInfixSlot(
 		}
 
 		computed := c.compileInfix(op, leftSym, rightSym, expected)
-		// Free previous iteration's result before overwriting.
-		c.freeSymbolValue(output, "old_output")
 		c.storeSymbolToSlot(output, computed, output.Type.(Ptr).Elem, "range_infix_store")
 		if leftTempsHandledInline {
 			c.freeTemporarySymbol(leftSym, "temp_left")
@@ -2200,12 +2201,9 @@ func (c *Compiler) storeRangeCondScalar(op string, leftSym *Symbol, rightSym *Sy
 	c.builder.SetInsertPointAtEnd(ifBlock)
 	toStore := lSym
 	if !leftTempsHandledInline || lSym.Borrowed {
-		// A binding still owns this LHS value. Copy before releasing the
-		// loop-carried output, especially for self-reference where both values
-		// can currently point at the same payload.
+		// A binding still owns this LHS value, so the output keeps a copy.
 		toStore = c.deepCopyIfNeeded(lSym)
 	}
-	c.freeSymbolValue(output, "old_output")
 	c.storeSymbolToSlot(output, toStore, output.Type.(Ptr).Elem, "range_cond_store")
 	c.builder.CreateBr(contBlock)
 
@@ -2216,6 +2214,29 @@ func (c *Compiler) storeRangeCondScalar(op string, leftSym *Symbol, rightSym *Sy
 	c.builder.CreateBr(contBlock)
 
 	c.builder.SetInsertPointAtEnd(contBlock)
+}
+
+// freeReplacedOutputs frees each old value that its output no longer holds. It
+// runs after the last slot, since a slot may read the old value of one before
+// it: in x, y = x ⊕ Pair(a, b[i]), y's slot reads the x that x's slot replaced.
+func (c *Compiler) freeReplacedOutputs(outputs, old []*Symbol) {
+	for i, output := range outputs {
+		if !typeNeedsCleanup(old[i].Type) {
+			continue
+		}
+
+		now, before := c.derefIfPointer(output, "new_output").Val, old[i].Val
+		switch t := old[i].Type.(type) {
+		case Array:
+			now, before = c.arrayDataValue(now, t), c.arrayDataValue(before, t)
+		case Table:
+			now, before = c.tableColumnValue(now, 0), c.tableColumnValue(before, 0)
+		}
+		replaced := c.builder.CreateICmp(llvm.IntNE, now, before, "output_replaced")
+		c.withCondBranch(replaced, "old_output", func() {
+			c.freeValue(old[i].Val, old[i].Type)
+		}, nil)
+	}
 }
 
 func (c *Compiler) cleanupRangeInfixTemps(

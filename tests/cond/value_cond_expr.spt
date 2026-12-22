@@ -1474,3 +1474,33 @@ hpCells = [Both(hpI) > 0 && hpI]
 hpKept = Both(hpI) > 0 [hpI]
 hpKeptPair = Split(hpI) > Pair(1, 2) [hpI]
 "HelperPattern: -hpCells -hpKept -hpKeptPair"
+
+# Every slot of an iteration reads the values from before it, also one that an
+# earlier slot has replaced.
+itI = 0:2
+itNums = [3 1]
+itM = [
+    1 2
+    3 4
+]
+itN = itM
+itM, itN = itM + Pair(itNums[itI], itNums[itI])
+"RangeOldMatrix", itM[0], itN[0]
+
+# The same behind a gate, where the value commits slot by slot.
+itWords = ["mm" "zz"]
+itA, itB = "n" ⊕ "n", "o" ⊕ "o"
+itA, itB = itI >= 0 itA > Pair(itWords[itI], itWords[itI])
+"RangeOldString: -itA -itB"
+
+# Tables are replaced the same way, here by the right side of an &&.
+itT = [
+  : Sc
+    1
+]
+itU = [
+  : Sc
+    3
+]
+itT, itU = Pair(itNums[itI], itNums[itI]) > 2 && Pair(itU, itT)
+"RangeOldTable", itT.Sc[0], itU.Sc[0]
