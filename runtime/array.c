@@ -10,9 +10,10 @@
 
 /* ---------- helpers ---------- */
 
-/* The compiler allocates a view's header by this size (viewRow). */
+/* The compiler builds a row view's header itself (viewRow). */
 #define PT_CHECK_HEADER(NAME)                                            \
-    _Static_assert(sizeof(struct NAME) == 24, #NAME " is not { i64, i64, ptr }")
+    _Static_assert(sizeof(struct NAME) == 24 && offsetof(struct NAME, v.n) == 0 \
+        && offsetof(struct NAME, v.a) == 16, #NAME " is not { n, m, a }")
 
 /* Overflow-safe capacity growth with explicit OOM reporting. */
 #define PT_DEF_ENSURE_CAP(NAME, T, VEC_T)                                \
@@ -67,10 +68,6 @@ NAME* arr_##SUF##_copy(const NAME* a){                                   \
         copy->v.n = len;                                                 \
     }                                                                    \
     return copy;                                                         \
-}                                                                        \
-void arr_##SUF##_view(NAME* view, const NAME* a,                         \
-                      size_t start, size_t n){                           \
-    *view = (NAME){{ n, 0, n ? a->v.a + start : NULL }};                 \
 }                                                                        \
 size_t arr_##SUF##_len(const NAME* a){ return a ? (size_t)a->v.n : 0; }  \
 size_t arr_##SUF##_cap(const NAME* a){ return a ? (size_t)a->v.m : 0; }  \
@@ -166,10 +163,6 @@ PtArrayStr* arr_str_copy(const PtArrayStr* a){
         copy->v.n = len;
     }
     return copy;
-}
-
-void arr_str_view(PtArrayStr* view, const PtArrayStr* a, size_t start, size_t n){
-    *view = (PtArrayStr){{ n, 0, n ? a->v.a + start : NULL }};
 }
 
 size_t arr_str_len(const PtArrayStr* a){ return a ? (size_t)a->v.n : 0; }

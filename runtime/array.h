@@ -8,17 +8,12 @@
 extern "C" {
 #endif
 
-/* arr_*_view fills in view, a header the caller allocates, to read n elements
-   of a in place from start on. A view owns nothing: never free, grow or write
-   to one, and read it only while a keeps its buffer. */
-
 /* ---------- Numeric vectors (generated) ---------- */
 #define PT_XNUM(SUF, T, NAME)                           \
     typedef struct NAME NAME;                           \
     NAME*   arr_##SUF##_new(void);                      \
     void    arr_##SUF##_free(NAME* a);                  \
     NAME*   arr_##SUF##_copy(const NAME* a);            \
-    void    arr_##SUF##_view(NAME* view, const NAME* a, size_t start, size_t n); \
     size_t  arr_##SUF##_len(const NAME* a);             \
     size_t  arr_##SUF##_cap(const NAME* a);             \
     int     arr_##SUF##_reserve(NAME* a, size_t cap);   \
@@ -45,7 +40,6 @@ typedef struct PtArrayStr PtArrayStr;
 PtArrayStr*          arr_str_new(void);
 void                 arr_str_free(PtArrayStr* a);
 PtArrayStr*          arr_str_copy(const PtArrayStr* a);
-void                 arr_str_view(PtArrayStr* view, const PtArrayStr* a, size_t start, size_t n);
 
 size_t               arr_str_len(const PtArrayStr* a);
 size_t               arr_str_cap(const PtArrayStr* a);

@@ -1005,7 +1005,7 @@ row`
 
 	require.Contains(t, scriptIR, "define void @"+mangled+"(",
 		"the rank-reduced row result should use the indirect array-return ABI")
-	require.Contains(t, scriptIR, "call void @arr_i64_view(",
+	require.Contains(t, scriptIR, "array_subarray_view",
 		"the callee should read each selected rank-reduced row in place")
 	require.Equal(t, 1, strings.Count(scriptIR, "call ptr @arr_i64_copy("),
 		"only assigning the callee's row parameter should copy a row, into the indirect output")
@@ -1026,7 +1026,7 @@ row, col = 0:2, 0:2
 sum = 0
 sum = sum + matrix[row][col]
 sum`)
-	require.Equal(t, 2, strings.Count(scriptIR, "call void @arr_i64_view("), "the fast and the checked loop each view the row")
+	require.Equal(t, 2, strings.Count(scriptIR, "call ptr @arr_i64_data("), "the fast and the checked loop each view the row")
 	require.NotContains(t, scriptIR, "call ptr @arr_i64_copy(", "a cell read copies no row")
 	rowChecks := regexp.MustCompile(`%array_subarray_dimension\d* = select`)
 	require.Len(t, rowChecks.FindAllString(scriptIR, -1), 1, "only the checked loop tests the row's bounds")

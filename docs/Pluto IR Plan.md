@@ -2917,9 +2917,9 @@ takes it. The lowering reads a borrowed element or row in place, only where
 the read is in bounds.
 
 A row is read through a view: a header on the stack that points at the row's
-cells in the matrix's buffer (`arr_i64_view` and its siblings) and owns
-nothing. A cell then borrows from the matrix through its row, where the row's
-eval owned a copy of every cell in it, which a `drop %t0` released:
+cells in the matrix's buffer and owns nothing. A cell then borrows from the
+matrix through its row, where the row's eval owned a copy of every cell in it,
+which a `drop %t0` released:
 
 ```text
 assign cell

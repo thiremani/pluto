@@ -20,7 +20,6 @@ type ArrayInfo struct {
 	StrName    string
 	FormatName string
 	PushName   string
-	ViewName   string
 }
 
 type ArrayAccumulator struct {
@@ -42,7 +41,6 @@ var ArrayInfos = map[Kind]ArrayInfo{
 		StrName:    ARR_I64_STR,
 		FormatName: ARR_I64_FORMAT,
 		PushName:   ARR_I64_PUSH,
-		ViewName:   ARR_I64_VIEW,
 	},
 	FloatKind: {
 		PtrName:    "PtArrayF64",
@@ -55,7 +53,6 @@ var ArrayInfos = map[Kind]ArrayInfo{
 		StrName:    ARR_F64_STR,
 		FormatName: ARR_F64_FORMAT,
 		PushName:   ARR_F64_PUSH,
-		ViewName:   ARR_F64_VIEW,
 	},
 	StrKind: {
 		PtrName:    "PtArrayStr",
@@ -68,7 +65,6 @@ var ArrayInfos = map[Kind]ArrayInfo{
 		StrName:    ARR_STR_STR,
 		FormatName: ARR_STR_FORMAT,
 		PushName:   ARR_STR_PUSH,
-		ViewName:   ARR_STR_VIEW,
 	},
 }
 
@@ -1084,13 +1080,17 @@ func (c *Compiler) viewRow(array *Symbol, index llvm.Value, dimensions []llvm.Va
 	arrayType := array.Type.(Array)
 	length := c.scaleByDimensions(c.ConstI64(1), dimensions)
 	start := c.builder.CreateMul(index, length, "array_subarray_start")
+	elements := c.builder.CreateGEP(c.mapToLLVMType(arrayType.ElemType), c.ArrayData(array, arrayType.ElemType), []llvm.Value{start}, "array_subarray_elements")
 
+	// The runtime's array header: length, capacity, elements.
 	i64 := c.Context.Int64Type()
-	header := c.createEntryBlockAlloca(c.Context.StructType([]llvm.Type{i64, i64, llvm.PointerType(i64, 0)}, false), "array_subarray_view")
-	fnTy, fn := c.GetCFunc(ArrayInfos[arrayType.ElemType.Kind()].ViewName)
-	c.builder.CreateCall(fnTy, fn, []llvm.Value{header, c.arrayDataValue(array.Val, arrayType), start, length}, "")
+	headerType := c.Context.StructType([]llvm.Type{i64, i64, elements.Type()}, false)
+	header := c.builder.CreateInsertValue(llvm.ConstNull(headerType), length, 0, "array_subarray_header")
+	header = c.builder.CreateInsertValue(header, elements, 2, "array_subarray_header")
+	slot := c.createEntryBlockAlloca(headerType, "array_subarray_view")
+	c.builder.CreateStore(header, slot)
 
-	view := c.arrayValueSymbol(header, arrayIndexResultType(arrayType).(Array), dimensions)
+	view := c.arrayValueSymbol(slot, arrayIndexResultType(arrayType).(Array), dimensions)
 	view.Borrowed = true
 	return view
 }
