@@ -1005,14 +1005,31 @@ row`
 
 	require.Contains(t, scriptIR, "define void @"+mangled+"(",
 		"the rank-reduced row result should use the indirect array-return ABI")
-	require.Contains(t, scriptIR, "array_subarray_start",
-		"the callee should materialize each selected rank-reduced row")
-	require.Contains(t, scriptIR, "call ptr @arr_i64_copy(",
-		"assigning the callee's row parameter should copy it into the indirect output")
+	require.Contains(t, scriptIR, "call void @arr_i64_view(",
+		"the callee should read each selected rank-reduced row in place")
+	require.Equal(t, 1, strings.Count(scriptIR, "call ptr @arr_i64_copy("),
+		"only assigning the callee's row parameter should copy a row, into the indirect output")
 	require.Contains(t, scriptIR, mangled+"_ret",
 		"the indirect variant should expose output and write-flag slots")
 	require.Equal(t, 1, strings.Count(scriptIR, "call void @"+mangled+"("),
 		"a rank-two selection should be iterated inside one callee invocation")
+}
+
+// A loop over a matrix's cells reads each row in place, and where its range is
+// known to fit it does not test the row's bounds again.
+func TestMatrixCellLoopReadsRowsInPlace(t *testing.T) {
+	scriptIR, _ := compileScriptAndCodeIR(t, "matrix_cell_loop", "", `matrix = [
+    1 2
+    3 4
+]
+row, col = 0:2, 0:2
+sum = 0
+sum = sum + matrix[row][col]
+sum`)
+	require.Equal(t, 2, strings.Count(scriptIR, "call void @arr_i64_view("), "the fast and the checked loop each view the row")
+	require.NotContains(t, scriptIR, "call ptr @arr_i64_copy(", "a cell read copies no row")
+	rowChecks := regexp.MustCompile(`%array_subarray_dimension\d* = select`)
+	require.Len(t, rowChecks.FindAllString(scriptIR, -1), 1, "only the checked loop tests the row's bounds")
 }
 
 // Shared drivers must advance in lockstep. Until callee specializations encode

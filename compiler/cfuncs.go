@@ -39,6 +39,7 @@ const (
 	ARR_I64_PUSH   = "arr_i64_push"
 	ARR_I64_FREE   = "arr_i64_free"
 	ARR_I64_COPY   = "arr_i64_copy"
+	ARR_I64_VIEW   = "arr_i64_view"
 
 	// Array F64 functions
 	ARR_F64_NEW    = "arr_f64_new"
@@ -52,6 +53,7 @@ const (
 	ARR_F64_PUSH   = "arr_f64_push"
 	ARR_F64_FREE   = "arr_f64_free"
 	ARR_F64_COPY   = "arr_f64_copy"
+	ARR_F64_VIEW   = "arr_f64_view"
 
 	// Array STR functions
 	ARR_STR_NEW      = "arr_str_new"
@@ -68,6 +70,7 @@ const (
 	ARR_STR_PUSH_OWN = "arr_str_push_own"
 	ARR_STR_FREE     = "arr_str_free"
 	ARR_STR_COPY     = "arr_str_copy"
+	ARR_STR_VIEW     = "arr_str_view"
 )
 
 // GetFnType returns the LLVM FunctionType for a Pluto runtime helper
@@ -117,6 +120,10 @@ func (c *Compiler) GetFnType(name string) llvm.Type {
 		return llvm.FunctionType(charPtr, []llvm.Type{i64, i64, charPtr, charPtr, charPtr}, false)
 	case TABLE_FORMAT:
 		return llvm.FunctionType(charPtr, []llvm.Type{i64, i64, charPtr, charPtr, charPtr, i32, charPtr, i32, i32, i32}, false)
+
+	// A view reads another array's elements in place, whatever their type.
+	case ARR_I64_VIEW, ARR_F64_VIEW, ARR_STR_VIEW:
+		return llvm.FunctionType(c.Context.VoidType(), []llvm.Type{charPtr, charPtr, i64, i64}, false)
 
 	// Array I64 functions
 	case ARR_I64_NEW:

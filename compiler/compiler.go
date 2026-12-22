@@ -2872,7 +2872,6 @@ func (c *Compiler) iterOverArrayRangeState(arrRangeSym *Symbol, currentOutput *S
 		Borrowed: true,
 		ReadOnly: true,
 	}
-	resultType := arrayIndexResultType(arrRangeType.Array)
 
 	hasState := currentOutput != nil
 	stateType := llvm.Type{}
@@ -2888,27 +2887,13 @@ func (c *Compiler) iterOverArrayRangeState(arrRangeSym *Symbol, currentOutput *S
 		iterBlock, contBlock := c.createIfCont(inBounds, "arr_iter_in_bounds", "arr_iter_cont")
 
 		c.builder.SetInsertPointAtEnd(iterBlock)
-		var yielded *Symbol
-		if arrRangeType.Array.Rank == 1 {
-			yielded = &Symbol{
-				Val:      c.ArrayGetBorrowed(arraySym, arrRangeType.Array.ElemType, iter),
-				Type:     resultType,
-				Borrowed: true,
-				ReadOnly: true,
-			}
-		} else {
-			yielded = c.compileArraySubarray(arraySym, iter)
-		}
-
+		yielded := c.borrowElementAt(arraySym, iter)
 		var state *Symbol
 		if hasState {
 			state = GetCopy(currentOutput)
 			state.Val = current
 		}
 		next := body(yielded.Val, yielded.Type, state)
-		if arrRangeType.Array.Rank > 1 {
-			c.freeSymbolValue(yielded, "array_range_subarray")
-		}
 		c.builder.CreateBr(contBlock)
 		iterEnd := c.builder.GetInsertBlock()
 

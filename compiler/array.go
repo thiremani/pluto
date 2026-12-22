@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/thiremani/pluto/ast"
+	"github.com/thiremani/pluto/pir"
 	"github.com/thiremani/pluto/token"
 	"tinygo.org/x/go-llvm"
 )
@@ -19,6 +20,7 @@ type ArrayInfo struct {
 	StrName    string
 	FormatName string
 	PushName   string
+	ViewName   string
 }
 
 type ArrayAccumulator struct {
@@ -40,6 +42,7 @@ var ArrayInfos = map[Kind]ArrayInfo{
 		StrName:    ARR_I64_STR,
 		FormatName: ARR_I64_FORMAT,
 		PushName:   ARR_I64_PUSH,
+		ViewName:   ARR_I64_VIEW,
 	},
 	FloatKind: {
 		PtrName:    "PtArrayF64",
@@ -52,6 +55,7 @@ var ArrayInfos = map[Kind]ArrayInfo{
 		StrName:    ARR_F64_STR,
 		FormatName: ARR_F64_FORMAT,
 		PushName:   ARR_F64_PUSH,
+		ViewName:   ARR_F64_VIEW,
 	},
 	StrKind: {
 		PtrName:    "PtArrayStr",
@@ -64,6 +68,7 @@ var ArrayInfos = map[Kind]ArrayInfo{
 		StrName:    ARR_STR_STR,
 		FormatName: ARR_STR_FORMAT,
 		PushName:   ARR_STR_PUSH,
+		ViewName:   ARR_STR_VIEW,
 	},
 }
 
@@ -1009,10 +1014,31 @@ func (c *Compiler) compileArrayRangeOperands(expr *ast.ArrayRangeExpression) (*S
 		idxLoadName = idxIdent.Value + "_load"
 	}
 
-	arraySym := c.derefIfPointer(c.compileExpression(expr.Array, nil)[0], arrayLoadName)
+	arraySym := c.derefIfPointer(c.compileIndexedArray(expr.Array), arrayLoadName)
 	idxSym := c.derefIfPointer(c.compileExpression(expr.Range, nil)[0], idxLoadName)
 	arrType := arraySym.Type.(Array)
 	return arraySym, idxSym, arrType
+}
+
+// compileIndexedArray compiles the array an index read takes its element from.
+// A row that a binding owns is read in place, so reading a cell copies no row.
+// One out of bounds has no elements, so every read of it fails its own check,
+// and its own failure is recorded first, which skips a call in a cell's index.
+func (c *Compiler) compileIndexedArray(expr ast.Expression) *Symbol {
+	row, isRow := expr.(*ast.ArrayRangeExpression)
+	if _, bound := pir.OwnerOf(expr); !isRow || !bound {
+		return c.compileExpression(expr, nil)[0]
+	}
+
+	matrix, idxSym, arrType := c.compileArrayRangeOperands(row)
+	index := c.normalizeArrayIndex(idxSym)
+	dimensions := c.arrayDimensions(matrix)[1:]
+	if !c.isFastAffineAccess(row) {
+		inBounds := c.arrayIndexInBounds(matrix, arrType.ElemType, index)
+		c.recordStmtBoundsCheck(inBounds)
+		dimensions[0] = c.builder.CreateSelect(inBounds, dimensions[0], c.ConstI64(0), "array_subarray_dimension")
+	}
+	return c.viewRow(matrix, index, dimensions)
 }
 
 // compileArrayRangeCallArg builds the internal descriptor used only at an
@@ -1051,23 +1077,26 @@ func (c *Compiler) storeRangedOutput(output *Symbol, value llvm.Value, valueType
 	)
 }
 
-func (c *Compiler) compileArraySubarray(array *Symbol, index llvm.Value) *Symbol {
+// viewRow returns the row of array at index, with the given dimensions, as a
+// view: an array that reads array's own buffer through a header on the stack.
+// It owns nothing and must not outlive array.
+func (c *Compiler) viewRow(array *Symbol, index llvm.Value, dimensions []llvm.Value) *Symbol {
 	arrayType := array.Type.(Array)
-	resultType := arrayIndexResultType(arrayType).(Array)
-	dimensions := c.arrayDimensions(array)[1:]
-	subarrayLen := dimensions[0]
-	for _, dimension := range dimensions[1:] {
-		subarrayLen = c.builder.CreateMul(subarrayLen, dimension, "array_subarray_len")
-	}
+	length := c.scaleByDimensions(c.ConstI64(1), dimensions)
+	start := c.builder.CreateMul(index, length, "array_subarray_start")
 
-	data := c.CreateArrayForType(arrayType.ElemType, subarrayLen)
-	start := c.builder.CreateMul(index, subarrayLen, "array_subarray_start")
-	c.createLoop(c.rangeZeroToN(subarrayLen), func(iter llvm.Value) {
-		sourceIndex := c.builder.CreateAdd(start, iter, "array_subarray_index")
-		value := c.ArrayGetBorrowed(array, arrayType.ElemType, sourceIndex)
-		c.ArraySetForType(arrayType.ElemType, data, iter, value)
-	})
-	return c.arrayValueSymbol(data, resultType, dimensions)
+	i64 := c.Context.Int64Type()
+	header := c.createEntryBlockAlloca(c.Context.StructType([]llvm.Type{i64, i64, llvm.PointerType(i64, 0)}, false), "array_subarray_view")
+	fnTy, fn := c.GetCFunc(ArrayInfos[arrayType.ElemType.Kind()].ViewName)
+	c.builder.CreateCall(fnTy, fn, []llvm.Value{header, c.arrayDataValue(array.Val, arrayType), start, length}, "")
+
+	view := c.arrayValueSymbol(header, arrayIndexResultType(arrayType).(Array), dimensions)
+	view.Borrowed = true
+	return view
+}
+
+func (c *Compiler) compileArraySubarray(array *Symbol, index llvm.Value) *Symbol {
+	return c.deepCopyIfNeeded(c.viewRow(array, index, c.arrayDimensions(array)[1:]))
 }
 
 func (c *Compiler) zeroArraySubarray(array *Symbol) *Symbol {
@@ -1153,6 +1182,16 @@ func (c *Compiler) arrayElementAt(array *Symbol, idx llvm.Value) *Symbol {
 		return c.compileArraySubarray(array, idx)
 	}
 	return &Symbol{Type: arrayIndexResultType(arrType), Val: c.ArrayGet(array, arrType.ElemType, idx)}
+}
+
+// borrowElementAt reads the element, or a matrix's row, at idx as
+// arrayElementAt does, in place: what it returns is array's own.
+func (c *Compiler) borrowElementAt(array *Symbol, idx llvm.Value) *Symbol {
+	arrType := array.Type.(Array)
+	if arrType.Rank > 1 {
+		return c.viewRow(array, idx, c.arrayDimensions(array)[1:])
+	}
+	return &Symbol{Type: arrayIndexResultType(arrType), Val: c.ArrayGetBorrowed(array, arrType.ElemType, idx), Borrowed: true}
 }
 
 func (c *Compiler) compileArrayRangeRanges(info *ExprInfo, dest []*ast.Identifier) []*Symbol {

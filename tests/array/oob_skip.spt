@@ -69,6 +69,18 @@ rangedNested = 99
 rangedNested = arr1[rangedIdx[rangedIter]]
 "RangedNestedOOBKeepsLast: -rangedNested"
 
+# a call in a cell's index runs only for the rows in bounds
+grid = [
+    "a" "b"
+    "c" "d"
+]
+gridCell = grid[rangedIter][Loud(1)]
+"RowOOBSkipsCall: -gridCell"
+
+# a cell of a row far past the end reads no memory
+farCell = [grid[99999999999][0]]
+"RowFarOOB: -farCell"
+
 # a cell past the end zero-fills whatever the read feeds
 cellArr = [1 2]
 cellPlus = [cellArr[9] + 1]

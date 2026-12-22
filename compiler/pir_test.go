@@ -3789,7 +3789,7 @@ j = 9
 cell = "c0" ⊕ "!"
 cell = mat[i][j]
 cell`)
-	require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_new()", "row allocation must happen only inside arr_get_if")
+	require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_copy(", "row allocation must happen only inside arr_get_if")
 	selIf := irBlock(ir, "sel_if")
 	require.Contains(t, selIf, "call i64 @arr_str_len(")
 	require.NotContains(t, selIf, "arr_str_get")

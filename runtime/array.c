@@ -10,6 +10,10 @@
 
 /* ---------- helpers ---------- */
 
+/* The compiler allocates a view's header by this size (viewRow). */
+#define PT_CHECK_HEADER(NAME)                                            \
+    _Static_assert(sizeof(struct NAME) == 24, #NAME " is not { i64, i64, ptr }")
+
 /* Overflow-safe capacity growth with explicit OOM reporting. */
 #define PT_DEF_ENSURE_CAP(NAME, T, VEC_T)                                \
 static int NAME##_ensure_cap(VEC_T* v, size_t add) {                     \
@@ -36,6 +40,7 @@ static int NAME##_ensure_cap(VEC_T* v, size_t add) {                     \
 #define PT_DEF_VEC_NUMERIC(SUF, T, NAME)                                 \
 typedef struct { size_t n, m; T* a; } SUF##_vec;                         \
 struct NAME { SUF##_vec v; };                                            \
+PT_CHECK_HEADER(NAME);                                                   \
 PT_DEF_ENSURE_CAP(SUF, T, SUF##_vec)                                     \
 NAME* arr_##SUF##_new(void){                                             \
     NAME* a = (NAME*)calloc(1, sizeof *a);                               \
@@ -62,6 +67,10 @@ NAME* arr_##SUF##_copy(const NAME* a){                                   \
         copy->v.n = len;                                                 \
     }                                                                    \
     return copy;                                                         \
+}                                                                        \
+void arr_##SUF##_view(NAME* view, const NAME* a,                         \
+                      size_t start, size_t n){                           \
+    *view = (NAME){{ n, 0, n ? a->v.a + start : NULL }};                 \
 }                                                                        \
 size_t arr_##SUF##_len(const NAME* a){ return a ? (size_t)a->v.n : 0; }  \
 size_t arr_##SUF##_cap(const NAME* a){ return a ? (size_t)a->v.m : 0; }  \
@@ -110,6 +119,7 @@ T* arr_##SUF##_data(NAME* a){ return a ? a->v.a : NULL; }
 
 typedef struct { size_t n, m; char** a; } PtStrVec;
 struct PtArrayStr { PtStrVec v; };
+PT_CHECK_HEADER(PtArrayStr);
 PT_DEF_ENSURE_CAP(str, char*, PtStrVec)
 
 static void pt_str_free_range(PtArrayStr* a, size_t begin, size_t end){
@@ -156,6 +166,10 @@ PtArrayStr* arr_str_copy(const PtArrayStr* a){
         copy->v.n = len;
     }
     return copy;
+}
+
+void arr_str_view(PtArrayStr* view, const PtArrayStr* a, size_t start, size_t n){
+    *view = (PtArrayStr){{ n, 0, n ? a->v.a + start : NULL }};
 }
 
 size_t arr_str_len(const PtArrayStr* a){ return a ? (size_t)a->v.n : 0; }
