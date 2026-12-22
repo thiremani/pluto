@@ -160,10 +160,12 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
 - [x] Borrow string elements ([#199](https://github.com/thiremani/pluto/pull/199)).
   Copy an escaping element before releasing its owner, including when the
   same assignment replaces the array.
-- [ ] Read a matrix cell in place. `m[i][j]` copies row `i` out of the flat
-  buffer, reads cell `j` out of the copy and releases the row, so a cell that
-  is only compared still allocates. Index the buffer directly, and borrow a
-  string cell from `m` as a string element read borrows from its array.
+- [x] Read a matrix cell in place (#199). `m[i][j]` copied row `i` out of the
+  flat buffer to read cell `j` out of the copy. It now reads the row through a
+  view of the buffer, in loops too, and borrows a string cell from `m` as a
+  string element read borrows from its array. A planned statement borrows a
+  whole row or a table column the same way. A loop, a print or a call argument
+  still copies a row it reads for itself.
 - [ ] Finish Step 6 and the outstanding Step 4 and 5 cases as their dependencies
   land. Cover heap-valued conditionals and operators over conditions
   ([#161](https://github.com/thiremani/pluto/issues/161), rows 2–3), then

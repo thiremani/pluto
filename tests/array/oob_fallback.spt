@@ -58,8 +58,7 @@ firstIn = "old" ⊕ "!"
 firstIn = sarr[0] || sarr[9]
 "FirstIn: -firstIn"
 
-# a row read out of bounds still builds a zero row, which is released where
-# the fallback takes over
+# a row read out of bounds builds nothing, and the fallback takes over
 matrix = [
     1 2
     3 4
