@@ -245,6 +245,8 @@ vo, vp = PairS(x) > PairS(1) || (MkStr(x) > "a" && sh)
 hl, hm = MkStr(x) > PairS(1)
 wo, wp = PairS(x) > PairS(1) || ws[1]
 wl, wm = ws[1] > PairS(1)
+wa, wb = PairS(x) > PairS(1) && ws[1]
+wc, wd = PairS(x) > PairS(1) || (ws[1] > "a")
 io, iz = Both(x > 2 || 7) > Both(1)
 op, oq = (Both(1) > Both(x)) + (x > -99)
 nc, nd = Both(x) > (x > 9 || Both(1))
@@ -253,7 +255,7 @@ no = MkStr(x) > (s > "z" || "b")
 na = MkStr(x) > (x > 9 && "b")
 nb = MkStr(x) > ((arr[0] + 1) && "b")
 nn = ((x > 9) + 1) > 0
-g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn, mk, ml, ro, rp, bo, bp, vo, vp, hl, hm, wo, wp, wl, wm, io, iz, op, oq, nc, nd, nh, no, na, nb, nn`)
+g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn, mk, ml, ro, rp, bo, bp, vo, vp, hl, hm, wo, wp, wl, wm, wa, wb, wc, wd, io, iz, op, oq, nc, nd, nh, no, na, nb, nn`)
 
 	// A mask, a repeated side or left operand of one owned slot, a condition
 	// in a call argument, and one under an operator at a value's top stay
@@ -262,7 +264,7 @@ g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, 
 	// in a comparison's operand plans as one of the check's selections, and an
 	// && there as the selections the check takes from it, unless it supplies a
 	// heap value, the check holds one, or a comparison sits between them.
-	require.Equal(t, []string{"assign x", "assign g", "assign ga", "assign gp, gs", "assign gm", "assign la", "assign ln", "assign lb", "assign ld, le", "assign y", "assign y", "assign s", "assign sg", "assign sh", "assign shc", "assign arr", "assign ws", "assign z", "assign q", "assign _", "assign d", "assign m", "assign tbl", "assign f", "assign fx", "assign fa", "assign fg", "assign fl", "assign fm, fn", "assign rg", "assign ra", "assign rm, rn", "assign bo, bp", "assign vo, vp", "assign wo, wp", "assign wl, wm", "assign nc, nd"}, planLabels(plans))
+	require.Equal(t, []string{"assign x", "assign g", "assign ga", "assign gp, gs", "assign gm", "assign la", "assign ln", "assign lb", "assign ld, le", "assign y", "assign y", "assign s", "assign sg", "assign sh", "assign shc", "assign arr", "assign ws", "assign z", "assign q", "assign _", "assign d", "assign m", "assign tbl", "assign f", "assign fx", "assign fa", "assign fg", "assign fl", "assign fm, fn", "assign rg", "assign ra", "assign rm, rn", "assign bo, bp", "assign vo, vp", "assign wo, wp", "assign wl, wm", "assign wa, wb", "assign wc, wd", "assign nc, nd"}, planLabels(plans))
 }
 
 func TestPlanValueTypeSupported(t *testing.T) {

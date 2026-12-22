@@ -2928,7 +2928,7 @@ matrix row's cells and reads on legacy lowering. Pinned by
 `TestPlanGoldenSwapBesideElement`, the goldens of the checked reads,
 fallbacks, first conditions, nested selections, read conditions and checks
 first, `TestPlanExitDropsFollowLoweringIR` and `TestPlanRouterRejections`
-(`wo, wp` and `wl, wm` plan), on hand-built plans by `pir`'s
+(`wo, wp`, `wl, wm`, `wa, wb` and `wc, wd` plan), on hand-built plans by `pir`'s
 `TestElaborateCopiesElementOfReplacedArray`, `TestValidateRejects`
 (`WholeWithoutBorrow`, `ReadBorrowedFromAnotherOwner`,
 `ReadOfTemporaryBorrowed`, `ReadBorrowedWhole`) and
