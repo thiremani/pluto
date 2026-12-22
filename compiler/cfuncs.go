@@ -31,9 +31,6 @@ const (
 	ARR_I64_NEW    = "arr_i64_new"
 	ARR_I64_RESIZE = "arr_i64_resize"
 	ARR_I64_SET    = "arr_i64_set"
-	ARR_I64_GET    = "arr_i64_get"
-	ARR_I64_LEN    = "arr_i64_len"
-	ARR_I64_DATA   = "arr_i64_data"
 	ARR_I64_STR    = "arr_i64_str"
 	ARR_I64_FORMAT = "arr_i64_format"
 	ARR_I64_PUSH   = "arr_i64_push"
@@ -44,9 +41,6 @@ const (
 	ARR_F64_NEW    = "arr_f64_new"
 	ARR_F64_RESIZE = "arr_f64_resize"
 	ARR_F64_SET    = "arr_f64_set"
-	ARR_F64_GET    = "arr_f64_get"
-	ARR_F64_LEN    = "arr_f64_len"
-	ARR_F64_DATA   = "arr_f64_data"
 	ARR_F64_STR    = "arr_f64_str"
 	ARR_F64_FORMAT = "arr_f64_format"
 	ARR_F64_PUSH   = "arr_f64_push"
@@ -58,10 +52,6 @@ const (
 	ARR_STR_RESIZE   = "arr_str_resize"
 	ARR_STR_SET      = "arr_str_set"
 	ARR_STR_SET_OWN  = "arr_str_set_own"
-	ARR_STR_GET      = "arr_str_get"
-	ARR_STR_BORROW   = "arr_str_borrow"
-	ARR_STR_LEN      = "arr_str_len"
-	ARR_STR_DATA     = "arr_str_data"
 	ARR_STR_STR      = "arr_str_str"
 	ARR_STR_FORMAT   = "arr_str_format"
 	ARR_STR_PUSH     = "arr_str_push"
@@ -125,12 +115,6 @@ func (c *Compiler) GetFnType(name string) llvm.Type {
 		return llvm.FunctionType(c.Context.Int32Type(), []llvm.Type{c.NamedOpaquePtr("PtArrayI64"), i64, i64}, false)
 	case ARR_I64_SET:
 		return llvm.FunctionType(c.Context.VoidType(), []llvm.Type{c.NamedOpaquePtr("PtArrayI64"), i64, i64}, false)
-	case ARR_I64_GET:
-		return llvm.FunctionType(i64, []llvm.Type{c.NamedOpaquePtr("PtArrayI64"), i64}, false)
-	case ARR_I64_LEN:
-		return llvm.FunctionType(i64, []llvm.Type{c.NamedOpaquePtr("PtArrayI64")}, false)
-	case ARR_I64_DATA:
-		return llvm.FunctionType(llvm.PointerType(i64, 0), []llvm.Type{c.NamedOpaquePtr("PtArrayI64")}, false)
 	case ARR_I64_STR:
 		return llvm.FunctionType(charPtr, []llvm.Type{c.NamedOpaquePtr("PtArrayI64")}, false)
 	case ARR_I64_FORMAT:
@@ -151,12 +135,6 @@ func (c *Compiler) GetFnType(name string) llvm.Type {
 		return llvm.FunctionType(c.Context.Int32Type(), []llvm.Type{c.NamedOpaquePtr("PtArrayF64"), i64, f64}, false)
 	case ARR_F64_SET:
 		return llvm.FunctionType(c.Context.VoidType(), []llvm.Type{c.NamedOpaquePtr("PtArrayF64"), i64, f64}, false)
-	case ARR_F64_GET:
-		return llvm.FunctionType(f64, []llvm.Type{c.NamedOpaquePtr("PtArrayF64"), i64}, false)
-	case ARR_F64_LEN:
-		return llvm.FunctionType(i64, []llvm.Type{c.NamedOpaquePtr("PtArrayF64")}, false)
-	case ARR_F64_DATA:
-		return llvm.FunctionType(llvm.PointerType(f64, 0), []llvm.Type{c.NamedOpaquePtr("PtArrayF64")}, false)
 	case ARR_F64_STR:
 		return llvm.FunctionType(charPtr, []llvm.Type{c.NamedOpaquePtr("PtArrayF64")}, false)
 	case ARR_F64_FORMAT:
@@ -179,12 +157,6 @@ func (c *Compiler) GetFnType(name string) llvm.Type {
 		return llvm.FunctionType(c.Context.Int32Type(), []llvm.Type{c.NamedOpaquePtr("PtArrayStr"), i64, charPtr}, false)
 	case ARR_STR_SET_OWN:
 		return llvm.FunctionType(c.Context.VoidType(), []llvm.Type{c.NamedOpaquePtr("PtArrayStr"), i64, charPtr}, false)
-	case ARR_STR_GET, ARR_STR_BORROW:
-		return llvm.FunctionType(charPtr, []llvm.Type{c.NamedOpaquePtr("PtArrayStr"), i64}, false)
-	case ARR_STR_LEN:
-		return llvm.FunctionType(i64, []llvm.Type{c.NamedOpaquePtr("PtArrayStr")}, false)
-	case ARR_STR_DATA:
-		return llvm.FunctionType(llvm.PointerType(charPtr, 0), []llvm.Type{c.NamedOpaquePtr("PtArrayStr")}, false)
 	case ARR_STR_STR:
 		return llvm.FunctionType(charPtr, []llvm.Type{c.NamedOpaquePtr("PtArrayStr")}, false)
 	case ARR_STR_FORMAT:

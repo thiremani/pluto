@@ -2884,7 +2884,7 @@ func (c *Compiler) iterOverArrayRangeState(arrRangeSym *Symbol, currentOutput *S
 	}
 
 	finalVal := c.createLoopCore(rangeVal, seed, stateType, hasState, func(iter llvm.Value, current llvm.Value) llvm.Value {
-		inBounds := c.arrayIndexInBounds(arraySym, arrRangeType.Array.ElemType, iter)
+		inBounds := c.arrayIndexInBounds(arraySym, iter)
 		preCheck := c.builder.GetInsertBlock()
 		iterBlock, contBlock := c.createIfCont(inBounds, "arr_iter_in_bounds", "arr_iter_cont")
 

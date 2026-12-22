@@ -230,9 +230,9 @@ the ABI after checking parity and measuring scalar and heap results.
 1. Forward unchanged arrays across calls. Step 7.6 covers a local carry.
    Reusing a buffer across `Visit` also requires proving that the caller can
    give it up and the callee has finished reading the old contents (PIR §6).
-2. Use direct numeric loads and reuse a stable buffer address and length.
-   Keep bounds checks until a proof covers the access. Test empty arrays,
-   out-of-bounds reads and calls that can replace the buffer.
+2. Done for reads (#199): compiled code loads an array's length and elements
+   itself, so LLVM reuses a stable buffer address and length. Every bounds
+   check stays until a proof covers the access. Writes still call the runtime.
 3. Try ending `ok = Check(ok, x, primes, 0:count)` once `ok` reaches zero.
    Prove that every remaining invocation preserves all outputs and observable
    behavior, including prints, runtime stops and cleanup. Test a second output

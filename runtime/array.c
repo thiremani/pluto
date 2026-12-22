@@ -10,7 +10,7 @@
 
 /* ---------- helpers ---------- */
 
-/* The compiler builds a row view's header itself (viewRow). */
+/* The compiler reads arrays, and builds row views, through this layout. */
 #define PT_CHECK_HEADER(NAME)                                            \
     _Static_assert(sizeof(struct NAME) == 24 && offsetof(struct NAME, v.n) == 0 \
         && offsetof(struct NAME, v.a) == 16, #NAME " is not { n, m, a }")

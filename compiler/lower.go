@@ -662,7 +662,7 @@ func (c *Compiler) lowerCheckedRead(ev *pir.Eval, selectionValues valuesByExpr) 
 	resultType := arrayIndexResultType(arrType)
 	idxVal := c.normalizeArrayIndex(idxSym)
 
-	inBounds := c.arrayIndexInBounds(arraySym, arrType.ElemType, idxVal)
+	inBounds := c.arrayIndexInBounds(arraySym, idxVal)
 	outPtr := c.createEntryBlockAlloca(c.mapToLLVMType(resultType), "arr_get.mem")
 	c.withCondBranch(inBounds, "arr_get", func() {
 		if ev.Slots[0].Ownership == pir.Borrowed {

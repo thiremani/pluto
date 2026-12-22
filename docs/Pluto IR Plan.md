@@ -2944,6 +2944,12 @@ of it fails its own check. A callee that loops over a matrix's rows gets each
 one as a view too, and a named table's column is read in place on both
 routes.
 
+Reading an array's length or an element is now a load in the compiled code,
+on both routes, where it called the runtime. LLVM can then keep a length or a
+buffer's address out of a loop that can't change it, and drops a view's
+header. An array never filled is a null pointer, which reads as an empty
+header. Every bounds check stays, and writes still call the runtime.
+
 A statement that repeats one such read across several slots now plans, where
 the router kept it legacy, since the slot it repeats is borrowed rather than
 owned. A string element, a matrix's cell included, may be the left operand of
@@ -2965,21 +2971,22 @@ stops the program, and `x, y = Pair("c", "a") > sarr[Loud(1)] || sarr[0]`
 calls `Loud` before `Pair`. The values they give don't change, and with a name
 in place of `sarr[0]` they already ran this way.
 
-Over the fixtures, the 4638 statements that planned on master still plan,
+Over the fixtures, the 4639 statements that planned on master still plan,
 and so do three that repeat an element (two in `logical_ops`'
 `RepeatedStrLeft` and one in its `RepeatedStrFallback`). Every fixture
-prints the same, since the functions those three call don't print, and the
-five benchmarks' IR is unchanged. The 84 plans that differ change only where
-a read now borrows: 102 read evals (81 of string elements, 18 of rows and 3
-of columns), and 9 checks that take a read bare, print `borrowed(...)` for
-`owned`; the 70 drops of those values go; and 43 mappings copy where they
-moved the read's copy. Fourteen scripts' IR differs: a read borrows where it
+prints the same, since the functions those three call don't print. The 84
+plans that differ change only where a read now borrows: 102 read evals (81 of
+string elements, 18 of rows and 3 of columns), and 9 checks that take a read
+bare, print `borrowed(...)` for `owned`; the 70 drops of those values go; and
+43 mappings copy where they moved the read's copy. The 52 scripts that read
+an array, and the `primes` benchmark, load where they called the runtime.
+Fourteen of the scripts differ in more than that: a read borrows where it
 copied, a commit copies where it moved the copy, the copy's release goes,
 `logical_ops` lowers the three newly planned statements, and legacy lowering
 views the row a cell is in and copies a row it keeps in one call, where it
 set the row's cells one by one. The strings still copied where they are read
-(`arr_str_get`) are elements of temporary arrays and reads on legacy
-lowering. Pinned by `TestPlanBorrowedElementAllocatesOnlyTheCopy`,
+are elements of temporary arrays and reads on legacy lowering. Pinned by
+`TestPlanBorrowedElementAllocatesOnlyTheCopy`,
 `TestPlanGoldenSwapBesideElement`, the goldens of the checked reads,
 fallbacks, first conditions, nested selections, read conditions, checks first
 (`cell`), and struct and table values (`col`),

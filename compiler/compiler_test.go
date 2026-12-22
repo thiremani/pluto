@@ -1026,7 +1026,7 @@ row, col = 0:2, 0:2
 sum = 0
 sum = sum + matrix[row][col]
 sum`)
-	require.Equal(t, 2, strings.Count(scriptIR, "call ptr @arr_i64_data("), "the fast and the checked loop each view the row")
+	require.Equal(t, 2, strings.Count(scriptIR, "= alloca { i64, i64, ptr }"), "the fast and the checked loop each view the row")
 	require.NotContains(t, scriptIR, "call ptr @arr_i64_copy(", "a cell read copies no row")
 	rowChecks := regexp.MustCompile(`%array_subarray_dimension\d* = select`)
 	require.Len(t, rowChecks.FindAllString(scriptIR, -1), 1, "only the checked loop tests the row's bounds")
@@ -1057,7 +1057,7 @@ res`
 		"a shared driver must select the ordinary scalar specialization")
 	require.GreaterOrEqual(t, strings.Count(scriptIR, "call i64 @"+scalarMangled+"("), 1,
 		"the shared caller-side loop should invoke the scalar specialization")
-	require.Contains(t, scriptIR, "call i64 @"+scalarMangled+"(i64 %get, i64 %iter)",
+	require.Contains(t, scriptIR, "call i64 @"+scalarMangled+"(i64 %array_element, i64 %iter)",
 		"the array access and scalar argument should use the same caller-loop iterator")
 	require.NotContains(t, scriptIR, arrayRangeMangled,
 		"arr[i] and i must not become independent callee iterators")

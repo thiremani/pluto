@@ -3012,10 +3012,10 @@ func TestPlanLastReleasesFinalSideWhereItRan(t *testing.T) {
 		// Bounds check sits inside last_next_if; fetch and concat sit strictly
 		// inside the in-bounds path, so OOB builds and frees nothing.
 		nextBlock := irBlock(ir, "last_next_if")
-		require.Contains(t, nextBlock, "call i64 @arr_str_len(")
-		require.NotContains(t, nextBlock, "arr_str_borrow")
+		require.Contains(t, nextBlock, "load i64, ptr %array_len_ptr")
+		require.NotContains(t, nextBlock, "%array_element")
 		require.NotContains(t, nextBlock, "str_concat")
-		require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_borrow(")
+		require.Contains(t, irBlock(ir, "arr_get_if"), "load ptr, ptr %array_element_ptr")
 		selBlock := irBlock(ir, "sel_if")
 		require.Contains(t, selBlock, "str_concat")
 		require.NotContains(t, selBlock, "call void @free(", "the concatenation reads the borrowed element in place")
@@ -3088,7 +3088,7 @@ s = sarr[9] || MkStr(a) > "a" && MkStr(b) > "zzz"
 a, b, s`)
 
 	// sarr[9] borrows only inside arr_get_if (no OOB placeholder allocation).
-	require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_borrow(")
+	require.Contains(t, irBlock(ir, "arr_get_if"), "load ptr, ptr %array_element_ptr")
 
 	// Inside first_fallback_if, tested MkStr(a) is freed before branching to last_next_if.
 	fallback := irBlock(ir, "first_fallback_if")
@@ -3552,7 +3552,7 @@ x, s, v, r, mx, my, c, d, cell, p, q`)
 }
 
 // Plan §12, §16 Step 6: for `s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)`:
-//   - On OOB: skips arr_str_borrow, allocates no empty string, skips
+//   - On OOB: reads no element, allocates no empty string, skips
 //     str_concat, and goes straight to MkStr(m).
 //   - On failed comparison: frees the concatenation before calling MkStr(m),
 //     and nothing else, since the element is borrowed.
@@ -3568,10 +3568,11 @@ s = ((sarr[i] ⊕ "!") > "a") || MkStr(m)
 s`)
 
 	// Only arr_get_if borrows the element. Out of bounds, the path from the
-	// bounds check to the fallback's branch calls nothing: no arr_str_borrow,
+	// bounds check to the fallback's branch doesn't read it and calls nothing:
 	// no empty string, no str_concat, no free.
-	require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_borrow(")
+	require.Contains(t, irBlock(ir, "arr_get_if"), "load ptr, ptr %array_element_ptr")
 	oob := irFalsePath(t, ir, "%idx_in_bounds")
+	require.NotContains(t, oob, "%array_element")
 	require.NotContains(t, oob, "call ")
 	require.Contains(t, oob, "br i1 %first_failed, label %first_fallback_if,")
 
@@ -3633,9 +3634,8 @@ s, h`)
 
 	ir := sc.Compiler.GenerateIR()
 	fetch := irBlock(ir, "arr_get_if")
-	require.Contains(t, fetch, "call ptr @arr_str_borrow(")
-	require.Equal(t, 1, strings.Count(fetch, "call "), "the read must only borrow the element")
-	require.NotContains(t, ir, "call ptr @arr_str_get(")
+	require.Contains(t, fetch, "load ptr, ptr %array_element_ptr")
+	require.NotContains(t, fetch, "call ", "the read must only borrow the element")
 	require.NotContains(t, irFalsePath(t, ir, "%idx_in_bounds"), "call ")
 	selIf := irBlock(ir, "sel_if")
 	require.Contains(t, selIf, "call i32 @strcmp(")
@@ -3790,11 +3790,11 @@ cell = (mat ⊕ mat)[i][j]
 cell`)
 	require.Contains(t, irBlock(ir, "arr_get_if"), "call ptr @arr_str_copy(", "row allocation must happen only inside arr_get_if")
 	selIf := irBlock(ir, "sel_if")
-	require.Contains(t, selIf, "call i64 @arr_str_len(")
-	require.NotContains(t, selIf, "arr_str_get")
+	require.Contains(t, selIf, "load i64, ptr %array_len_ptr")
+	require.NotContains(t, selIf, "%array_element")
 	innerGetIf := irCapture(t, selIf, `br i1 %idx_in_bounds\d*, label %(arr_get_if\d*),`)
 	innerGetCont := irCapture(t, selIf, `br i1 %idx_in_bounds\d*, label %`+regexp.QuoteMeta(innerGetIf)+`, label %(arr_get_cont\d*)`)
-	require.Contains(t, irBlock(ir, innerGetIf), "call ptr @arr_str_get(")
+	require.Contains(t, irBlock(ir, innerGetIf), "call ptr @strdup(ptr %array_element")
 	require.Equal(t, 1, strings.Count(irBlock(ir, innerGetCont), "call void @arr_str_free("), "owned row must be freed once inside sel_if whether j hits or misses")
 }
 
@@ -3819,7 +3819,7 @@ mx, my = "k0" ⊕ "!", "k1" ⊕ "!"
 mx, my = Pair(1, 2) > Pair(5, 0) && (PairStr(3, 1) > sarr[i])
 mx, my`)
 	nextBlock := irBlock(ir, "last_next_if")
-	require.Contains(t, nextBlock, "call i64 @arr_str_len(")
+	require.Contains(t, nextBlock, "load i64, ptr %array_len_ptr")
 	require.NotContains(t, nextBlock, "PairStr", "PairStr must not run before sarr[i] bounds check succeeds")
 	selIf := irBlock(ir, "sel_if")
 	require.Contains(t, selIf, "PairStr", "PairStr must run inside sel_if once sarr[i] is in bounds")

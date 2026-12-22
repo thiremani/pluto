@@ -183,18 +183,9 @@ func (c *Compiler) withActiveBoundsGuard(
 	return true
 }
 
-func (c *Compiler) arrayIndexLength(arr *Symbol, elem Type) llvm.Value {
-	arrayType := arr.Type.(Array)
-	length := c.ArrayLen(arr, elem)
-	if arrayType.Rank > 1 {
-		length = c.arrayDimensions(arr)[0]
-	}
-	return length
-}
-
 // arrayIndexInBounds checks idx against the array's outer dimension.
-func (c *Compiler) arrayIndexInBounds(arr *Symbol, elem Type, idx llvm.Value) llvm.Value {
-	length := c.arrayIndexLength(arr, elem)
+func (c *Compiler) arrayIndexInBounds(arr *Symbol, idx llvm.Value) llvm.Value {
+	length := c.arrayDimensions(arr)[0]
 	// Unsigned compare rejects negative indices as well (two's-complement wrap
 	// makes them larger than any valid length).
 	return c.builder.CreateICmp(llvm.IntULT, idx, length, "idx_in_bounds")
@@ -438,7 +429,6 @@ func (c *Compiler) affineIndexAt(coeff, bias int64, x llvm.Value, name string) (
 func (c *Compiler) affineLoopBoundsForComponents(
 	form affineIndexForm,
 	arr *Symbol,
-	arrElem Type,
 	start llvm.Value,
 	stop llvm.Value,
 	step llvm.Value,
@@ -456,7 +446,7 @@ func (c *Compiler) affineLoopBoundsForComponents(
 	maxIdx, maxOverflow := c.affineIndexAt(form.coeff, form.bias, maxSrc, "idx_affine_max")
 	exact := c.builder.CreateNot(c.builder.CreateOr(minOverflow, maxOverflow, "idx_affine_overflow"), "idx_affine_exact")
 
-	length := c.arrayIndexLength(arr, arrElem)
+	length := c.arrayDimensions(arr)[0]
 	zero := c.ConstI64(0)
 	lowOK := c.builder.CreateICmp(llvm.IntSGE, minIdx, zero, "idx_affine_low_ok")
 	highOK := c.builder.CreateICmp(llvm.IntSLT, maxIdx, length, "idx_affine_high_ok")
@@ -481,26 +471,26 @@ func collectArrayIndexAccesses(expr ast.Expression, out *[]*ast.ArrayRangeExpres
 	}
 }
 
-func (c *Compiler) arraySymbolForAffineGuard(arrayExpr ast.Expression) (*Symbol, Type, bool) {
+func (c *Compiler) arraySymbolForAffineGuard(arrayExpr ast.Expression) (*Symbol, bool) {
 	ident, ok := arrayExpr.(*ast.Identifier)
 	if !ok {
-		return nil, nil, false
+		return nil, false
 	}
 	raw, ok := c.getRawSymbol(ident.Value)
 	if !ok {
-		return nil, nil, false
+		return nil, false
 	}
 	// A staged slot can change length inside the loop, so a bound checked
 	// once before it does not hold for every iteration.
 	if _, staged := c.currentStmtCtx().stagedSlots[raw.Val]; staged {
-		return nil, nil, false
+		return nil, false
 	}
 	arraySym := c.derefIfPointer(raw, ident.Value+"_affine_arr")
 	arrType, ok := arraySym.Type.(Array)
 	if !ok || arrType.ElemType == nil {
-		return nil, nil, false
+		return nil, false
 	}
-	return arraySym, arrType.ElemType, true
+	return arraySym, true
 }
 
 func (c *Compiler) affineVersioningGuard(exprs []ast.Expression, ranges []*RangeInfo, values []*Symbol) (llvm.Value, map[*ast.ArrayRangeExpression]struct{}, bool) {
@@ -536,12 +526,12 @@ func (c *Compiler) affineVersioningGuard(exprs []ast.Expression, ranges []*Range
 		}
 		start, stop, step := c.rangeComponents(rangeVal)
 
-		arraySym, arrElem, ok := c.arraySymbolForAffineGuard(access.Array)
+		arraySym, ok := c.arraySymbolForAffineGuard(access.Array)
 		if !ok {
 			continue
 		}
 
-		safe := c.affineLoopBoundsForComponents(form, arraySym, arrElem, start, stop, step)
+		safe := c.affineLoopBoundsForComponents(form, arraySym, start, stop, step)
 		if !hasGuard {
 			guard = safe
 			hasGuard = true
