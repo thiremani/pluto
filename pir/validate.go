@@ -884,9 +884,9 @@ func validateHead(h Head) error {
 }
 
 // validateEval checks an eval whose outcome is i, with direct, its direct
-// selection nodes: well-formed slots, valid checked-eval selections, Checked
-// matching whether Expr is itself a checked read, one slot for a checked read,
-// borrowed only from the array it names, and no un-split checked accesses
+// selection nodes: well-formed slots, valid checked-eval selections, borrows
+// as validateBorrows allows them, Checked matching whether Expr is itself a
+// checked read, one slot for a checked read, and no un-split checked accesses
 // outside Selections.
 func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	if ev.Result != OutcomeID(i) {
@@ -906,6 +906,9 @@ func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	if err := validateEvalSelectionRefs(plan, ev, direct); err != nil {
 		return err
 	}
+	if err := validateBorrows(plan, ev, direct); err != nil {
+		return err
+	}
 
 	selections := make(map[ast.Expression]bool, len(ev.Selections))
 	for _, sel := range ev.Selections {
@@ -918,9 +921,6 @@ func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 		if len(ev.Slots) != 1 {
 			return fmt.Errorf("plan %s: %s has %d slots, and a checked read has 1", plan, node, len(ev.Slots))
 		}
-		if err := validateReadBorrow(plan, node, readExpr, ev.Slots[0]); err != nil {
-			return err
-		}
 		if err := validateNoAccesses(plan, node, readExpr.Array, selections); err != nil {
 			return err
 		}
@@ -932,18 +932,33 @@ func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	return validateNoAccesses(plan, node, ev.Expr, selections)
 }
 
-// validateReadBorrow checks slot, the one slot of node, a read: a borrow views
-// one element of the named array the read indexes, so a temporary array's
-// element, which dies with the read, is never borrowed.
-func validateReadBorrow(plan, node string, read *ast.ArrayRangeExpression, slot Slot) error {
-	if slot.Ownership != Borrowed {
+// validateBorrows checks the borrowed slots of ev, whose selections direct
+// evaluates. Each borrows from the binding that owns what ev reads, whole
+// exactly where ev reads the name itself. A read of a row borrows only from a
+// borrowed row, since an owned one is released once it is read.
+func validateBorrows(plan string, ev *Eval, direct []Node) error {
+	owner, _ := OwnerOf(ev.Expr)
+	_, isName := ev.Expr.(*ast.Identifier)
+	for s, slot := range ev.Slots {
+		if slot.Ownership != Borrowed {
+			continue
+		}
+		if slot.Owner != owner {
+			return fmt.Errorf("plan %s: eval %%t%d slot %d borrows from %s, which does not own what it reads", plan, ev.Result, s, slot.Owner)
+		}
+		if slot.Whole != isName {
+			return fmt.Errorf("plan %s: eval %%t%d slot %d has whole %t for its borrow from %s, and only a read of the name itself is whole", plan, ev.Result, s, slot.Whole, slot.Owner)
+		}
+	}
+
+	read, isReadExpr := ev.Expr.(*ast.ArrayRangeExpression)
+	if !isReadExpr || ev.Slots[0].Ownership != Borrowed {
 		return nil
 	}
-	if array, named := read.Array.(*ast.Identifier); !named || array.Value != slot.Owner {
-		return fmt.Errorf("plan %s: %s borrows from %s, which is not the named array it reads", plan, node, slot.Owner)
-	}
-	if slot.Whole {
-		return fmt.Errorf("plan %s: %s reads one element of %s and marks its borrow whole", plan, node, slot.Owner)
+	for j, sel := range ev.Selections {
+		if sel.Expr == read.Array && direct[j].(*Eval).Slots[0].Ownership != Borrowed {
+			return fmt.Errorf("plan %s: eval %%t%d borrows from %s through %%t%d, which is not borrowed", plan, ev.Result, owner, sel.Outcome)
+		}
 	}
 	return nil
 }
