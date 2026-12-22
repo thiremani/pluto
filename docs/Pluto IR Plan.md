@@ -2912,7 +2912,7 @@ read as an `||`'s side repeated across several slots,
 argument that holds a read stays legacy (rows 31 and 6c), copying the
 element as before, and a ranged read waits for Step 7.
 
-Over the fixtures, the 4630 statements that planned on master still plan,
+Over the fixtures, the 4633 statements that planned on master still plan,
 and so do three statements of those two shapes (two in `logical_ops`'
 `RepeatedStrLeft` and one in its `RepeatedStrFallback`); every program
 prints the same, and the five
@@ -2934,9 +2934,8 @@ first, `TestPlanExitDropsFollowLoweringIR` and `TestPlanRouterRejections`
 `ReadOfTemporaryBorrowed`, `ReadBorrowedWhole`) and
 `TestValidateSelectionsRejects` (`CheckBareLeftWholeMismatch`), and at run
 time, with leak checks, by `cond/logical_ops`' `BorrowedCheck` blocks,
-`RepeatedStrLeft` (whose first statement gives both slots their own copy
-of one element) and `RepeatedStrFallback`, and `mem/mem_str`'s replaced
-array.
+`RepeatedStrLeft` and `RepeatedStrFallback` (each gives two slots their own
+copy of one element), and `mem/mem_str`'s replaced array.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

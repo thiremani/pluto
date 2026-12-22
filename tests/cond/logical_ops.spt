@@ -1054,10 +1054,11 @@ cfRepS, cfRepT = cfStrs[2] > Pair("a", "b")
 cfRepS, cfRepT = cfStrs[1] > Pair("a", "z")
 "RepeatedStrLeft: -cfRepS -cfRepT"
 
-# A string read as the fallback of a check of two slots borrows its element
-# for the slot that failed: the first slot holds "c", the second takes "b".
-cfOrS, cfOrT = Pair("c", "a") > Pair("b", "b") || cfStrs[1]
-"RepeatedStrFallback: -cfOrS -cfOrT"
+# A string read as the fallback of a check of three slots borrows its element
+# for the slots that failed: the first holds "c", and the other two each take
+# their own copy of "b".
+cfOrS, cfOrT, cfOrU = Triple("c", "a", "a") > Triple("b", "b", "b") || cfStrs[1]
+"RepeatedStrFallback: -cfOrS -cfOrT -cfOrU"
 
 # Two reads in a comparison and in a concatenation, each borrowing its
 # element, so an OOB second read and a finished comparison drop no read.

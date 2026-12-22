@@ -233,7 +233,7 @@ BorrowedCheckOob: fb!
 BorrowedCheckFail: fb!
 BorrowedCheckPass: b fb!
 RepeatedStrLeft: b t0!
-RepeatedStrFallback: c b
+RepeatedStrFallback: c b b
 TwoReadInit: t0!
 TwoReadLeftOob: s1
 TwoReadRightOob: s2
