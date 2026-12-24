@@ -2957,10 +2957,16 @@ which stored `held`'s own string in `x`, freed it on the next iteration, and
 crashed.
 
 With several targets, `x, y = words[i] > Pair("a", "b")` shares the string it
-read, and only a target that stores it copies it. A ranged statement now frees
-the values it replaced once every target is stored. It used to free each one
-right away, so in `x, y = x > Pair(words[i], words[i])` the comparison for `y`
-read `x`'s freed string, and `y` could keep a wrong value.
+read, and only a target that stores it copies it. A string or an array that the
+comparison computes, such as `words[i] ⊕ "!"`, is shared the same way, and in a
+ranged statement without a gate the last target takes it without a copy. Before,
+every target after the first got a copy of its own, even where its comparison
+failed.
+
+A ranged statement now frees the values it replaced once every target is
+stored. It used to free each one right away, so in
+`x, y = x > Pair(words[i], words[i])` the comparison for `y` read `x`'s freed
+string, and `y` could keep a wrong value.
 
 Reading an array's length or an element is now a load in the compiled code,
 on both routes, where it called the runtime. LLVM can then keep a length or a
@@ -2989,7 +2995,7 @@ stops the program, and `x, y = Pair("c", "a") > sarr[Loud(1)] || sarr[0]`
 calls `Loud` before `Pair`. The values they give don't change, and with a name
 in place of `sarr[0]` they already ran this way.
 
-Over the fixtures, the 4665 statements that planned on master still plan,
+Over the fixtures, the 4670 statements that planned on master still plan,
 and so do three that repeat an element (two in `logical_ops`'
 `RepeatedStrLeft` and one in its `RepeatedStrFallback`). Those three print
 the same, since the functions they call don't print. The 84
@@ -3001,9 +3007,10 @@ an array, and the `primes` benchmark, load where they called the runtime.
 Sixteen of the scripts differ in more than that: a read borrows where it
 copied, a commit copies where it moved the copy, the copy's release goes,
 `logical_ops` lowers the three newly planned statements, and legacy lowering
-views the row a cell is in and copies a row it keeps in one call, where it
-set the row's cells one by one. The strings still copied where they are read
-are elements of temporary arrays and what a ranged assignment keeps. Pinned by
+views the row a cell is in, copies a row it keeps in one call, where it set the
+row's cells one by one, and shares a computed left operand among a comparison's
+targets. The strings still copied where they are read are elements of temporary
+arrays and what a ranged assignment keeps. Pinned by
 `TestPlanBorrowedElementAllocatesOnlyTheCopy`,
 `TestPlanGoldenSwapBesideElement`, the goldens of the checked reads,
 fallbacks, first conditions, nested selections, read conditions, checks first
@@ -3020,8 +3027,10 @@ and `TestRankTwoArrayRangeCallUsesOneIndirectVariant`; on hand-built plans by
 `cond/logical_ops`' `BorrowedCheck` blocks, `RepeatedStrLeft` and
 `RepeatedStrFallback` (each gives two slots their own copy of one element),
 `mem/mem_str`'s replaced array and ranged comparisons (`RangeCondElement`,
-`RangeCondChain`, `RangeGatedElement`), `cond/value_cond_expr`'s replaced
-targets (`RangeOldMatrix`, `RangeOldString`, `RangeOldTable`),
+`RangeCondChain`, `RangeGatedElement`), `cond/value_cond_expr`'s repeated lefts
+(`RangedHeapRepeatCmp`, `RangedHeapRepeatChain`, the print after
+`RepeatMaskRight`) and replaced targets (`RangeOldMatrix`, `RangeOldString`,
+`RangeOldTable`),
 `mem/leak/oob_paths`' `LeakCompareStrOOB`, `array/array`'s mask over a column,
 and `array/oob_skip`'s `RowOOBSkipsCall` and `RowFarOOB` (a cell of a row out
 of bounds runs no call and reads no memory).

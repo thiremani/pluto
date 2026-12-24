@@ -666,12 +666,17 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 	}
 	c.popBoundsGuard()
 
-	// A single-slot side repeats to every slot. The left is consumed or
-	// retained slot by slot, so a repeated temporary gets a copy for each slot
-	// after the first; the right is only compared, and is released once below.
+	// A single-slot side repeats to every slot. The last scalar slot owns a
+	// repeated left, since consumers free what a scalar slot retains; a mask only
+	// reads its left, so the last one owns it only where no slot is a scalar.
 	n := len(info.OutTypes)
-	ownLeft := len(left)
-	left = c.repeatSlots(infix.Left, left, n)
+	owner := n - 1
+	for i := range n {
+		if !info.IsMask(i) {
+			owner = i
+		}
+	}
+	left = repeatSlots(left, n, owner)
 
 	conds := make([]llvm.Value, n)
 	lhsSyms := make([]*Symbol, n)
@@ -713,20 +718,13 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 	// slots), so a consumer free that marks the frame entry borrowed also
 	// neutralizes this temp. Skip a chained inner comparison (a > b < c): its
 	// value came from substituting that already-retained comparison, so it is
-	// the SAME symbol already tracked — re-tracking would free it twice. The
-	// copies a repeat made of it are this comparison's own.
-	first := 0
-	if _, chained := frame[key(c.FuncNameMangled, infix.Left)]; chained {
-		first = ownLeft
-	}
-	if first < n {
-		trackSyms := make([]*Symbol, 0, n-first)
-		for i := first; i < n; i++ {
-			sym := lhsSyms[i]
+	// the SAME symbol already tracked — re-tracking would free it twice.
+	if _, chained := frame[key(c.FuncNameMangled, infix.Left)]; !chained {
+		trackSyms := slices.Clone(lhsSyms)
+		for i := range trackSyms {
 			if info.IsMask(i) {
-				sym = left[i]
+				trackSyms[i] = left[i]
 			}
-			trackSyms = append(trackSyms, sym)
 		}
 		temps = append(temps, condTemp{expr: infix.Left, syms: trackSyms})
 	}

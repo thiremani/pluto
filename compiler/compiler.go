@@ -1978,25 +1978,20 @@ func (c *Compiler) compileShortCircuitAnd(left llvm.Value, compileRight func() l
 	return result
 }
 
-// repeatSlots spreads a single-slot operand over n result slots for lowering
-// that consumes or retains the operand slot by slot. A temporary gets a deep
-// copy for every slot after the first, so each slot owns its payload; a value
-// that a binding owns is shared, since no slot owns it.
-func (c *Compiler) repeatSlots(expr ast.Expression, syms []*Symbol, n int) []*Symbol {
+// repeatSlots spreads a single-slot operand over n result slots, which share its
+// one value: the slot at index owner takes the operand and the others borrow it.
+// No slot may read the value once the owner has stored or freed it.
+func repeatSlots(syms []*Symbol, n, owner int) []*Symbol {
 	if len(syms) == n {
 		return syms
 	}
 
-	_, isIdent := expr.(*ast.Identifier)
-	shared := isIdent || syms[0].Borrowed
 	repeated := make([]*Symbol, n)
-	repeated[0] = syms[0]
-	for i := 1; i < n; i++ {
-		repeated[i] = syms[0]
-		if !shared {
-			repeated[i] = c.deepCopyIfNeeded(c.derefIfPointer(syms[0], fmt.Sprintf("repeat_slot_%d", i)))
-		}
+	for i := range repeated {
+		repeated[i] = GetCopy(syms[0])
+		repeated[i].Borrowed = true
 	}
+	repeated[owner] = syms[0]
 	return repeated
 }
 
@@ -2122,12 +2117,9 @@ func (c *Compiler) compileInfixRanges(expr *ast.InfixExpression, info *ExprInfo,
 			left := c.compileExpression(leftRew, nil)
 			right := c.compileExpression(rightRew, nil)
 
-			// A left released slot by slot needs its own payload in each slot;
-			// otherwise each slot borrows, and the batch cleanup releases once.
-			slotLeft := left
-			if leftTempsHandledInline {
-				slotLeft = c.repeatSlots(leftRew, left, len(info.OutTypes))
-			}
+			// A slot may store or free its left, so the last one owns a repeated left.
+			n := len(info.OutTypes)
+			slotLeft := repeatSlots(left, n, n-1)
 
 			old := c.loadOutputValues(outputs, "old_output")
 			for i, outType := range info.OutTypes {
@@ -2135,7 +2127,7 @@ func (c *Compiler) compileInfixRanges(expr *ast.InfixExpression, info *ExprInfo,
 					expr.Operator,
 					info.CompareModes[i],
 					outType,
-					slotAt(slotLeft, i),
+					slotLeft[i],
 					slotAt(right, i),
 					outputs[i],
 					leftTempsHandledInline,

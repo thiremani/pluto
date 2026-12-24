@@ -1033,9 +1033,10 @@ sum`)
 }
 
 // Legacy lowering reads a named array's string in place too, and a matrix's row
-// in a loop whose range is known to fit it. A comparison that repeats the string
-// shares it. An element of a temporary array is copied out, since that array is
-// freed right after the read.
+// in a loop whose range is known to fit it. A comparison that repeats a string or
+// an array shares it, also one it computed, and only a target that stores it
+// copies it, once in each version of a loop. An element of a temporary array is
+// copied out, since that array is freed right after the read.
 func TestLegacyReadsBorrowFromNamedArrays(t *testing.T) {
 	code := `n = Same(s, t)
     n = 0
@@ -1048,7 +1049,7 @@ n = First(row)
 p, q = Pair(a, b)
     p = a
     q = b`
-	readCopies := regexp.MustCompile(`@(strdup|arr_i64_copy)\(ptr %(array_element|arr_get_checked|array_subarray_view)\d*\)`)
+	copies := regexp.MustCompile(`@(strdup|arr_i64_copy)\(ptr %(array_element|arr_get_checked|array_subarray_view|str_concat_result|arr_new)\d*\)`)
 	for _, tc := range []struct {
 		name      string
 		statement string
@@ -1059,6 +1060,9 @@ p, q = Pair(a, b)
 		{"RangedComparison", `n = words[i] == "b" i`, 0},
 		{"RangedOperand", `x = words[i] ⊕ "!"`, 0},
 		{"RepeatedOperand", `n = Same(words[1] > Pair("a", "aa"))`, 0},
+		{"RepeatedTemporary", `n = Same((words[1] ⊕ "!") > Pair("a", "aa"))`, 0},
+		{"RepeatedArray", `[1 2] > Pair(1, 2)`, 0},
+		{"RangedTargets", `x, _ = (words[i] ⊕ "!") > Pair("a", "aa")`, 2},
 		{"TemporaryArray", `x = (words ⊕ ["d"])[i] ⊕ "!"`, 1},
 		{"RowInCheckedLoopOnly", `n = n + First(matrix[i])`, 1},
 	} {
@@ -1075,7 +1079,8 @@ words, x, n, i
 matrix
 `+tc.statement+`
 x, n`)
-			require.Len(t, readCopies.FindAllString(scriptIR, -1), tc.copies)
+			require.Len(t, copies.FindAllString(scriptIR, -1), tc.copies)
+			require.NotContains(t, scriptIR, "@strcmp(ptr %str_copy", "a comparison copies only what a target stores")
 		})
 	}
 }

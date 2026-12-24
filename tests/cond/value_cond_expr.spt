@@ -1026,34 +1026,41 @@ rcC, rcD = 9, 9
 rcC, rcD = 3 > Pair(1, 5)
 "RepeatCmp: -rcA -rcB -rcC -rcD"
 
-# A repeated heap left gives each slot its own copy (leak-checked).
+# The slots share a repeated heap left, and one that takes it stores its own copy
+# (leak-checked).
 hlA = "old" ⊕ "A"
 hlB = "old" ⊕ "B"
 hlA, hlB = MkStr(4) > Pair("a", "z")
 "HeapRepeatCmp: -hlA -hlB"
 
-# A chained comparison repeats the left it retained, and releases the copies
-# it made: the loop leaves no copy reachable for the leak check.
+# A chained comparison repeats the left it retained, and releases it once: the
+# loop leaves no string reachable for the leak check.
 rhI = 0:100
 hkA = "old" ⊕ "A"
 hkB = "old" ⊕ "B"
 hkA, hkB = rhI >= 0 && MkStr(rhI) > "a" < Pair("zz", "s1")
 "HeapRepeatChain: -hkA -hkB"
 
-# A ranged comparison gives each slot its own copy of a repeated heap left
-# per iteration (leak-checked).
+# In a ranged comparison the last slot takes a repeated heap left, and a slot
+# before it copies the left or, if it fails, leaves it. A chain works the same
+# way (leak-checked).
 rhA = "old" ⊕ "A"
 rhB = "old" ⊕ "B"
 rhA, rhB = MkStr(rhI) > Pair("s0", "s1")
-"RangedHeapRepeatCmp: -rhA -rhB"
+rhC = "old" ⊕ "C"
+rhD = "old" ⊕ "D"
+rhC, rhD = MkStr(rhI) > Pair("zz", "a")
+"RangedHeapRepeatCmp: -rhA -rhB -rhC -rhD"
+rhC, rhD = MkStr(rhI) > Pair("a", "b") < Pair("b", "s5")
+"RangedHeapRepeatChain: -rhC -rhD"
 
 # An array returned as one value repeats whole: both masks read the one
 # array, which is released once (leak-checked).
 rmA, rmB = MkArr(4) > Pair(3, 5)
 "RepeatMask: -rmA -rmB"
 
-# With a scalar condition in the same value, each mask consumes its own copy
-# of the repeated array (leak-checked).
+# With a scalar condition in the same value, the masks still read the one array
+# (leak-checked).
 rmC, rmD = 1 > 0 && MkArr(4) > Pair(3, 5)
 rmE, rmF = MkArr(4) > (Pair(3, 5) > 0)
 "RepeatMaskCopies: -rmC -rmD -rmE -rmF"
@@ -1061,6 +1068,9 @@ rmE, rmF = MkArr(4) > (Pair(3, 5) > 0)
 # A single right side repeats into a mask slot as well as a scalar one.
 rmG, rmH = Pair(4, MkArr(4)) > 3
 "RepeatMaskRight: -rmG -rmH"
+
+# So does a single left, which the scalar slot keeps after the mask has read it.
+MkStr(4) > Pair("a", ["a" "zz"])
 
 # Arithmetic repeats a single side.
 raA, raB = Pair(1, 2) * 2
