@@ -2995,7 +2995,7 @@ stops the program, and `x, y = Pair("c", "a") > sarr[Loud(1)] || sarr[0]`
 calls `Loud` before `Pair`. The values they give don't change, and with a name
 in place of `sarr[0]` they already ran this way.
 
-Over the fixtures, the 4680 statements that planned on master still plan,
+Over the fixtures, the 4687 statements that planned on master still plan,
 and so do three that repeat an element (two in `logical_ops`'
 `RepeatedStrLeft` and one in its `RepeatedStrFallback`). Those three print
 the same, since the functions they call don't print. The 84
@@ -3029,7 +3029,7 @@ and `TestRankTwoArrayRangeCallUsesOneIndirectVariant`; on hand-built plans by
 `mem/mem_str`'s replaced array and ranged comparisons (`RangeCondElement`,
 `RangeCondChain`, `RangeGatedElement`), `cond/value_cond_expr`'s repeated lefts
 (`RangedHeapRepeatCmp`, `RangedHeapRepeatChain`, `RangedHeapRepeatMasks`, the
-print after `RepeatMaskRight`) and replaced targets (`RangeOldMatrix`,
+two prints after `RepeatMaskRight`) and replaced targets (`RangeOldMatrix`,
 `RangeOldString`, `RangeOldTable`),
 `mem/leak/oob_paths`' `LeakCompareStrOOB`, `array/array`'s mask over a column,
 and `array/oob_skip`'s `RowOOBSkipsCall` and `RowFarOOB` (a cell of a row out
