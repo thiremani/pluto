@@ -1978,23 +1978,6 @@ func (c *Compiler) compileShortCircuitAnd(left llvm.Value, compileRight func() l
 	return result
 }
 
-// repeatSlots spreads a single-slot operand over n result slots, which share its
-// one value: the last slot takes the operand and the others borrow it. No slot
-// may read the value once its owner has stored or freed it.
-func repeatSlots(syms []*Symbol, n int) []*Symbol {
-	if len(syms) == n {
-		return syms
-	}
-
-	repeated := make([]*Symbol, n)
-	for i := range repeated {
-		repeated[i] = GetCopy(syms[0])
-		repeated[i].Borrowed = true
-	}
-	repeated[n-1] = syms[0]
-	return repeated
-}
-
 // freeTemporary frees operands that are temporaries (not variables).
 // If the expression is an identifier, it references a variable owned by scope - not a temporary.
 // Everything else (literals, call results, infix/prefix results) produces a temporary
@@ -2006,9 +1989,11 @@ func (c *Compiler) freeTemporary(expr ast.Expression, syms []*Symbol) {
 		return
 	}
 
-	// Everything else is a temporary - free heap types
-	for _, sym := range syms {
-		c.freeTemporarySymbol(sym, "temp_free")
+	// Everything else is a temporary - free heap types, once where slots share one
+	for i, sym := range syms {
+		if !slices.Contains(syms[:i], sym) {
+			c.freeTemporarySymbol(sym, "temp_free")
+		}
 	}
 }
 
@@ -2107,7 +2092,7 @@ func (c *Compiler) compileInfixRanges(expr *ast.InfixExpression, info *ExprInfo,
 		rightRew := prepared.Right
 		_, leftIsIdent := leftRew.(*ast.Identifier)
 		// CondScalar makes left-temp ownership branch-dependent (store on true,
-		// drop on false), so handle left temp cleanup inline per slot.
+		// drop on false), so the last slot to read a left cleans it up inline.
 		leftTempsHandledInline := info.HasCondScalar() && !leftIsIdent
 
 		c.pushBoundsGuard("infix_iter_bounds_guard")
@@ -2117,19 +2102,16 @@ func (c *Compiler) compileInfixRanges(expr *ast.InfixExpression, info *ExprInfo,
 			left := c.compileExpression(leftRew, nil)
 			right := c.compileExpression(rightRew, nil)
 
-			// A slot may store or free its left, so the last one owns a repeated left.
-			slotLeft := repeatSlots(left, len(info.OutTypes))
-
 			old := c.loadOutputValues(outputs, "old_output")
 			for i, outType := range info.OutTypes {
 				c.compileRangeInfixSlot(
 					expr.Operator,
 					info.CompareModes[i],
 					outType,
-					slotLeft[i],
+					slotAt(left, i),
 					slotAt(right, i),
 					outputs[i],
-					leftTempsHandledInline,
+					leftTempsHandledInline && readsLast(left, i, len(info.OutTypes)),
 				)
 			}
 			c.freeReplacedOutputs(outputs, old)
@@ -3819,8 +3801,9 @@ func (c *Compiler) appendPrintSymbol(s *Symbol, tok token.Token, ownsString bool
 		*toFree = append(*toFree, strPtr)
 	case StrKind:
 		*args = append(*args, s.Val)
-		// Heap string temporaries must survive until printf executes.
-		if ownsString {
+		// Heap string temporaries must survive until printf executes. Slots may
+		// share one, which is freed once.
+		if ownsString && !slices.Contains(*toFree, s.Val) {
 			*toFree = append(*toFree, s.Val)
 		}
 	case RangeKind:

@@ -497,6 +497,15 @@ func slotAt[T any](slots []T, i int) T {
 	return slots[i]
 }
 
+// readsLast reports whether slot i is the last of n to read its operand, so it
+// may keep or free one that slots share.
+func readsLast(syms []*Symbol, i, n int) bool {
+	if len(syms) == 1 {
+		return i == n-1
+	}
+	return !slices.Contains(syms[i+1:], syms[i])
+}
+
 // slotCondAt picks slot i's condition from an operand's conditions; a
 // condition-free operand has none, so the slot always yields.
 func slotCondAt(conds []llvm.Value, i int) llvm.Value {
@@ -668,27 +677,26 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 
 	// A single-slot side repeats to every slot.
 	n := len(info.OutTypes)
-	left = repeatSlots(left, n)
-	giveToLastScalar(left, info)
-
 	conds := make([]llvm.Value, n)
 	lhsSyms := make([]*Symbol, n)
 	for i := range n {
 		operandCond := c.andConds(slotCondAt(checks, i), boundsOK, fmt.Sprintf("operand_bounds_%d", i))
+		lhs := slotAt(left, i)
 		switch info.CompareModes[i] {
 		case CondArray:
 			// compileArrayMask handles deref internally. The mask copies the
 			// elements it keeps, so an owned left operand (call result, literal,
 			// inner mask) is consumed here — but a value a binding holds, a
-			// named variable's or a column's, must survive.
-			lhsSyms[i] = c.compileArrayMask(infix.Operator, left[i], slotAt(right, i), info.OutTypes[i])
-			if _, isIdent := infix.Left.(*ast.Identifier); !isIdent {
-				c.freeTemporarySymbol(left[i], "")
-				left[i].Borrowed = true
+			// named variable's or a column's, must survive, as must one that a
+			// scalar slot retains or a later slot reads.
+			lhsSyms[i] = c.compileArrayMask(infix.Operator, lhs, slotAt(right, i), info.OutTypes[i])
+			if _, isIdent := infix.Left.(*ast.Identifier); !isIdent && readsLast(left, i, n) && !slices.Contains(lhsSyms, lhs) {
+				c.freeTemporarySymbol(lhs, "")
+				lhs.Borrowed = true
 			}
 			conds[i] = operandCond
 		default:
-			lSym, cmpVal := c.compareScalars(infix.Operator, left[i], slotAt(right, i))
+			lSym, cmpVal := c.compareScalars(infix.Operator, lhs, slotAt(right, i))
 			conds[i] = c.andConds(operandCond, cmpVal, fmt.Sprintf("slot_cond_%d", i))
 			lhsSyms[i] = lSym
 			if _, isIdent := infix.Left.(*ast.Identifier); isIdent {
@@ -707,7 +715,7 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 	frame[key(c.FuncNameMangled, infix)] = lhsSyms
 
 	// Track the left operand's payloads with the same symbols the frame
-	// retains (the deref'd LHS; the mask's already-released source for array
+	// retains (the deref'd LHS; the mask's source for array
 	// slots), so a consumer free that marks the frame entry borrowed also
 	// neutralizes this temp. Skip a chained inner comparison (a > b < c): its
 	// value came from substituting that already-retained comparison, so it is
@@ -716,7 +724,7 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 		trackSyms := slices.Clone(lhsSyms)
 		for i := range trackSyms {
 			if info.IsMask(i) {
-				trackSyms[i] = left[i]
+				trackSyms[i] = slotAt(left, i)
 			}
 		}
 		temps = append(temps, condTemp{expr: infix.Left, syms: trackSyms})
@@ -728,25 +736,6 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 	// the same payload on every later path.
 	c.freeConsumedTemporary(infix.Right, right)
 	return conds, temps
-}
-
-// giveToLastScalar makes the last scalar slot own a left that a comparison's
-// slots share, repeated here or by the inner comparison of a chain: consumers
-// free what a scalar slot retains, while a mask frees a left it owns once it has
-// read it. The slots trade symbols, not marks, so temps still tracks the owner.
-func giveToLastScalar(left []*Symbol, info *ExprInfo) {
-	last := len(left) - 1
-	for i := range left {
-		if !info.IsMask(i) {
-			last = i
-		}
-	}
-
-	for i := last + 1; i < len(left); i++ {
-		if !left[i].Borrowed && left[i].Val == left[last].Val {
-			left[last], left[i] = left[i], left[last]
-		}
-	}
 }
 
 // guardOperands makes conds guard what op's operands run from here on, and gives

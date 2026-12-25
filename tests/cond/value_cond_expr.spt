@@ -1077,8 +1077,13 @@ rmE, rmF = MkArr(4) > (Pair(3, 5) > 0)
 rmG, rmH = Pair(4, MkArr(4)) > 3
 "RepeatMaskRight: -rmG -rmH"
 
-# So does a single left, which the scalar slot keeps after the mask has read it.
-MkStr(4) > Pair("a", ["a" "zz"])
+# So does a single left, which the scalar slots keep after the mask has read it
+# and the print frees once (leak-checked).
+MkStr(4) > Triple("a", "b", ["a" "zz"])
+
+# In a chain, an array slot can sit between two that share the string
+# (leak-checked).
+MkStr(4) > Triple("a", ["a" "zz"], "b") < Triple(["zz" "a"], ["zz" "zz"], "zz")
 
 # A chain may compare the string its slots share with arrays later on. Those only
 # read it, so the scalar slot before them keeps it (leak-checked).
