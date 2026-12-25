@@ -1072,6 +1072,11 @@ rmG, rmH = Pair(4, MkArr(4)) > 3
 # So does a single left, which the scalar slot keeps after the mask has read it.
 MkStr(4) > Pair("a", ["a" "zz"])
 
+# A chain may compare the string its slots share with arrays later on. Those only
+# read it, so the scalar slot before them keeps it (leak-checked).
+rhE, rhF, rhG = Triple(MkStr(rhI) > "a" > Triple("b", "c", "d") < Triple("s5", ["a" "zz"], ["b" "zz"]))
+"RangedHeapRepeatMasks: -rhE -rhF -rhG"
+
 # Arithmetic repeats a single side.
 raA, raB = Pair(1, 2) * 2
 raC, raD = 10 - Pair(1, 2)

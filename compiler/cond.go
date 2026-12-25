@@ -666,17 +666,10 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 	}
 	c.popBoundsGuard()
 
-	// A single-slot side repeats to every slot. The last scalar slot owns a
-	// repeated left, since consumers free what a scalar slot retains; a mask only
-	// reads its left, so the last one owns it only where no slot is a scalar.
+	// A single-slot side repeats to every slot.
 	n := len(info.OutTypes)
-	owner := n - 1
-	for i := range n {
-		if !info.IsMask(i) {
-			owner = i
-		}
-	}
-	left = repeatSlots(left, n, owner)
+	left = repeatSlots(left, n)
+	giveToLastScalar(left, info)
 
 	conds := make([]llvm.Value, n)
 	lhsSyms := make([]*Symbol, n)
@@ -735,6 +728,25 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 	// the same payload on every later path.
 	c.freeConsumedTemporary(infix.Right, right)
 	return conds, temps
+}
+
+// giveToLastScalar makes the last scalar slot own a left that a comparison's
+// slots share, repeated here or by the inner comparison of a chain: consumers
+// free what a scalar slot retains, while a mask frees a left it owns once it has
+// read it. The slots trade symbols, not marks, so temps still tracks the owner.
+func giveToLastScalar(left []*Symbol, info *ExprInfo) {
+	last := len(left) - 1
+	for i := range left {
+		if !info.IsMask(i) {
+			last = i
+		}
+	}
+
+	for i := last + 1; i < len(left); i++ {
+		if !left[i].Borrowed && left[i].Val == left[last].Val {
+			left[last], left[i] = left[i], left[last]
+		}
+	}
 }
 
 // guardOperands makes conds guard what op's operands run from here on, and gives

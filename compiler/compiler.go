@@ -1979,9 +1979,9 @@ func (c *Compiler) compileShortCircuitAnd(left llvm.Value, compileRight func() l
 }
 
 // repeatSlots spreads a single-slot operand over n result slots, which share its
-// one value: the slot at index owner takes the operand and the others borrow it.
-// No slot may read the value once the owner has stored or freed it.
-func repeatSlots(syms []*Symbol, n, owner int) []*Symbol {
+// one value: the last slot takes the operand and the others borrow it. No slot
+// may read the value once its owner has stored or freed it.
+func repeatSlots(syms []*Symbol, n int) []*Symbol {
 	if len(syms) == n {
 		return syms
 	}
@@ -1991,7 +1991,7 @@ func repeatSlots(syms []*Symbol, n, owner int) []*Symbol {
 		repeated[i] = GetCopy(syms[0])
 		repeated[i].Borrowed = true
 	}
-	repeated[owner] = syms[0]
+	repeated[n-1] = syms[0]
 	return repeated
 }
 
@@ -2118,8 +2118,7 @@ func (c *Compiler) compileInfixRanges(expr *ast.InfixExpression, info *ExprInfo,
 			right := c.compileExpression(rightRew, nil)
 
 			// A slot may store or free its left, so the last one owns a repeated left.
-			n := len(info.OutTypes)
-			slotLeft := repeatSlots(left, n, n-1)
+			slotLeft := repeatSlots(left, len(info.OutTypes))
 
 			old := c.loadOutputValues(outputs, "old_output")
 			for i, outType := range info.OutTypes {
