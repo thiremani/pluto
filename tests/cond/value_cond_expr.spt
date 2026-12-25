@@ -200,6 +200,14 @@ maskStrArr = [MkStr(3) MkStr(1) MkStr(5)]
 maskStr = maskStrArr > "s2"
 "MaskHeapStr: -maskStr"
 
+# A mask with a constant on its left owns copies too, like any array of strings: it
+# can replace one and be replaced by one.
+maskConst = ["z" "b"]
+maskConst = "s" < maskConst
+"MaskConstStr: -maskConst"
+maskConst = ["t"]
+"MaskConstStrReplaced: -maskConst"
+
 # Existing-variable tuple comparison: each scalar slot keeps its old value on a
 # failed compare (per-slot keep-old, like a single comparison), while a passing slot
 # commits its LHS. Int slots: 5 > 1 commits 5, 7 > 8 keeps 22.

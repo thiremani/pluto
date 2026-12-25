@@ -45,6 +45,8 @@ MaskPosition: [1 0 5 0]
 MaskScalar: [4 8 0]
 MaskUnequalLen: [1 0]
 MaskHeapStr: ["s3" "" "s5"]
+MaskConstStr: ["s" ""]
+MaskConstStrReplaced: ["t"]
 IntTupleKeepOldBefore: 11 22
 IntTupleKeepOld: 5 22
 MixTupleKeepOldBefore: [9 9] 99
