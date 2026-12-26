@@ -675,6 +675,15 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 	}
 	c.popBoundsGuard()
 
+	if _, isIdent := infix.Left.(*ast.Identifier); isIdent {
+		// The value still belongs to the named binding, so a later assignment
+		// must copy rather than transfer it. Borrow a copy of the symbol: this
+		// may be the scope's own, and marking that would leave the variable
+		// borrowed for life, so cleanup would never free it.
+		left[0] = GetCopy(left[0])
+		left[0].Borrowed = true
+	}
+
 	// A single-slot side repeats to every slot.
 	n := len(info.OutTypes)
 	conds := make([]llvm.Value, n)
@@ -684,50 +693,36 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 		lhs := slotAt(left, i)
 		switch info.CompareModes[i] {
 		case CondArray:
-			// compileArrayMask handles deref internally. The mask copies the
-			// elements it keeps, so an owned left operand (call result, literal,
-			// inner mask) is consumed here — but a value a binding holds, a
-			// named variable's or a column's, must survive, as must one that a
-			// scalar slot retains or a later slot reads.
+			// compileArrayMask handles deref internally.
 			lhsSyms[i] = c.compileArrayMask(infix.Operator, lhs, slotAt(right, i), info.OutTypes[i])
-			if _, isIdent := infix.Left.(*ast.Identifier); !isIdent && readsLast(left, i, n) && !slices.Contains(lhsSyms, lhs) {
-				c.freeTemporarySymbol(lhs, "")
-				lhs.Borrowed = true
-			}
 			conds[i] = operandCond
 		default:
 			lSym, cmpVal := c.compareScalars(infix.Operator, lhs, slotAt(right, i))
 			conds[i] = c.andConds(operandCond, cmpVal, fmt.Sprintf("slot_cond_%d", i))
 			lhsSyms[i] = lSym
-			if _, isIdent := infix.Left.(*ast.Identifier); isIdent {
-				// The retained value still belongs to the named binding, so a
-				// later assignment must copy rather than transfer that payload.
-				// Borrow a copy: compareScalars returns the scope's own *Symbol
-				// for a non-pointer binding, and marking that would leave the
-				// variable borrowed for life, so cleanup would never free it.
-				lhsSyms[i] = GetCopy(lSym)
-				lhsSyms[i].Borrowed = true
-			}
+		}
+	}
+
+	// A scalar slot retains its left value, but a mask holds copies. So a left
+	// value that no slot retains is done with: free it here, and mark it so that
+	// later cleanups skip it.
+	for _, lhs := range left {
+		if !slices.Contains(lhsSyms, lhs) {
+			c.freeTemporarySymbol(lhs, "")
+			lhs.Borrowed = true
 		}
 	}
 
 	frame := c.requireCondLHSFrame()
 	frame[key(c.FuncNameMangled, infix)] = lhsSyms
 
-	// Track the left operand's payloads with the same symbols the frame
-	// retains (the deref'd LHS; the mask's source for array
-	// slots), so a consumer free that marks the frame entry borrowed also
-	// neutralizes this temp. Skip a chained inner comparison (a > b < c): its
-	// value came from substituting that already-retained comparison, so it is
-	// the SAME symbol already tracked — re-tracking would free it twice.
+	// Track the left operand with the same symbols the frame retains, so a
+	// consumer free that marks the frame entry borrowed also neutralizes this
+	// temp. Skip a chained inner comparison (a > b < c): its value came from
+	// substituting that already-retained comparison, so it is the SAME symbol
+	// already tracked — re-tracking would free it twice.
 	if _, chained := frame[key(c.FuncNameMangled, infix.Left)]; !chained {
-		trackSyms := slices.Clone(lhsSyms)
-		for i := range trackSyms {
-			if info.IsMask(i) {
-				trackSyms[i] = slotAt(left, i)
-			}
-		}
-		temps = append(temps, condTemp{expr: infix.Left, syms: trackSyms})
+		temps = append(temps, condTemp{expr: infix.Left, syms: left})
 	}
 
 	// Right is comparison-only; left is retained for condLHS substitution. A
