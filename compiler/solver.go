@@ -1958,6 +1958,10 @@ func (ts *TypeSolver) typeInfixSlot(expr *ast.InfixExpression, leftType, rightTy
 		if leftType.Kind() == ArrayKind {
 			return leftType, CondArray
 		}
+		// Normalize strings to StrH since the mask copies the ones it keeps.
+		if leftType.Kind() == StrKind {
+			leftType = StrH{}
+		}
 		return Array{ElemType: leftType, Rank: rightType.(Array).Rank}, CondArray
 	}
 

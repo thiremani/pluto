@@ -1005,14 +1005,84 @@ row`
 
 	require.Contains(t, scriptIR, "define void @"+mangled+"(",
 		"the rank-reduced row result should use the indirect array-return ABI")
-	require.Contains(t, scriptIR, "array_subarray_start",
-		"the callee should materialize each selected rank-reduced row")
-	require.Contains(t, scriptIR, "call ptr @arr_i64_copy(",
-		"assigning the callee's row parameter should copy it into the indirect output")
+	require.Contains(t, scriptIR, "array_subarray_view",
+		"the callee should read each selected rank-reduced row in place")
+	require.Equal(t, 1, strings.Count(scriptIR, "call ptr @arr_i64_copy("),
+		"only assigning the callee's row parameter should copy a row, into the indirect output")
 	require.Contains(t, scriptIR, mangled+"_ret",
 		"the indirect variant should expose output and write-flag slots")
 	require.Equal(t, 1, strings.Count(scriptIR, "call void @"+mangled+"("),
 		"a rank-two selection should be iterated inside one callee invocation")
+}
+
+// A loop over a matrix's cells reads each row in place, and where its range is
+// known to fit it does not test the row's bounds again.
+func TestMatrixCellLoopReadsRowsInPlace(t *testing.T) {
+	scriptIR, _ := compileScriptAndCodeIR(t, "matrix_cell_loop", "", `matrix = [
+    1 2
+    3 4
+]
+row, col = 0:2, 0:2
+sum = 0
+sum = sum + matrix[row][col]
+sum`)
+	require.Equal(t, 2, strings.Count(scriptIR, "= alloca { i64, i64, ptr }"), "the fast and the checked loop each view the row")
+	require.NotContains(t, scriptIR, "call ptr @arr_i64_copy(", "a cell read copies no row")
+	rowChecks := regexp.MustCompile(`%array_subarray_dimension\d* = select`)
+	require.Len(t, rowChecks.FindAllString(scriptIR, -1), 1, "only the checked loop tests the row's bounds")
+}
+
+// Legacy lowering reads a named array's string in place too, and a matrix's row
+// in a loop whose range is known to fit it. A comparison that repeats a string or
+// an array shares it, also one it computed, and only a target that stores it
+// copies it, once in each version of a loop. An element of a temporary array is
+// copied out, since that array is freed right after the read.
+func TestLegacyReadsBorrowFromNamedArrays(t *testing.T) {
+	code := `n = Same(s, t)
+    n = 0
+    n = s == t 1
+
+n = First(row)
+    n = 0
+    n = row[0]
+
+p, q = Pair(a, b)
+    p = a
+    q = b`
+	copies := regexp.MustCompile(`@(strdup|arr_i64_copy)\(ptr %(array_element|arr_get_checked|array_subarray_view|str_concat_result|arr_new)\d*\)`)
+	for _, tc := range []struct {
+		name      string
+		statement string
+		copies    int
+	}{
+		{"CallArgument", `n = Same(words[1], "b")`, 0},
+		{"Print", `words[1]`, 0},
+		{"RangedComparison", `n = words[i] == "b" i`, 0},
+		{"RangedOperand", `x = words[i] ⊕ "!"`, 0},
+		{"RepeatedOperand", `n = Same(words[1] > Pair("a", "aa"))`, 0},
+		{"RepeatedTemporary", `n = Same((words[1] ⊕ "!") > Pair("a", "aa"))`, 0},
+		{"RepeatedArray", `[1 2] > Pair(1, 2)`, 0},
+		{"RangedTargets", `x, _ = (words[i] ⊕ "!") > Pair("a", "aa")`, 2},
+		{"TemporaryArray", `x = (words ⊕ ["d"])[i] ⊕ "!"`, 1},
+		{"RowInCheckedLoopOnly", `n = n + First(matrix[i])`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scriptIR, _ := compileScriptAndCodeIR(t, "legacyRead"+tc.name, code, `words = ["a" "b"]
+matrix = [
+    1 2
+    3 4
+]
+i = 0:2
+x = "old"
+n = 0
+words, x, n, i
+matrix
+`+tc.statement+`
+x, n`)
+			require.Len(t, copies.FindAllString(scriptIR, -1), tc.copies)
+			require.NotContains(t, scriptIR, "@strcmp(ptr %str_copy", "a comparison copies only what a target stores")
+		})
+	}
 }
 
 // Shared drivers must advance in lockstep. Until callee specializations encode
@@ -1040,7 +1110,7 @@ res`
 		"a shared driver must select the ordinary scalar specialization")
 	require.GreaterOrEqual(t, strings.Count(scriptIR, "call i64 @"+scalarMangled+"("), 1,
 		"the shared caller-side loop should invoke the scalar specialization")
-	require.Contains(t, scriptIR, "call i64 @"+scalarMangled+"(i64 %get, i64 %iter)",
+	require.Contains(t, scriptIR, "call i64 @"+scalarMangled+"(i64 %array_element, i64 %iter)",
 		"the array access and scalar argument should use the same caller-loop iterator")
 	require.NotContains(t, scriptIR, arrayRangeMangled,
 		"arr[i] and i must not become independent callee iterators")

@@ -45,6 +45,8 @@ MaskPosition: [1 0 5 0]
 MaskScalar: [4 8 0]
 MaskUnequalLen: [1 0]
 MaskHeapStr: ["s3" "" "s5"]
+MaskConstStr: ["s" ""]
+MaskConstStrReplaced: ["t"]
 IntTupleKeepOldBefore: 11 22
 IntTupleKeepOld: 5 22
 MixTupleKeepOldBefore: [9 9] 99
@@ -282,10 +284,14 @@ HeapRepeatOr: s9? s3! s7? s7?
 RepeatCmp: 9 5 3 9
 HeapRepeatCmp: s4 oldB
 HeapRepeatChain: s99 s0
-RangedHeapRepeatCmp: s99 s99
+RangedHeapRepeatCmp: s99 s99 oldC s99
+RangedHeapRepeatChain: oldC s49
 RepeatMask: [4 4] [0 0]
 RepeatMaskCopies: [4 4] [0 0] [4 4] [0 0]
 RepeatMaskRight: 4 [4 4]
+s4 s4 ["s4" ""]
+["s4" ""] ["s4" ""] s4
+RangedHeapRepeatMasks: s49 ["" "s49"] ["" "s49"]
 RepeatArith: 2 4 9 8 s4aaa s4bbb [11 12] [21 22]
 RepeatSpine: 9 105
 NestedSpine: s4!x s4!y x!s4 y!s4 [12 23] [13 24]
@@ -404,3 +410,6 @@ PosArgLogical: 7 5 9 9
 called 2
 PosNotYet: 9 9
 HelperPattern: [0 0 2 3 4] [2 3 4] [2 3 4]
+RangeOldMatrix [5 6] [5 6]
+RangeOldString: nn nn
+RangeOldTable 3 1

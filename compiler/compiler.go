@@ -57,11 +57,11 @@ type Symbol struct {
 //     - Borrowed symbols are skipped (owner is outside current scope)
 //
 // Example: x = f(arr[0])
-//   1. Caller: arr[0] returns owned copy, stored in temp alloca
+//   1. Caller: arr[0] reads arr's own string in place, stored in temp alloca
 //   2. Caller: passes Ptr to temp (input) and Ptr to x (output)
 //   3. Function: computes result and writes to output slot
 //   4. Function: cleanup skips borrowed params (caller owns slots)
-//   5. Caller: frees temp; x now owns the function's result
+//   5. Caller: x now owns the function's result; arr still owns its string
 //
 // Flags:
 //   - FuncArg tracks argument provenance (input/output params and iterator-derived values).
@@ -1736,7 +1736,8 @@ func (c *Compiler) compileDotBasic(expr *ast.DotExpression) []*Symbol {
 }
 
 // compileFieldRead reads expr's field off its compiled receiver. A column is
-// copied, so the receiver stays the caller's to release.
+// read in place where a binding owns the table, and copied out of any other,
+// which stays the caller's to release.
 func (c *Compiler) compileFieldRead(expr *ast.DotExpression, leftSym *Symbol) *Symbol {
 	switch leftType := leftSym.Type.(type) {
 	case Struct:
@@ -1765,10 +1766,11 @@ func (c *Compiler) compileFieldRead(expr *ast.DotExpression, leftSym *Symbol) *S
 				}
 			}
 
-			return &Symbol{
-				Type: columnType,
-				Val:  c.copyArray(c.tableColumnValue(leftSym.Val, i), column.ElemType),
+			values := c.tableColumnValue(leftSym.Val, i)
+			if _, bound := pir.OwnerOf(expr); bound {
+				return &Symbol{Type: columnType, Val: values, Borrowed: true}
 			}
+			return &Symbol{Type: columnType, Val: c.copyArray(values, column.ElemType)}
 		}
 		c.Errors = append(c.Errors, &token.CompileError{
 			Token: expr.Token,
@@ -1976,27 +1978,6 @@ func (c *Compiler) compileShortCircuitAnd(left llvm.Value, compileRight func() l
 	return result
 }
 
-// repeatSlots spreads a single-slot operand over n result slots for lowering
-// that consumes or retains the operand slot by slot. A temporary gets a deep
-// copy for every slot after the first, so each slot owns its payload; a named
-// binding's value is shared, since no slot owns it.
-func (c *Compiler) repeatSlots(expr ast.Expression, syms []*Symbol, n int) []*Symbol {
-	if len(syms) == n {
-		return syms
-	}
-
-	_, isIdent := expr.(*ast.Identifier)
-	repeated := make([]*Symbol, n)
-	repeated[0] = syms[0]
-	for i := 1; i < n; i++ {
-		repeated[i] = syms[0]
-		if !isIdent {
-			repeated[i] = c.deepCopyIfNeeded(c.derefIfPointer(syms[0], fmt.Sprintf("repeat_slot_%d", i)))
-		}
-	}
-	return repeated
-}
-
 // freeTemporary frees operands that are temporaries (not variables).
 // If the expression is an identifier, it references a variable owned by scope - not a temporary.
 // Everything else (literals, call results, infix/prefix results) produces a temporary
@@ -2008,9 +1989,11 @@ func (c *Compiler) freeTemporary(expr ast.Expression, syms []*Symbol) {
 		return
 	}
 
-	// Everything else is a temporary - free heap types
-	for _, sym := range syms {
-		c.freeTemporarySymbol(sym, "temp_free")
+	// Everything else is a temporary - free heap types, once where slots share one
+	for i, sym := range syms {
+		if !slices.Contains(syms[:i], sym) {
+			c.freeTemporarySymbol(sym, "temp_free")
+		}
 	}
 }
 
@@ -2109,7 +2092,7 @@ func (c *Compiler) compileInfixRanges(expr *ast.InfixExpression, info *ExprInfo,
 		rightRew := prepared.Right
 		_, leftIsIdent := leftRew.(*ast.Identifier)
 		// CondScalar makes left-temp ownership branch-dependent (store on true,
-		// drop on false), so handle left temp cleanup inline per slot.
+		// drop on false), so the last slot to read a left cleans it up inline.
 		leftTempsHandledInline := info.HasCondScalar() && !leftIsIdent
 
 		c.pushBoundsGuard("infix_iter_bounds_guard")
@@ -2119,23 +2102,19 @@ func (c *Compiler) compileInfixRanges(expr *ast.InfixExpression, info *ExprInfo,
 			left := c.compileExpression(leftRew, nil)
 			right := c.compileExpression(rightRew, nil)
 
-			// A left released slot by slot needs its own payload in each slot;
-			// otherwise each slot borrows, and the batch cleanup releases once.
-			slotLeft := left
-			if leftTempsHandledInline {
-				slotLeft = c.repeatSlots(leftRew, left, len(info.OutTypes))
-			}
+			old := c.loadOutputValues(outputs, "old_output")
 			for i, outType := range info.OutTypes {
 				c.compileRangeInfixSlot(
 					expr.Operator,
 					info.CompareModes[i],
 					outType,
-					slotAt(slotLeft, i),
+					slotAt(left, i),
 					slotAt(right, i),
 					outputs[i],
-					leftTempsHandledInline,
+					leftTempsHandledInline && readsLast(left, i, len(info.OutTypes)),
 				)
 			}
+			c.freeReplacedOutputs(outputs, old)
 
 			c.cleanupRangeInfixTemps(leftRew, rightRew, left, right, leftTempsHandledInline)
 		})
@@ -2167,8 +2146,6 @@ func (c *Compiler) compileRangeInfixSlot(
 		}
 
 		computed := c.compileInfix(op, leftSym, rightSym, expected)
-		// Free previous iteration's result before overwriting.
-		c.freeSymbolValue(output, "old_output")
 		c.storeSymbolToSlot(output, computed, output.Type.(Ptr).Elem, "range_infix_store")
 		if leftTempsHandledInline {
 			c.freeTemporarySymbol(leftSym, "temp_left")
@@ -2197,13 +2174,10 @@ func (c *Compiler) storeRangeCondScalar(op string, leftSym *Symbol, rightSym *Sy
 
 	c.builder.SetInsertPointAtEnd(ifBlock)
 	toStore := lSym
-	if !leftTempsHandledInline {
-		// Identifier LHS values are borrowed from live bindings. Copy before
-		// releasing the loop-carried output, especially for self-reference
-		// where both values can currently point at the same payload.
+	if !leftTempsHandledInline || lSym.Borrowed {
+		// A binding still owns this LHS value, so the output keeps a copy.
 		toStore = c.deepCopyIfNeeded(lSym)
 	}
-	c.freeSymbolValue(output, "old_output")
 	c.storeSymbolToSlot(output, toStore, output.Type.(Ptr).Elem, "range_cond_store")
 	c.builder.CreateBr(contBlock)
 
@@ -2214,6 +2188,29 @@ func (c *Compiler) storeRangeCondScalar(op string, leftSym *Symbol, rightSym *Sy
 	c.builder.CreateBr(contBlock)
 
 	c.builder.SetInsertPointAtEnd(contBlock)
+}
+
+// freeReplacedOutputs frees each old value that its output no longer holds. It
+// runs after the last slot, since a slot may read the old value of one before
+// it: in x, y = x ⊕ Pair(a, b[i]), y's slot reads the x that x's slot replaced.
+func (c *Compiler) freeReplacedOutputs(outputs, old []*Symbol) {
+	for i, output := range outputs {
+		if !typeNeedsCleanup(old[i].Type) {
+			continue
+		}
+
+		now, before := c.derefIfPointer(output, "new_output").Val, old[i].Val
+		switch t := old[i].Type.(type) {
+		case Array:
+			now, before = c.arrayDataValue(now, t), c.arrayDataValue(before, t)
+		case Table:
+			now, before = c.tableColumnValue(now, 0), c.tableColumnValue(before, 0)
+		}
+		replaced := c.builder.CreateICmp(llvm.IntNE, now, before, "output_replaced")
+		c.withCondBranch(replaced, "old_output", func() {
+			c.freeValue(old[i].Val, old[i].Type)
+		}, nil)
+	}
 }
 
 func (c *Compiler) cleanupRangeInfixTemps(
@@ -2872,7 +2869,6 @@ func (c *Compiler) iterOverArrayRangeState(arrRangeSym *Symbol, currentOutput *S
 		Borrowed: true,
 		ReadOnly: true,
 	}
-	resultType := arrayIndexResultType(arrRangeType.Array)
 
 	hasState := currentOutput != nil
 	stateType := llvm.Type{}
@@ -2883,32 +2879,18 @@ func (c *Compiler) iterOverArrayRangeState(arrRangeSym *Symbol, currentOutput *S
 	}
 
 	finalVal := c.createLoopCore(rangeVal, seed, stateType, hasState, func(iter llvm.Value, current llvm.Value) llvm.Value {
-		inBounds := c.arrayIndexInBounds(arraySym, arrRangeType.Array.ElemType, iter)
+		inBounds := c.arrayIndexInBounds(arraySym, iter)
 		preCheck := c.builder.GetInsertBlock()
 		iterBlock, contBlock := c.createIfCont(inBounds, "arr_iter_in_bounds", "arr_iter_cont")
 
 		c.builder.SetInsertPointAtEnd(iterBlock)
-		var yielded *Symbol
-		if arrRangeType.Array.Rank == 1 {
-			yielded = &Symbol{
-				Val:      c.ArrayGetBorrowed(arraySym, arrRangeType.Array.ElemType, iter),
-				Type:     resultType,
-				Borrowed: true,
-				ReadOnly: true,
-			}
-		} else {
-			yielded = c.compileArraySubarray(arraySym, iter)
-		}
-
+		yielded := c.borrowElementAt(arraySym, iter)
 		var state *Symbol
 		if hasState {
 			state = GetCopy(currentOutput)
 			state.Val = current
 		}
 		next := body(yielded.Val, yielded.Type, state)
-		if arrRangeType.Array.Rank > 1 {
-			c.freeSymbolValue(yielded, "array_range_subarray")
-		}
 		c.builder.CreateBr(contBlock)
 		iterEnd := c.builder.GetInsertBlock()
 
@@ -3819,8 +3801,9 @@ func (c *Compiler) appendPrintSymbol(s *Symbol, tok token.Token, ownsString bool
 		*toFree = append(*toFree, strPtr)
 	case StrKind:
 		*args = append(*args, s.Val)
-		// Heap string temporaries must survive until printf executes.
-		if ownsString {
+		// Heap string temporaries must survive until printf executes. Slots may
+		// share one, which is freed once.
+		if ownsString && !slices.Contains(*toFree, s.Val) {
 			*toFree = append(*toFree, s.Val)
 		}
 	case RangeKind:

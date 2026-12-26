@@ -57,6 +57,9 @@ type Slot struct {
 	Type      Type
 	Ownership Ownership
 	Owner     string // the borrowed-from binding; empty unless Borrowed
+	// Whole says a borrow views all of Owner's value, not a part of it.
+	// Only a whole borrow can take Owner's old value where Owner is replaced.
+	Whole bool
 }
 
 // Eval evaluates one solved source expression; the builder splits out
@@ -285,6 +288,24 @@ func operatorOperands(expr ast.Expression) []ast.Expression {
 func isSelection(expr ast.Expression, logical bool) bool {
 	_, isOr := ast.IsLogicalOr(expr)
 	return isRead(expr) || logical && (isOr || isComparison(expr))
+}
+
+// OwnerOf names the binding that owns the value expr reads: a name's own, an
+// element or a row of a named array, a column of a named table, or a part of
+// one of those. It reports false where no binding does, as in a call's result.
+func OwnerOf(expr ast.Expression) (string, bool) {
+	for {
+		switch read := expr.(type) {
+		case *ast.Identifier:
+			return read.Value, true
+		case *ast.ArrayRangeExpression:
+			expr = read.Array
+		case *ast.DotExpression:
+			expr = read.Left
+		default:
+			return "", false
+		}
+	}
 }
 
 // isRead reports a checked index read.

@@ -200,6 +200,14 @@ maskStrArr = [MkStr(3) MkStr(1) MkStr(5)]
 maskStr = maskStrArr > "s2"
 "MaskHeapStr: -maskStr"
 
+# A mask with a constant on its left owns copies too, like any array of strings: it
+# can replace one and be replaced by one.
+maskConst = ["z" "b"]
+maskConst = "s" < maskConst
+"MaskConstStr: -maskConst"
+maskConst = ["t"]
+"MaskConstStrReplaced: -maskConst"
+
 # Existing-variable tuple comparison: each scalar slot keeps its old value on a
 # failed compare (per-slot keep-old, like a single comparison), while a passing slot
 # commits its LHS. Int slots: 5 > 1 commits 5, 7 > 8 keeps 22.
@@ -1026,34 +1034,41 @@ rcC, rcD = 9, 9
 rcC, rcD = 3 > Pair(1, 5)
 "RepeatCmp: -rcA -rcB -rcC -rcD"
 
-# A repeated heap left gives each slot its own copy (leak-checked).
+# The slots share a repeated heap left, and one that takes it stores its own copy
+# (leak-checked).
 hlA = "old" ⊕ "A"
 hlB = "old" ⊕ "B"
 hlA, hlB = MkStr(4) > Pair("a", "z")
 "HeapRepeatCmp: -hlA -hlB"
 
-# A chained comparison repeats the left it retained, and releases the copies
-# it made: the loop leaves no copy reachable for the leak check.
+# A chained comparison repeats the left it retained, and releases it once: the
+# loop leaves no string reachable for the leak check.
 rhI = 0:100
 hkA = "old" ⊕ "A"
 hkB = "old" ⊕ "B"
 hkA, hkB = rhI >= 0 && MkStr(rhI) > "a" < Pair("zz", "s1")
 "HeapRepeatChain: -hkA -hkB"
 
-# A ranged comparison gives each slot its own copy of a repeated heap left
-# per iteration (leak-checked).
+# In a ranged comparison the last slot takes a repeated heap left, and a slot
+# before it copies the left or, if it fails, leaves it. A chain works the same
+# way (leak-checked).
 rhA = "old" ⊕ "A"
 rhB = "old" ⊕ "B"
 rhA, rhB = MkStr(rhI) > Pair("s0", "s1")
-"RangedHeapRepeatCmp: -rhA -rhB"
+rhC = "old" ⊕ "C"
+rhD = "old" ⊕ "D"
+rhC, rhD = MkStr(rhI) > Pair("zz", "a")
+"RangedHeapRepeatCmp: -rhA -rhB -rhC -rhD"
+rhC, rhD = MkStr(rhI) > Pair("a", "b") < Pair("b", "s5")
+"RangedHeapRepeatChain: -rhC -rhD"
 
 # An array returned as one value repeats whole: both masks read the one
 # array, which is released once (leak-checked).
 rmA, rmB = MkArr(4) > Pair(3, 5)
 "RepeatMask: -rmA -rmB"
 
-# With a scalar condition in the same value, each mask consumes its own copy
-# of the repeated array (leak-checked).
+# With a scalar condition in the same value, the masks still read the one array
+# (leak-checked).
 rmC, rmD = 1 > 0 && MkArr(4) > Pair(3, 5)
 rmE, rmF = MkArr(4) > (Pair(3, 5) > 0)
 "RepeatMaskCopies: -rmC -rmD -rmE -rmF"
@@ -1061,6 +1076,19 @@ rmE, rmF = MkArr(4) > (Pair(3, 5) > 0)
 # A single right side repeats into a mask slot as well as a scalar one.
 rmG, rmH = Pair(4, MkArr(4)) > 3
 "RepeatMaskRight: -rmG -rmH"
+
+# So does a single left, which the scalar slots keep after the mask has read it
+# and the print frees once (leak-checked).
+MkStr(4) > Triple("a", "b", ["a" "zz"])
+
+# In a chain, an array slot can sit between two that share the string
+# (leak-checked).
+MkStr(4) > Triple("a", ["a" "zz"], "b") < Triple(["zz" "a"], ["zz" "zz"], "zz")
+
+# A chain may compare the string its slots share with arrays later on. Those only
+# read it, so the scalar slot before them keeps it (leak-checked).
+rhE, rhF, rhG = Triple(MkStr(rhI) > "a" > Triple("b", "c", "d") < Triple("s5", ["a" "zz"], ["b" "zz"]))
+"RangedHeapRepeatMasks: -rhE -rhF -rhG"
 
 # Arithmetic repeats a single side.
 raA, raB = Pair(1, 2) * 2
@@ -1474,3 +1502,33 @@ hpCells = [Both(hpI) > 0 && hpI]
 hpKept = Both(hpI) > 0 [hpI]
 hpKeptPair = Split(hpI) > Pair(1, 2) [hpI]
 "HelperPattern: -hpCells -hpKept -hpKeptPair"
+
+# Every slot of an iteration reads the values from before it, also one that an
+# earlier slot has replaced.
+itI = 0:2
+itNums = [3 1]
+itM = [
+    1 2
+    3 4
+]
+itN = itM
+itM, itN = itM + Pair(itNums[itI], itNums[itI])
+"RangeOldMatrix", itM[0], itN[0]
+
+# The same behind a gate, where the value commits slot by slot.
+itWords = ["mm" "zz"]
+itA, itB = "n" ⊕ "n", "o" ⊕ "o"
+itA, itB = itI >= 0 itA > Pair(itWords[itI], itWords[itI])
+"RangeOldString: -itA -itB"
+
+# Tables are replaced the same way, here by the right side of an &&.
+itT = [
+  : Sc
+    1
+]
+itU = [
+  : Sc
+    3
+]
+itT, itU = Pair(itNums[itI], itNums[itI]) > 2 && Pair(itU, itT)
+"RangeOldTable", itT.Sc[0], itU.Sc[0]

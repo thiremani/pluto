@@ -10,6 +10,11 @@
 
 /* ---------- helpers ---------- */
 
+/* The compiler reads arrays, and builds row views, through this layout. */
+#define PT_CHECK_HEADER(NAME)                                            \
+    _Static_assert(sizeof(struct NAME) == 24 && offsetof(struct NAME, v.n) == 0 \
+        && offsetof(struct NAME, v.a) == 16, #NAME " is not { n, m, a }")
+
 /* Overflow-safe capacity growth with explicit OOM reporting. */
 #define PT_DEF_ENSURE_CAP(NAME, T, VEC_T)                                \
 static int NAME##_ensure_cap(VEC_T* v, size_t add) {                     \
@@ -36,6 +41,7 @@ static int NAME##_ensure_cap(VEC_T* v, size_t add) {                     \
 #define PT_DEF_VEC_NUMERIC(SUF, T, NAME)                                 \
 typedef struct { size_t n, m; T* a; } SUF##_vec;                         \
 struct NAME { SUF##_vec v; };                                            \
+PT_CHECK_HEADER(NAME);                                                   \
 PT_DEF_ENSURE_CAP(SUF, T, SUF##_vec)                                     \
 NAME* arr_##SUF##_new(void){                                             \
     NAME* a = (NAME*)calloc(1, sizeof *a);                               \
@@ -110,6 +116,7 @@ T* arr_##SUF##_data(NAME* a){ return a ? a->v.a : NULL; }
 
 typedef struct { size_t n, m; char** a; } PtStrVec;
 struct PtArrayStr { PtStrVec v; };
+PT_CHECK_HEADER(PtArrayStr);
 PT_DEF_ENSURE_CAP(str, char*, PtStrVec)
 
 static void pt_str_free_range(PtArrayStr* a, size_t begin, size_t end){

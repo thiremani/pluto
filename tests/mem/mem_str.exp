@@ -40,6 +40,9 @@ modified
 world
 ["hello" "world"]
 a b c
+seed!
+old1
+["new0"]
 func
 ["func" "test"]
 print
@@ -60,3 +63,8 @@ CallHeapSimultaneous: heap from func call_left
 CondHeapSwap: cond_right cond_left
 RangeCondSource: z_source z_source
 RangeCondSelf: z_self
+RangeCondElement: zebra
+["mango" "apple" "zebra"]
+RangeCondChain: z_source z_source
+RangeGatedElement: apple
+["mango" "apple" "zebra"]

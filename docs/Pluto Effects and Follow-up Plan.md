@@ -157,8 +157,17 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   expression reads a destination of the call. In the issue's `Shrink` fixture,
   both `a[0:8]` and `a[0:8] + 0` must give `[20]`. An explicit snapshot must
   still give `[370]`. Cover computed array expressions too.
-- [ ] Borrow string elements. Copy an escaping element before releasing its
-  owner, including when the same assignment replaces the array.
+- [x] Borrow string elements ([#199](https://github.com/thiremani/pluto/pull/199)).
+  Copy an escaping element before releasing its owner, including when the
+  same assignment replaces the array. Loops, prints and call arguments borrow
+  them too.
+- [x] Read a matrix cell in place (#199). `m[i][j]` copied row `i` out of the
+  flat buffer to read cell `j` out of the copy. It now reads the row through a
+  view of the buffer, in loops too, and borrows a string cell from `m` as a
+  string element read borrows from its array. A planned statement borrows a
+  whole row or a table column the same way. A print or a call argument still
+  copies a row it reads for itself, except in a loop whose range is known to
+  fit the matrix.
 - [ ] Finish Step 6 and the outstanding Step 4 and 5 cases as their dependencies
   land. Cover heap-valued conditionals and operators over conditions
   ([#161](https://github.com/thiremani/pluto/issues/161), rows 2–3), then
@@ -223,9 +232,9 @@ the ABI after checking parity and measuring scalar and heap results.
 1. Forward unchanged arrays across calls. Step 7.6 covers a local carry.
    Reusing a buffer across `Visit` also requires proving that the caller can
    give it up and the callee has finished reading the old contents (PIR §6).
-2. Use direct numeric loads and reuse a stable buffer address and length.
-   Keep bounds checks until a proof covers the access. Test empty arrays,
-   out-of-bounds reads and calls that can replace the buffer.
+2. Done for reads (#199): compiled code loads an array's length and elements
+   itself, so LLVM reuses a stable buffer address and length. Every bounds
+   check stays until a proof covers the access. Writes still call the runtime.
 3. Try ending `ok = Check(ok, x, primes, 0:count)` once `ok` reaches zero.
    Prove that every remaining invocation preserves all outputs and observable
    behavior, including prints, runtime stops and cleanup. Test a second output

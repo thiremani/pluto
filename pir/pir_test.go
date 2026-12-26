@@ -78,8 +78,9 @@ func read(arr string, index int64) ast.Expression {
 func unmanagedSlot(t Type) Slot { return Slot{Type: t} }
 func ownedSlot(t Type) Slot     { return Slot{Type: t, Ownership: Owned} }
 func borrowedSlot(t Type, owner string) Slot {
-	return Slot{Type: t, Ownership: Borrowed, Owner: owner}
+	return Slot{Type: t, Ownership: Borrowed, Owner: owner, Whole: true}
 }
+func elementSlot(t Type, owner string) Slot { return Slot{Type: t, Ownership: Borrowed, Owner: owner} }
 
 func local(name string, t Type) Target { return Target{Kind: LocalTarget, Name: name, Type: t} }
 
@@ -1053,18 +1054,6 @@ func TestElaborate(t *testing.T) {
 				{Target: heapLocal("b", str), Outcome: OutcomeRef{Outcome: 1}, OnSkip: KeepOnSkip},
 			},
 		}, [][]Transfer{{Copy}, {Move}}, Releases{Replaced: []string{"a", "b"}}},
-		// No source statement builds a borrowed outcome that may skip yet.
-		{"a borrow that may skip copies though its owner is replaced", &AssignPlan{
-			Head: Head{Label: "assign a, b", Source: `a, b = views[9], "new"`},
-			Execute: []Node{
-				&Eval{Result: 0, Expr: read("views", 9), Slots: []Slot{borrowedSlot(str, "b")}, Checked: true},
-				&Eval{Result: 1, Expr: strLit("new"), Slots: []Slot{unmanagedSlot(str)}},
-			},
-			Commit: []Mapping{
-				{Target: heapLocal("a", str), Outcome: OutcomeRef{Outcome: 0}, OnSkip: KeepOnSkip},
-				{Target: heapLocal("b", str), Outcome: OutcomeRef{Outcome: 1}},
-			},
-		}, [][]Transfer{{Copy}, {Copy}}, Releases{Replaced: []string{"a", "b"}}},
 		{"a first moves its owned side, copies its borrowed one, and builds nothing on OOB", firstPlan(),
 			[][]Transfer{{Move, Copy}}, Releases{Replaced: []string{"s"}}},
 		{"a side of a first copies though its owner is replaced", &AssignPlan{
@@ -1263,6 +1252,35 @@ func TestElaborate(t *testing.T) {
 	}
 }
 
+// Plan §8: an element borrow never takes its owner's old value, the whole
+// array, even where neither mapping may skip. Until Step 10 can spell a read
+// known in bounds, Validate rejects the unchecked read before any mapping, so
+// the forced move goes to validateMapping.
+func TestElaborateCopiesElementOfReplacedArray(t *testing.T) {
+	arr, str := testType("[Str]"), testType("Str")
+	p := &AssignPlan{
+		Head: Head{Label: "assign sarr, s", Source: "sarr, s = newArr, sarr[0]"},
+		Execute: []Node{
+			&Eval{Result: 0, Expr: ident("newArr"), Slots: []Slot{borrowedSlot(arr, "newArr")}},
+			&Eval{Result: 1, Expr: read("sarr", 0), Slots: []Slot{elementSlot(str, "sarr")}},
+		},
+		Commit: []Mapping{
+			{Target: heapLocal("sarr", arr), Outcome: OutcomeRef{Outcome: 0}},
+			{Target: heapLocal("s", str), Outcome: OutcomeRef{Outcome: 1}},
+		},
+	}
+	Elaborate(p)
+	if !slices.Equal(p.Commit[1].Transfers, []Transfer{Copy}) || !slices.Equal(p.Replaced, []string{"sarr", "s"}) {
+		t.Fatalf("s takes %v and the statement replaces %v, want [copy] and [sarr s]", p.Commit[1].Transfers, p.Replaced)
+	}
+
+	p.Commit[1].Transfers = []Transfer{Move}
+	want := "target s takes sarr's old value through %t1, which borrows only part of it"
+	if err := p.validateMapping(p.Commit[1], str, sameSpelling); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("expected error containing %q, got %v", want, err)
+	}
+}
+
 // Plan §14: validation invariants.
 func TestValidateRejects(t *testing.T) {
 	cases := []struct {
@@ -1282,6 +1300,29 @@ func TestValidateRejects(t *testing.T) {
 		}, "slot 0 has no type"},
 		{"OwnerWithoutBorrow", func(p *AssignPlan) { evalAt(p, 0).Slots[0].Owner = "b" }, "names owner b but is not borrowed"},
 		{"BorrowWithoutOwner", func(p *AssignPlan) { evalAt(p, 0).Slots[0].Ownership = Borrowed }, "borrowed from no owner"},
+		{"ReadBorrowedFromAnotherOwner", func(p *AssignPlan) {
+			evalAt(p, 0).Expr, evalAt(p, 0).Checked = read("arr", 0), true
+			evalAt(p, 0).Slots[0] = elementSlot(testType("I64"), "b")
+			p.Commit[0].Transfers = []Transfer{Copy}
+			p.Commit[0].OnSkip = KeepOnSkip
+		}, "eval %t0 slot 0 borrows from b, which does not own what it reads"},
+		{"ReadOfTemporaryBorrowed", func(p *AssignPlan) {
+			temporary := &ast.ArrayRangeExpression{Token: token.Token{Type: token.LBRACK, Literal: "["}, Array: concat(ident("arr"), ident("more")), Range: intLit(0)}
+			evalAt(p, 0).Expr, evalAt(p, 0).Checked = temporary, true
+			evalAt(p, 0).Slots[0] = elementSlot(testType("I64"), "arr")
+			p.Commit[0].Transfers = []Transfer{Copy}
+			p.Commit[0].OnSkip = KeepOnSkip
+		}, "eval %t0 slot 0 borrows from arr, which does not own what it reads"},
+		{"ReadBorrowedWhole", func(p *AssignPlan) {
+			evalAt(p, 0).Expr, evalAt(p, 0).Checked = read("arr", 0), true
+			evalAt(p, 0).Slots[0] = borrowedSlot(testType("I64"), "arr")
+			p.Commit[0].Transfers = []Transfer{Copy}
+			p.Commit[0].OnSkip = KeepOnSkip
+		}, "eval %t0 slot 0 has whole true for its borrow from arr, and only a read of the name itself is whole"},
+		{"NameBorrowedInPart", func(p *AssignPlan) {
+			evalAt(p, 0).Slots[0] = elementSlot(testType("I64"), "b")
+			p.Commit[0].Transfers = []Transfer{Copy}
+		}, "eval %t0 slot 0 has whole false for its borrow from b, and only a read of the name itself is whole"},
 		{"UnknownOwnership", func(p *AssignPlan) { evalAt(p, 0).Slots[0].Ownership = 9 }, "unknown ownership"},
 		{"MissingMapping", func(p *AssignPlan) { p.Commit = p.Commit[:1] }, "1 mappings for 2 outcome slots"},
 		{"UnnamedLocal", func(p *AssignPlan) { p.Commit[0].Target.Name = "" }, "binding target has no name"},
@@ -1315,6 +1356,7 @@ func TestValidateRejects(t *testing.T) {
 		{"OwnedNotMoved", func(p *AssignPlan) { evalAt(p, 0).Slots[0].Ownership = Owned }, "uses transfer store; ownership requires move"},
 		{"BorrowedNotCopied", func(p *AssignPlan) { evalAt(p, 0).Slots[0] = borrowedSlot(testType("I64"), "b") }, "uses transfer store; ownership requires copy"},
 		{"MovedBorrowOfSurvivingOwner", func(p *AssignPlan) {
+			evalAt(p, 0).Expr = ident("z")
 			evalAt(p, 0).Slots[0] = borrowedSlot(testType("I64"), "z")
 			p.Commit[0].Transfers = []Transfer{Move}
 		}, "target a takes z's old value, but z is not replaced in this group"},
@@ -1338,6 +1380,7 @@ func TestValidateRejects(t *testing.T) {
 			p.Commit[1].Outcome.Outcome = 5
 		}, "commit references unknown outcome %t5"},
 		{"OwnerTakenTwice", func(p *AssignPlan) {
+			evalAt(p, 1).Expr = ident("b")
 			evalAt(p, 0).Slots[0] = borrowedSlot(testType("I64"), "b")
 			evalAt(p, 1).Slots[0] = borrowedSlot(testType("I64"), "b")
 			p.Commit[0].Transfers = []Transfer{Move}
@@ -1364,6 +1407,7 @@ func TestValidateRejects(t *testing.T) {
 		}, "a's old value dropped twice"},
 		{"DropOfMappedOutcome", func(p *AssignPlan) { p.Discarded = []OutcomeRef{{Outcome: 0}} }, "not a discarded owned outcome"},
 		{"DropOfDiscardedBorrow", func(p *AssignPlan) {
+			evalAt(p, 0).Expr = ident("z")
 			evalAt(p, 0).Slots[0] = borrowedSlot(testType("I64"), "z")
 			p.Commit[0].Target = Target{Kind: DiscardTarget}
 			p.Discarded = []OutcomeRef{{Outcome: 0}}
@@ -1404,8 +1448,7 @@ func TestValidateRejects(t *testing.T) {
 			p.Commit[1].OnSkip = KeepOnSkip
 		}, "target a takes b's old value, but one of the two mappings may skip without the other"},
 		{"MovedBorrowThatMaySkip", func(p *AssignPlan) {
-			evalAt(p, 0).Expr, evalAt(p, 0).Checked = read("arr", 0), true
-			evalAt(p, 0).Slots[0] = borrowedSlot(testType("I64"), "b")
+			p.Execute[0] = &Check{Result: 0, Expr: greater(ident("b"), intLit(5)), Slots: []Slot{borrowedSlot(testType("I64"), "b")}}
 			p.Commit[0].Transfers = []Transfer{Move}
 			p.Commit[0].OnSkip = KeepOnSkip
 			p.Commit[1].Target.HoldsHeap = true
@@ -2216,6 +2259,7 @@ func TestValidatePrint(t *testing.T) {
 		{"ExtraOutcome", func(p *PrintPlan) { p.Args = append(p.Args, PrintArg{Outcome: 2}) }, "print takes 3 of 2 outcomes"},
 		{"MaySkip", func(p *PrintPlan) {
 			p.Evals[0].Expr, p.Evals[0].Checked = read("arr", 0), true
+			p.Evals[0].Slots[0] = elementSlot(testType("Str"), "arr")
 		}, "print takes %t0, which may fail"},
 		{"SlotWithNoValue", func(p *PrintPlan) { p.Evals[0].Slots[0].Type = NoValue{} }, "eval %t0 slot 0 has no value, and only a first or a last that is only tested has none"},
 	}
@@ -2623,12 +2667,12 @@ func TestRenderEscapesControls(t *testing.T) {
 // operand is not its owner's name names the owner.
 func TestRenderMultiSlotOwnershipPositions(t *testing.T) {
 	str := testType("Str")
-	first := renderDiscardedPair(t, []Slot{unmanagedSlot(str), borrowedSlot(str, "x")})
-	second := renderDiscardedPair(t, []Slot{borrowedSlot(str, "x"), unmanagedSlot(str)})
-	if !strings.Contains(first, "eval Str, borrowed(x) Str pair\n") {
+	first := renderDiscardedPair(t, []Slot{unmanagedSlot(str), elementSlot(str, "x")})
+	second := renderDiscardedPair(t, []Slot{elementSlot(str, "x"), unmanagedSlot(str)})
+	if !strings.Contains(first, "eval Str, borrowed(x) Str x.pair\n") {
 		t.Fatalf("first layout lost its positions:\n%s", first)
 	}
-	if !strings.Contains(second, "eval borrowed(x) Str, Str pair\n") {
+	if !strings.Contains(second, "eval borrowed(x) Str, Str x.pair\n") {
 		t.Fatalf("second layout lost its positions:\n%s", second)
 	}
 	if first == second {
@@ -2636,13 +2680,13 @@ func TestRenderMultiSlotOwnershipPositions(t *testing.T) {
 	}
 }
 
-// renderDiscardedPair renders `_, _ = pair` with the given two-slot ownership
+// renderDiscardedPair renders `_, _ = x.pair` with the given two-slot ownership
 // layout in the expanded view.
 func renderDiscardedPair(t *testing.T, slots []Slot) string {
 	t.Helper()
 	p := &AssignPlan{
-		Head:    Head{Label: "assign _, _", Source: "_, _ = pair"},
-		Execute: []Node{&Eval{Result: 0, Expr: ident("pair"), Slots: slots}},
+		Head:    Head{Label: "assign _, _", Source: "_, _ = x.pair"},
+		Execute: []Node{&Eval{Result: 0, Expr: &ast.DotExpression{Left: ident("x"), Field: "pair"}, Slots: slots}},
 		Commit: []Mapping{
 			{Target: Target{Kind: DiscardTarget}, Outcome: OutcomeRef{Outcome: 0, Slot: 0}},
 			{Target: Target{Kind: DiscardTarget}, Outcome: OutcomeRef{Outcome: 0, Slot: 1}},
@@ -2999,6 +3043,9 @@ func TestValidateSelectionsRejects(t *testing.T) {
 			ev0, ev1 := p.Execute[0].(*Eval), p.Execute[1].(*Eval)
 			ev0.Expr, ev1.Expr = ev1.Expr, ev0.Expr
 		}, "eval %t2 binds %t0 to a[i], where eval %t0 evaluates b[j]"},
+		{"BorrowThroughOwnedRow", mixedNestedReadsPlan, func(p *AssignPlan) {
+			evalAt(p, 3).Slots = []Slot{elementSlot(str, "mat")}
+		}, "eval %t3 borrows from mat through %t1, which is not borrowed"},
 		{"NestedReadBoundToInnerInCheck", nestedReadCheckPlan, func(p *AssignPlan) {
 			// Points the check at inner b[i] (%t0) instead of outer a[b[i]] (%t1)
 			// by dropping outer's selection and swapping them.
@@ -3057,8 +3104,15 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},
 		{"CheckBareLeftOwnerMismatch", firstCheckPlan, func(p *AssignPlan) {
 			side := firstAt(p, 0).Sides[0]
-			side[0].(*Eval).Slots = []Slot{borrowedSlot(str, "sarr")}
-			side[1].(*Check).Slots = []Slot{borrowedSlot(str, "other")}
+			side[0].(*Eval).Slots = []Slot{elementSlot(str, "sarr")}
+			side[1].(*Check).Slots = []Slot{elementSlot(str, "other")}
+			p.Commit[0].Transfers = []Transfer{Copy, Copy}
+			p.Skipped = nil
+		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},
+		{"CheckBareLeftWholeMismatch", firstCheckPlan, func(p *AssignPlan) {
+			side := firstAt(p, 0).Sides[0]
+			side[0].(*Eval).Slots = []Slot{elementSlot(str, "sarr")}
+			side[1].(*Check).Slots = []Slot{borrowedSlot(str, "sarr")}
 			p.Commit[0].Transfers = []Transfer{Copy, Copy}
 			p.Skipped = nil
 		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},

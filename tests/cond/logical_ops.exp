@@ -228,6 +228,12 @@ CheckedConcatInit: init!
 CheckedConcatOob: s1
 CheckedConcatFail: s2
 CheckedConcatPass: b!
+BorrowedCheckInit: init!
+BorrowedCheckOob: fb!
+BorrowedCheckFail: fb!
+BorrowedCheckPass: b fb!
+RepeatedStrLeft: b t0!
+RepeatedStrFallback: c b b
 TwoReadInit: t0!
 TwoReadLeftOob: s1
 TwoReadRightOob: s2

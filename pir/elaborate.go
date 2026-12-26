@@ -88,13 +88,14 @@ func compareRefs(a, b OutcomeRef) int {
 }
 
 // bindingTransfer picks how a binding acquires its outcome; takeable holds
-// the owners whose old value a borrow may take.
+// the owners whose old value a borrow may take. A borrow of a part copies,
+// since its owner's old value is the whole.
 func bindingTransfer(slot Slot, target Target, takeable, taken map[string]bool) Transfer {
 	switch slot.Ownership {
 	case Owned:
 		return Move
 	case Borrowed:
-		if takeable[slot.Owner] && !taken[slot.Owner] {
+		if slot.Whole && takeable[slot.Owner] && !taken[slot.Owner] {
 			taken[slot.Owner] = true
 			return Move
 		}
