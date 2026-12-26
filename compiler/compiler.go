@@ -17,7 +17,7 @@ type Symbol struct {
 	Val      llvm.Value
 	Type     Type
 	FuncArg  bool // Symbol originates from function input/output argument context.
-	Borrowed bool // Value/storage is borrowed from another owner (scope cleanup must skip).
+	Borrowed bool // Cleanup must skip this value: another owner has it, or it was already freed.
 	ReadOnly bool // Input parameter (cannot be written to).
 }
 
