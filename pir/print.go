@@ -201,8 +201,7 @@ func writeEval(b *strings.Builder, indent string, ev *Eval, by resolver, expande
 // operation's word, each slot's type, the operand, and, where the operand
 // is a checked access, what resolves a failed one.
 func outcomeLine(id OutcomeID, word string, slots []Slot, expr ast.Expression, checked bool, by resolver, expanded bool) string {
-	operand := renderPayload(expr)
-	line := fmt.Sprintf("%%t%d = %s %s %s", id, word, slotsString(slots, operand, expanded), operand)
+	line := fmt.Sprintf("%%t%d = %s %s %s", id, word, slotsString(slots, expanded), renderPayload(expr))
 	if checked {
 		line += fmt.Sprintf(" [on-oob=%s]", by)
 	}
@@ -385,29 +384,26 @@ func checkRenderable(expr ast.Expression) {
 // slotsString lists each slot's type. The expanded view puts a slot's
 // ownership before its type, so the word sits beside the slot it describes;
 // an unmanaged slot carries no obligation and prints its type alone.
-func slotsString(slots []Slot, operand string, expanded bool) string {
+func slotsString(slots []Slot, expanded bool) string {
 	parts := make([]string, len(slots))
 	for i, slot := range slots {
 		parts[i] = slot.Type.String()
 		if expanded {
-			parts[i] = ownershipWord(slot, operand) + parts[i]
+			parts[i] = ownershipWord(slot.Ownership) + parts[i]
 		}
 	}
 	return strings.Join(parts, ", ")
 }
 
 // ownershipWord spells a slot's ownership, a fact about the slot and no part
-// of its type. A borrow names its owner unless the operand already is that
-// name.
-func ownershipWord(slot Slot, operand string) string {
-	switch slot.Ownership {
+// of its type. A borrow's owner goes unsaid: it is always the binding that the
+// operand reads.
+func ownershipWord(ownership Ownership) string {
+	switch ownership {
 	case Owned:
 		return "owned "
 	case Borrowed:
-		if operand == slot.Owner {
-			return "borrowed "
-		}
-		return "borrowed(" + slot.Owner + ") "
+		return "borrowed "
 	}
 	return ""
 }

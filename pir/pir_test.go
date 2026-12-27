@@ -1831,7 +1831,7 @@ func TestRenderNestedFirst(t *testing.T) {
                 %t2 = check owned Str %t1 > "a"
                 drop %t2
             fallback
-                %t3 = check borrowed(t) Str t > "b"
+                %t3 = check borrowed Str t > "b"
         gate %t0
             %t4 = eval borrowed Str u
 
@@ -2669,10 +2669,10 @@ func TestRenderMultiSlotOwnershipPositions(t *testing.T) {
 	str := testType("Str")
 	first := renderDiscardedPair(t, []Slot{unmanagedSlot(str), elementSlot(str, "x")})
 	second := renderDiscardedPair(t, []Slot{elementSlot(str, "x"), unmanagedSlot(str)})
-	if !strings.Contains(first, "eval Str, borrowed(x) Str x.pair\n") {
+	if !strings.Contains(first, "eval Str, borrowed Str x.pair\n") {
 		t.Fatalf("first layout lost its positions:\n%s", first)
 	}
-	if !strings.Contains(second, "eval borrowed(x) Str, Str x.pair\n") {
+	if !strings.Contains(second, "eval borrowed Str, Str x.pair\n") {
 		t.Fatalf("second layout lost its positions:\n%s", second)
 	}
 	if first == second {
@@ -3102,20 +3102,16 @@ func TestValidateSelectionsRejects(t *testing.T) {
 			p.Commit[0].Transfers = []Transfer{Copy, Copy}
 			p.Skipped = nil
 		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},
-		{"CheckBareLeftOwnerMismatch", firstCheckPlan, func(p *AssignPlan) {
-			side := firstAt(p, 0).Sides[0]
-			side[0].(*Eval).Slots = []Slot{elementSlot(str, "sarr")}
-			side[1].(*Check).Slots = []Slot{elementSlot(str, "other")}
-			p.Commit[0].Transfers = []Transfer{Copy, Copy}
-			p.Skipped = nil
-		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},
+		{"CheckBareLeftOwnerMismatch", firstGatePlan, func(p *AssignPlan) {
+			firstAt(p, 0).Sides[1][0].(*Check).Slots[0].Owner = "other"
+		}, "check %t3 slot 0 borrows from other, which does not own what it reads"},
 		{"CheckBareLeftWholeMismatch", firstCheckPlan, func(p *AssignPlan) {
 			side := firstAt(p, 0).Sides[0]
 			side[0].(*Eval).Slots = []Slot{elementSlot(str, "sarr")}
 			side[1].(*Check).Slots = []Slot{borrowedSlot(str, "sarr")}
 			p.Commit[0].Transfers = []Transfer{Copy, Copy}
 			p.Skipped = nil
-		}, "check %t2 takes %t1 as its left operand with mismatched ownership"},
+		}, "check %t2 slot 0 has whole true for its borrow from sarr, and only a read of the name itself is whole"},
 		{"CheckRepeatsOwnedReadAcrossSlots", twoReadCheckFallbackPlan, func(p *AssignPlan) {
 			side := firstAt(p, 0).Sides[0]
 			ch := side[2].(*Check)

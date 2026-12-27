@@ -496,7 +496,7 @@ strictly non-owning. Expanded PIR prints both annotations.
 
 **Element, row and column reads borrow.** A read of a string element, a
 matrix row or a table column borrows from the binding that owns it, printed
-`borrowed(sarr)`, as a read of a binding borrows from it: a comparison or an
+`borrowed`, as a read of a binding borrows from it: a comparison or an
 operator reads the value in place, and only a consumer that stores it copies
 it. A row is read through a view, an array header on the stack that points
 at the row's cells in the matrix's buffer, so `mat[i][j]` borrows its row
@@ -746,10 +746,9 @@ its type — the word `owned` or `borrowed`, and nothing for an unmanaged slot,
 which carries no obligation: `%t0 = eval I64, owned Str Pair(x)`,
 `%t0 = eval borrowed Str h`. The word is a fact about the slot and no part
 of its type. A `first` line carries none: the selection has no slot of its
-own, and each side's eval carries its own. A borrow's owner is its operand
-when that is the owner's bare
-name; any other borrow names its owner, `borrowed(h)`. The expanded view
-also appends a mapping's
+own, and each side's eval carries its own. A borrow's owner is always the
+binding its operand reads, directly or through an earlier outcome, so the word
+leaves it out (decided 2026-12-26). The expanded view also appends a mapping's
 derived transfer — `[move]`; `[copy]` when the target gets its own owned
 copy, of a borrowed outcome or of an unmanaged value entering a heap-typed
 binding; `[move]` on a borrowed outcome means the target takes the
@@ -863,7 +862,7 @@ assign s
     execute
         %t0 =
             first Str
-                %t1 = eval borrowed(sarr) Str sarr[i] [on-oob=fallback]
+                %t1 = eval borrowed Str sarr[i] [on-oob=fallback]
                 %t2 = check owned Str (%t1 ⊕ "!") > "a"
                 drop %t2 [on-fallback]
             fallback
@@ -2884,7 +2883,7 @@ with leak checks, by `cond/logical_ops`' `ChecksFirstAndLast` to
 
 **Tenth slice landed — element, row and column reads borrow.** A read of a
 string element, a matrix row or a table column borrows from the binding that
-owns it (§8). Its eval prints `borrowed(sarr)`, as a check that takes it as
+owns it (§8). Its eval prints `borrowed`, as a check that takes it as
 its bare left operand does, a commit copies it and nothing releases it, so
 `s = (sarr[i] > "a") || h` allocates only the copy into `s`, on whichever
 path supplies it:
@@ -2897,8 +2896,8 @@ assign s
     execute
         %t0 =
             first Str
-                %t1 = eval borrowed(sarr) Str sarr[i] [on-oob=fallback]
-                %t2 = check borrowed(sarr) Str %t1 > "a"
+                %t1 = eval borrowed Str sarr[i] [on-oob=fallback]
+                %t2 = check borrowed Str %t1 > "a"
             fallback
                 %t3 = eval borrowed Str h
 
@@ -2913,11 +2912,11 @@ A slot marks a borrow of a binding's whole value `Whole`, and only such a
 borrow takes its owner's old value where the statement replaces the owner,
 so `a, b, s = b, a, a[0]` still moves both arrays, and copies `a[0]` out of
 the old `a`, which `b` holds by then. The validator holds a borrow to the
-binding that owns what its eval reads, whole exactly where the eval reads the
-name itself, and moves only whole borrows. An element of a temporary array,
-`(a ⊕ ["w"])[0]`, stays an owned copy that its node releases where nothing
-takes it. The lowering reads a borrowed element or row in place, only where
-the read is in bounds.
+binding that owns what its eval, or its check's left operand, reads, whole
+exactly where that is the name itself, and moves only whole borrows. An element
+of a temporary array, `(a ⊕ ["w"])[0]`, stays an owned copy that its node
+releases where nothing takes it. The lowering reads a borrowed element or row
+in place, only where the read is in bounds.
 
 A row is read through a view: a header on the stack that points at the row's
 cells in the matrix's buffer and owns nothing. A cell then borrows from the
@@ -2930,8 +2929,8 @@ assign cell
         cell = mat[i][j]
 
     execute
-        %t0 = eval borrowed(mat) [Str] mat[i] [on-oob=skip]
-        %t1 = eval borrowed(mat) Str %t0[j] [on-oob=skip]
+        %t0 = eval borrowed [Str] mat[i] [on-oob=skip]
+        %t1 = eval borrowed Str %t0[j] [on-oob=skip]
 
     commit
         cell = %t1 [copy] [on-skip=keep]
@@ -2998,12 +2997,13 @@ in place of `sarr[0]` they already ran this way.
 Over the fixtures, the 4687 statements that planned on master still plan,
 and so do three that repeat an element (two in `logical_ops`'
 `RepeatedStrLeft` and one in its `RepeatedStrFallback`). Those three print
-the same, since the functions they call don't print. The 84
-plans that differ change only where a read now borrows: 102 read evals (81 of
-string elements, 18 of rows and 3 of columns), and 9 checks that take a read
-bare, print `borrowed(...)` for `owned`; the 70 drops of those values go; and
-43 mappings copy where they moved the read's copy. The 52 scripts that read
-an array, and the `primes` benchmark, load where they called the runtime.
+the same, since the functions they call don't print. Of the 89 plans that
+differ, five change only in that a check of a name prints `borrowed` for
+`borrowed(h)`. The other 84 change only where a read now borrows: 102 read
+evals (81 of string elements, 18 of rows and 3 of columns), and 9 checks that
+take a read bare, print `borrowed` for `owned`; the 70 drops of those values
+go; and 43 mappings copy where they moved the read's copy. The 52 scripts that
+read an array, and the `primes` benchmark, load where they called the runtime.
 Sixteen of the scripts differ in more than that: a read borrows where it
 copied, a commit copies where it moved the copy, the copy's release goes,
 `logical_ops` lowers the three newly planned statements, and legacy lowering
@@ -3022,8 +3022,9 @@ and `TestRankTwoArrayRangeCallUsesOneIndirectVariant`; on hand-built plans by
 `pir`'s `TestElaborateCopiesElementOfReplacedArray`, `TestValidateRejects`
 (`ReadBorrowedFromAnotherOwner`, `ReadOfTemporaryBorrowed`,
 `ReadBorrowedWhole`, `NameBorrowedInPart`) and
-`TestValidateSelectionsRejects` (`CheckBareLeftWholeMismatch`,
-`BorrowThroughOwnedRow`); and at run time, with leak checks, by
+`TestValidateSelectionsRejects` (`CheckBareLeftOwnerMismatch`,
+`CheckBareLeftWholeMismatch`, `BorrowThroughOwnedRow`); and at run time, with
+leak checks, by
 `cond/logical_ops`' `BorrowedCheck` blocks, `RepeatedStrLeft` and
 `RepeatedStrFallback` (each gives two slots their own copy of one element),
 `mem/mem_str`'s replaced array and ranged comparisons (`RangeCondElement`,

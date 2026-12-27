@@ -573,7 +573,7 @@ s, b`)
     execute
         %t0 = eval borrowed [Str] b
         %t1 = eval borrowed [Str] a
-        %t2 = eval borrowed(a) Str a[0] [on-oob=skip]
+        %t2 = eval borrowed Str a[0] [on-oob=skip]
 
     commit
         a = %t0 [move]
@@ -839,7 +839,7 @@ n, a, s2.age, col, t2`)
         col = scores.Score
 
     execute
-        %t0 = eval borrowed(scores) [I64] scores.Score
+        %t0 = eval borrowed [I64] scores.Score
 
     commit
         col = %t0 [copy]
@@ -956,7 +956,7 @@ col, direct, taken, headerOnly`)
         col = taken.Value
 
     execute
-        %t0 = eval borrowed(taken) [I64] taken.Value
+        %t0 = eval borrowed [I64] taken.Value
 
     commit
         col = %t0 [copy]
@@ -1297,7 +1297,7 @@ x, fresh, t, u, hc, bc`)
         bc = t > "abc" 1
 
     execute
-        %t0 = check borrowed(t) Str t > "abc"
+        %t0 = check borrowed Str t > "abc"
         gate %t0
             %t1 = eval I64 1
 
@@ -1752,7 +1752,7 @@ keep, fresh, s, h1, h2, r`)
         s = s ⊕ sarr[9]
 
     execute
-        %t0 = eval borrowed(sarr) Str sarr[9] [on-oob=skip]
+        %t0 = eval borrowed Str sarr[9] [on-oob=skip]
         %t1 = eval owned Str s ⊕ %t0
 
     commit
@@ -1768,7 +1768,7 @@ keep, fresh, s, h1, h2, r`)
         _ = sarr[1]
 
     execute
-        %t0 = eval borrowed(sarr) Str sarr[1] [on-oob=skip]
+        %t0 = eval borrowed Str sarr[1] [on-oob=skip]
 
     commit
         _ = %t0
@@ -1797,7 +1797,7 @@ keep, fresh, s, h1, h2, r`)
 
     execute
         %t0 = eval borrowed Str h2
-        %t1 = eval borrowed(sarr) Str sarr[9] [on-oob=skip]
+        %t1 = eval borrowed Str sarr[9] [on-oob=skip]
 
     commit
         h1 = %t0 [copy]
@@ -1880,7 +1880,7 @@ a, s, c, g, p, q, r, w`)
     execute
         %t0 =
             first Str
-                %t1 = eval borrowed(sarr) Str sarr[9] [on-oob=fallback]
+                %t1 = eval borrowed Str sarr[9] [on-oob=fallback]
             fallback
                 %t2 = eval borrowed Str h
 
@@ -1931,7 +1931,7 @@ a, s, c, g, p, q, r, w`)
     execute
         %t0 =
             first Str
-                %t1 = eval borrowed(sarr) Str sarr[9] [on-oob=fallback]
+                %t1 = eval borrowed Str sarr[9] [on-oob=fallback]
             fallback
                 %t2 = eval owned Str h ⊕ "?"
 
@@ -2144,8 +2144,8 @@ s, t, h, g`)
     execute
         %t0 =
             first Str
-                %t1 = eval borrowed(sarr) Str sarr[9] [on-oob=fallback]
-                %t2 = check borrowed(sarr) Str %t1 > "a"
+                %t1 = eval borrowed Str sarr[9] [on-oob=fallback]
+                %t2 = check borrowed Str %t1 > "a"
             fallback
                 %t3 = eval borrowed Str h
 
@@ -2206,12 +2206,12 @@ s, t, h, g`)
                 last Str
                     %t1 = check I64 a > 0
                 next
-                    %t2 = eval borrowed(sarr) Str sarr[9] [on-oob=fallback]
+                    %t2 = eval borrowed Str sarr[9] [on-oob=fallback]
             fallback
                 last Str
                     %t3 = check I64 b > 0
                 next
-                    %t4 = eval borrowed(sarr) Str sarr[1] [on-oob=skip]
+                    %t4 = eval borrowed Str sarr[1] [on-oob=skip]
 
     commit
         g = %t0 [copy] [on-skip=zero]
@@ -2338,8 +2338,8 @@ x, v, t, u, y`)
     execute
         %t0 =
             first
-                %t1 = eval borrowed(sarr) Str sarr[9] [on-oob=fallback]
-                %t2 = check borrowed(sarr) Str %t1 > "a"
+                %t1 = eval borrowed Str sarr[9] [on-oob=fallback]
+                %t2 = check borrowed Str %t1 > "a"
             fallback
                 %t3 = check owned Str MkStr(b) > "a"
                 drop %t3
@@ -2361,11 +2361,11 @@ x, v, t, u, y`)
                 %t1 = check I64 n > 0
             next
                 first Str
-                    %t2 = eval borrowed(sarr) Str sarr[9] [on-oob=fallback]
-                    %t3 = check borrowed(sarr) Str %t2 > "a"
+                    %t2 = eval borrowed Str sarr[9] [on-oob=fallback]
+                    %t3 = check borrowed Str %t2 > "a"
                 fallback
-                    %t4 = eval borrowed(sarr) Str sarr[1] [on-oob=skip]
-                    %t5 = check borrowed(sarr) Str %t4 > "zz"
+                    %t4 = eval borrowed Str sarr[1] [on-oob=skip]
+                    %t5 = check borrowed Str %t4 > "zz"
 
     commit
         t = %t0 [copy] [on-skip=keep]
@@ -2387,11 +2387,11 @@ x, v, t, u, y`)
                     %t1 = check I64 n > 0
                 next
                     first Str
-                        %t2 = eval borrowed(sarr) Str sarr[9] [on-oob=fallback]
-                        %t3 = check borrowed(sarr) Str %t2 > "a"
+                        %t2 = eval borrowed Str sarr[9] [on-oob=fallback]
+                        %t3 = check borrowed Str %t2 > "a"
                     fallback
-                        %t4 = eval borrowed(sarr) Str sarr[8] [on-oob=fallback]
-                        %t5 = check borrowed(sarr) Str %t4 > "b"
+                        %t4 = eval borrowed Str sarr[8] [on-oob=fallback]
+                        %t5 = check borrowed Str %t4 > "b"
             fallback
                 %t6 = eval borrowed Str h
 
@@ -2407,7 +2407,7 @@ x, v, t, u, y`)
         %t0 =
             last I64
                 first
-                    %t1 = eval borrowed(sarr) Str sarr[9] [on-oob=fallback]
+                    %t1 = eval borrowed Str sarr[9] [on-oob=fallback]
                 fallback
                     %t2 = check owned Str MkStr(b) > "a"
                     drop %t2
@@ -2443,7 +2443,7 @@ s, c, v, w`)
         s = sarr[9] "new"
 
     execute
-        %t0 = eval borrowed(sarr) Str sarr[9] [on-oob=skip]
+        %t0 = eval borrowed Str sarr[9] [on-oob=skip]
         gate %t0
             %t1 = eval Str "new"
 
@@ -2460,7 +2460,7 @@ s, c, v, w`)
     execute
         %t0 =
             last
-                %t1 = eval borrowed(sarr) Str sarr[n] [on-oob=skip]
+                %t1 = eval borrowed Str sarr[n] [on-oob=skip]
             next
                 %t2 = check I64 n > 0
         gate %t0
@@ -2476,7 +2476,7 @@ s, c, v, w`)
     execute
         %t0 =
             last I64
-                %t1 = eval borrowed(sarr) Str sarr[n] [on-oob=skip]
+                %t1 = eval borrowed Str sarr[n] [on-oob=skip]
             next
                 %t2 = eval I64 7
 
@@ -2491,7 +2491,7 @@ s, c, v, w`)
         %t0 =
             last I64
                 first
-                    %t1 = eval borrowed(sarr) Str sarr[n] [on-oob=fallback]
+                    %t1 = eval borrowed Str sarr[n] [on-oob=fallback]
                 fallback
                     %t2 = check I64 n > 0
             next
@@ -3392,7 +3392,7 @@ x, s, v, r, mx, my, c, d, cell, p, q`)
     execute
         %t0 =
             first Str
-                %t1 = eval borrowed(sarr) Str sarr[i] [on-oob=fallback]
+                %t1 = eval borrowed Str sarr[i] [on-oob=fallback]
                 %t2 = check owned Str (%t1 ⊕ "!") > "a"
                 drop %t2 [on-fallback]
             fallback
@@ -3412,9 +3412,9 @@ x, s, v, r, mx, my, c, d, cell, p, q`)
     execute
         %t0 =
             first Str
-                %t1 = eval borrowed(sarr) Str sarr[i] [on-oob=fallback]
-                %t2 = eval borrowed(sarr) Str sarr[j] [on-oob=fallback]
-                %t3 = check borrowed(sarr) Str %t1 > %t2
+                %t1 = eval borrowed Str sarr[i] [on-oob=fallback]
+                %t2 = eval borrowed Str sarr[j] [on-oob=fallback]
+                %t3 = check borrowed Str %t1 > %t2
             fallback
                 %t4 = eval owned Str MkStr(m)
 
@@ -3458,7 +3458,7 @@ x, s, v, r, mx, my, c, d, cell, p, q`)
             last Str, Str
                 %t1 = check I64, I64 Pair(1, 2) > Pair(5, 0)
             next
-                %t2 = eval borrowed(sarr) Str sarr[i] [on-oob=skip]
+                %t2 = eval borrowed Str sarr[i] [on-oob=skip]
                 %t3 = check owned Str, owned Str PairStr(3, 1) > %t2
                 drop %t3#0 [on-skip]
                 drop %t3#1 [on-skip]
@@ -3515,8 +3515,8 @@ x, s, v, r, mx, my, c, d, cell, p, q`)
         cell = mat[i][j]
 
     execute
-        %t0 = eval borrowed(mat) [Str] mat[i] [on-oob=skip]
-        %t1 = eval borrowed(mat) Str %t0[j] [on-oob=skip]
+        %t0 = eval borrowed [Str] mat[i] [on-oob=skip]
+        %t1 = eval borrowed Str %t0[j] [on-oob=skip]
 
     commit
         cell = %t1 [copy] [on-skip=keep]
@@ -3620,8 +3620,8 @@ s, h`)
     execute
         %t0 =
             first Str
-                %t1 = eval borrowed(sarr) Str sarr[i] [on-oob=fallback]
-                %t2 = check borrowed(sarr) Str %t1 > "a"
+                %t1 = eval borrowed Str sarr[i] [on-oob=fallback]
+                %t2 = check borrowed Str %t1 > "a"
             fallback
                 %t3 = eval borrowed Str h
 
