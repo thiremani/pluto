@@ -346,7 +346,7 @@ func (c *Compiler) commitStageTempOutputs(commit []OutputSlot, stage []OutputSlo
 	for i := range stage {
 		stageSym, _ := Get(c.Scopes, stage[i].temp.Value)
 		stagedValue := c.derefIfPointer(stageSym, stage[i].temp.Value+"_stage_final")
-		c.commitSlotValue(commit[i].temp, stagedValue, false)
+		c.commitSlotValue(commit[i].temp, stagedValue)
 	}
 }
 
@@ -495,6 +495,15 @@ func slotAt[T any](slots []T, i int) T {
 		return slots[0]
 	}
 	return slots[i]
+}
+
+// readsLast reports whether slot i is the last of n to read its operand, so it
+// may keep or free one that slots share.
+func readsLast(syms []*Symbol, i, n int) bool {
+	if len(syms) == 1 {
+		return i == n-1
+	}
+	return !slices.Contains(syms[i+1:], syms[i])
 }
 
 // slotCondAt picks slot i's condition from an operand's conditions; a
@@ -666,69 +675,54 @@ func (c *Compiler) extractComparisonSlots(infix *ast.InfixExpression, info *Expr
 	}
 	c.popBoundsGuard()
 
-	// A single-slot side repeats to every slot. The left is consumed or
-	// retained slot by slot, so a repeated temporary gets a copy for each slot
-	// after the first; the right is only compared, and is released once below.
-	n := len(info.OutTypes)
-	ownLeft := len(left)
-	left = c.repeatSlots(infix.Left, left, n)
+	if _, isIdent := infix.Left.(*ast.Identifier); isIdent {
+		// The value still belongs to the named binding, so a later assignment
+		// must copy rather than transfer it. Borrow a copy of the symbol: this
+		// may be the scope's own, and marking that would leave the variable
+		// borrowed for life, so cleanup would never free it.
+		left[0] = GetCopy(left[0])
+		left[0].Borrowed = true
+	}
 
+	// A single-slot side repeats to every slot.
+	n := len(info.OutTypes)
 	conds := make([]llvm.Value, n)
 	lhsSyms := make([]*Symbol, n)
 	for i := range n {
 		operandCond := c.andConds(slotCondAt(checks, i), boundsOK, fmt.Sprintf("operand_bounds_%d", i))
+		lhs := slotAt(left, i)
 		switch info.CompareModes[i] {
 		case CondArray:
-			// compileArrayMask handles deref internally. The mask copies the
-			// elements it keeps, so an owned left operand (call result, literal,
-			// inner mask) is consumed here — but a named variable's loaded value
-			// is the variable's live payload and must survive.
-			lhsSyms[i] = c.compileArrayMask(infix.Operator, left[i], slotAt(right, i), info.OutTypes[i])
-			if _, isIdent := infix.Left.(*ast.Identifier); !isIdent {
-				c.freeSymbolValue(left[i], "")
-				left[i].Borrowed = true
-			}
+			// compileArrayMask handles deref internally.
+			lhsSyms[i] = c.compileArrayMask(infix.Operator, lhs, slotAt(right, i), info.OutTypes[i])
 			conds[i] = operandCond
 		default:
-			lSym, cmpVal := c.compareScalars(infix.Operator, left[i], slotAt(right, i))
+			lSym, cmpVal := c.compareScalars(infix.Operator, lhs, slotAt(right, i))
 			conds[i] = c.andConds(operandCond, cmpVal, fmt.Sprintf("slot_cond_%d", i))
 			lhsSyms[i] = lSym
-			if _, isIdent := infix.Left.(*ast.Identifier); isIdent {
-				// The retained value still belongs to the named binding, so a
-				// later assignment must copy rather than transfer that payload.
-				// Borrow a copy: compareScalars returns the scope's own *Symbol
-				// for a non-pointer binding, and marking that would leave the
-				// variable borrowed for life, so cleanup would never free it.
-				lhsSyms[i] = GetCopy(lSym)
-				lhsSyms[i].Borrowed = true
-			}
+		}
+	}
+
+	// A scalar slot retains its left value, but a mask holds copies. So a left
+	// value that no slot retains is done with: free it here, and mark it so that
+	// later cleanups skip it.
+	for _, lhs := range left {
+		if !slices.Contains(lhsSyms, lhs) {
+			c.freeTemporarySymbol(lhs, "")
+			lhs.Borrowed = true
 		}
 	}
 
 	frame := c.requireCondLHSFrame()
 	frame[key(c.FuncNameMangled, infix)] = lhsSyms
 
-	// Track the left operand's payloads with the same symbols the frame
-	// retains (the deref'd LHS; the mask's already-released source for array
-	// slots), so a consumer free that marks the frame entry borrowed also
-	// neutralizes this temp. Skip a chained inner comparison (a > b < c): its
-	// value came from substituting that already-retained comparison, so it is
-	// the SAME symbol already tracked — re-tracking would free it twice. The
-	// copies a repeat made of it are this comparison's own.
-	first := 0
-	if _, chained := frame[key(c.FuncNameMangled, infix.Left)]; chained {
-		first = ownLeft
-	}
-	if first < n {
-		trackSyms := make([]*Symbol, 0, n-first)
-		for i := first; i < n; i++ {
-			sym := lhsSyms[i]
-			if info.IsMask(i) {
-				sym = left[i]
-			}
-			trackSyms = append(trackSyms, sym)
-		}
-		temps = append(temps, condTemp{expr: infix.Left, syms: trackSyms})
+	// Track the left operand with the same symbols the frame retains, so a
+	// consumer free that marks the frame entry borrowed also neutralizes this
+	// temp. Skip a chained inner comparison (a > b < c): its value came from
+	// substituting that already-retained comparison, so it is the SAME symbol
+	// already tracked — re-tracking would free it twice.
+	if _, chained := frame[key(c.FuncNameMangled, infix.Left)]; !chained {
+		temps = append(temps, condTemp{expr: infix.Left, syms: left})
 	}
 
 	// Right is comparison-only; left is retained for condLHS substitution. A
@@ -1295,7 +1289,7 @@ func (c *Compiler) finishStatementArrayCollectors(collectors []*statementArrayCo
 
 	c.withCondBranch(didAdmit, "collector_write", func() {
 		for i, collector := range collectors {
-			c.commitSlotValue(collector.destination, results[i], false)
+			c.commitSlotValue(collector.destination, results[i])
 		}
 	}, func() {
 		// Every accumulator owns a runtime vector even when it collected no
@@ -1528,9 +1522,16 @@ func (c *Compiler) compilePerSlotAssign(expr ast.Expression, info *ExprInfo, slo
 		conds, temps := c.prepareSpine(expr, nil, nil)
 		reps := c.prepareRepeatedOperands(expr, len(info.OutTypes), nil)
 		repeated := repeatedByOperator(reps)
-		for i, outType := range info.OutTypes {
-			c.commitSpineSlot(expr, i, slotCondAt(conds, i), slots[i].temp, outType, repeated)
+
+		outputs := make([]*Symbol, len(slots))
+		for i, slot := range slots {
+			outputs[i], _ = Get(c.Scopes, slot.temp.Value)
 		}
+		old := c.loadOutputValues(outputs, "old_slot")
+		for i, outType := range info.OutTypes {
+			c.storeSpineSlot(expr, i, slotCondAt(conds, i), outputs[i], outType, repeated)
+		}
+		c.freeReplacedOutputs(outputs, old)
 
 		// Masks not moved into a slot (freed by a slot's else arm, or consumed
 		// by arithmetic) are swept here; moved ones were marked at store.
@@ -1660,9 +1661,11 @@ func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Va
 	before := c.branchBorrowedMarks(temps)
 	c.builder.SetInsertPointAtEnd(ifBlock)
 	syms := c.compileExpression(expr, nil)
+	loaded := make([]*Symbol, len(info.OutTypes))
 	for i, outType := range info.OutTypes {
 		coerced := c.coerceSymbolForType(syms[i], outType, fmt.Sprintf("spine_leaf_val_%d", i))
 		c.createStore(coerced.Val, slots[i], coerced.Type)
+		loaded[i] = &Symbol{Type: outType, Borrowed: coerced.Borrowed}
 	}
 	afterTrue := c.branchBorrowedMarks(temps)
 	c.builder.CreateBr(contBlock)
@@ -1684,9 +1687,8 @@ func (c *Compiler) prepareSpineLeaf(leaf spineLeaf, temps []condTemp) ([]llvm.Va
 	}
 	c.popBoundsGuard()
 
-	loaded := make([]*Symbol, len(info.OutTypes))
 	for i, outType := range info.OutTypes {
-		loaded[i] = &Symbol{Val: c.createLoad(slots[i], outType, fmt.Sprintf("spine_leaf_%d", i)), Type: outType}
+		loaded[i].Val = c.createLoad(slots[i], outType, fmt.Sprintf("spine_leaf_%d", i))
 	}
 	frame[key(c.FuncNameMangled, expr)] = loaded
 	temps = append(temps, condTemp{expr: expr, syms: loaded})
@@ -1776,12 +1778,17 @@ func (c *Compiler) releaseRepeatedOperands(reps []repeatedOperand) {
 	}
 }
 
-// commitSpineSlot commits output slot i of a per-slot spine into its temp
-// slot, keeping the seeded prior value when the slot condition fails.
-func (c *Compiler) commitSpineSlot(expr ast.Expression, i int, cond llvm.Value, tempName *ast.Identifier, outType Type, repeated map[ast.Expression]repeatedOperand) {
+// storeSpineSlot stores output slot i of a per-slot spine into output, which
+// keeps its seeded prior value when the slot condition fails. A borrowed value
+// is copied first, since output must own what it holds.
+func (c *Compiler) storeSpineSlot(expr ast.Expression, i int, cond llvm.Value, output *Symbol, outType Type, repeated map[ast.Expression]repeatedOperand) {
 	c.withSlotCondBranch(expr, i, cond, "slot", func() {
 		val, owned := c.spineSlotValue(expr, i, outType, repeated)
-		c.commitSlotValue(tempName, val, !owned)
+		toStore := val
+		if !owned {
+			toStore = c.deepCopyIfNeeded(val)
+		}
+		c.storeSymbolToSlot(output, toStore, output.Type.(Ptr).Elem, "slot_store")
 		if owned {
 			// Ownership moved into the slot; mark the source so mask cleanup
 			// skips it (a fresh combine is simply discarded).
@@ -1978,22 +1985,17 @@ func (c *Compiler) withCondBranch(cond llvm.Value, name string, onTrue, onFalse 
 	c.builder.SetInsertPointAtEnd(contBlock)
 }
 
-// commitSlotValue stores value into the pre-seeded temp slot, freeing the slot's
-// previous value unless it is a borrowed view. copyValue deep-copies the value
-// first (for a borrowed scalar LHS that the temp must own); an array mask is
-// already owned and passes through. A static string is not copied here: under a
-// StrG-typed slot it lives forever (a heap copy there would never be freed),
-// and under an StrH-typed slot the store's coercion makes the owned copy.
-func (c *Compiler) commitSlotValue(tempIdent *ast.Identifier, value *Symbol, copyValue bool) {
+// commitSlotValue stores an owned value into the pre-seeded temp slot, freeing
+// the slot's previous value unless it is a borrowed view. A static string is not
+// copied here: under a StrG-typed slot it lives forever (a heap copy there would
+// never be freed), and under an StrH-typed slot the store's coercion makes the
+// owned copy.
+func (c *Compiler) commitSlotValue(tempIdent *ast.Identifier, value *Symbol) {
 	tempSym, _ := Get(c.Scopes, tempIdent.Value)
 	slotElem := tempSym.Type.(Ptr).Elem
 	oldValue := c.derefIfPointer(tempSym, tempIdent.Value+"_slot_old")
 
-	toStore := value
-	if copyValue {
-		toStore = c.deepCopyIfNeeded(value)
-	}
-	c.storeSymbolToSlot(tempSym, toStore, slotElem, tempIdent.Value+"_slot_store")
+	c.storeSymbolToSlot(tempSym, value, slotElem, tempIdent.Value+"_slot_store")
 
 	if c.skipBorrowedOldValueFree(oldValue) {
 		return

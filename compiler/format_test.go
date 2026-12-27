@@ -417,7 +417,7 @@ y = 3.2
 			input: `a = [1 2]
 "Value: -a%p"`,
 			expectOutput: "Value: %#llx",
-			expectIR:     "call ptr @arr_i64_data",
+			expectIR:     "%array_elements = load ptr",
 		},
 		{
 			name: "PointerOnRank2Array",
@@ -427,14 +427,14 @@ y = 3.2
 ]
 "Value: -grid%p"`,
 			expectOutput: "Value: %#llx",
-			expectIR:     "call ptr @arr_i64_data",
+			expectIR:     "%array_elements = load ptr",
 		},
 		{
 			name: "PointerOnEmptyArray",
 			input: `e = []0
 "Value: -e%p"`,
 			expectOutput: "Value: %#llx",
-			expectIR:     "@arr_i64_data",
+			expectIR:     "%array_elements = load ptr",
 		},
 		{
 			name:         "VarNotDefined",

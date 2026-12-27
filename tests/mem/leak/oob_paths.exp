@@ -1,5 +1,6 @@
 LeakCallStrOOB: abb
 LeakInfixStrOOB: abb
+LeakCompareStrOOB: 1
 keep seed
 LeakGuardedCallKeepsOld: static seed
 LeakArrayAccOOB: ["a" "bb" "" "" ""]

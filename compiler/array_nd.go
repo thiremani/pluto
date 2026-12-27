@@ -299,7 +299,7 @@ func (c *Compiler) appendStackedRow(acc *stackedArrayAccumulator, row *Symbol) {
 	}
 	c.flushFailedRows(acc)
 
-	length := c.ArrayLen(row, rowType.ElemType)
+	length := c.ArrayLen(row)
 	c.createLoop(c.rangeZeroToN(length), func(iter llvm.Value) {
 		value := c.ArrayGetBorrowed(row, rowType.ElemType, iter)
 		c.pushAccumCellValue(acc.array, &Symbol{Val: value, Type: rowType.ElemType}, false, acc.array.ElemType)
@@ -357,7 +357,7 @@ func (c *Compiler) arrayDataValue(value llvm.Value, arrayType Array) llvm.Value 
 func (c *Compiler) arrayDimensions(symbol *Symbol) []llvm.Value {
 	arrayType := symbol.Type.(Array)
 	if arrayType.Rank == 1 {
-		return []llvm.Value{c.ArrayLen(symbol, arrayType.ElemType)}
+		return []llvm.Value{c.ArrayLen(symbol)}
 	}
 
 	dimensions := make([]llvm.Value, arrayType.Rank)

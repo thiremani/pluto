@@ -306,7 +306,7 @@ func validateCheck(plan string, id int, ch *Check, direct []Node, compatible fun
 	}
 
 	node := fmt.Sprintf("check %%t%d", id)
-	if err := validateSlots(plan, node, ch.Slots); err != nil {
+	if err := validateSlots(plan, node, ch.Slots, TakenExpr(ch)); err != nil {
 		return err
 	}
 	if err := validateCheckSelectionRefs(plan, ch, direct, compatible); err != nil {
@@ -454,7 +454,7 @@ func validateTakenRead(plan string, ch *Check, ev *Eval, compatible func(target,
 		return fmt.Errorf("plan %s: check %%t%d repeats owned selection %%t%d across %d slots", plan, ch.Result, ev.Result, len(ch.Slots))
 	}
 	for s, slot := range ch.Slots {
-		if slot.Ownership != read.Ownership || slot.Owner != read.Owner {
+		if slot.Ownership != read.Ownership {
 			return fmt.Errorf("plan %s: check %%t%d takes %%t%d as its left operand with mismatched ownership", plan, ch.Result, ev.Result)
 		}
 		if !compatible(slot.Type, read.Type) {
@@ -884,9 +884,10 @@ func validateHead(h Head) error {
 }
 
 // validateEval checks an eval whose outcome is i, with direct, its direct
-// selection nodes: well-formed slots, valid checked-eval selections, Checked
-// matching whether Expr is itself a checked read, one slot for a checked read,
-// and no un-split checked accesses outside Selections.
+// selection nodes: well-formed slots, valid checked-eval selections, no part
+// of an owned row borrowed, Checked matching whether Expr is itself a checked
+// read, one slot for a checked read, and no un-split checked accesses outside
+// Selections.
 func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	if ev.Result != OutcomeID(i) {
 		return fmt.Errorf("plan %s: eval %d has result ID %d; IDs must be dense in execution order", plan, i, ev.Result)
@@ -896,13 +897,16 @@ func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	}
 
 	node := fmt.Sprintf("eval %%t%d", i)
-	if err := validateSlots(plan, node, ev.Slots); err != nil {
+	if err := validateSlots(plan, node, ev.Slots, ev.Expr); err != nil {
 		return err
 	}
 	if len(ev.Selections) != len(direct) {
 		return fmt.Errorf("plan %s: eval %%t%d has %d selections, and %d nodes precede it", plan, ev.Result, len(ev.Selections), len(direct))
 	}
 	if err := validateEvalSelectionRefs(plan, ev, direct); err != nil {
+		return err
+	}
+	if err := validateRowBorrow(plan, ev, direct); err != nil {
 		return err
 	}
 
@@ -926,6 +930,22 @@ func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 		return fmt.Errorf("plan %s: %s is marked checked and is not a checked read", plan, node)
 	}
 	return validateNoAccesses(plan, node, ev.Expr, selections)
+}
+
+// validateRowBorrow checks that ev, whose selections direct evaluates, borrows
+// a part of a row only where the row is borrowed too, since an owned one is
+// released once it is read.
+func validateRowBorrow(plan string, ev *Eval, direct []Node) error {
+	read, isReadExpr := ev.Expr.(*ast.ArrayRangeExpression)
+	if !isReadExpr || ev.Slots[0].Ownership != Borrowed {
+		return nil
+	}
+	for j, sel := range ev.Selections {
+		if sel.Expr == read.Array && direct[j].(*Eval).Slots[0].Ownership != Borrowed {
+			return fmt.Errorf("plan %s: eval %%t%d borrows from %s through %%t%d, which is not borrowed", plan, ev.Result, ev.Slots[0].Owner, sel.Outcome)
+		}
+	}
+	return nil
 }
 
 // validateEvalSelectionRefs checks that an eval's selections are the checked
@@ -952,10 +972,13 @@ func validateEvalSelectionRefs(plan string, ev *Eval, direct []Node) error {
 	return nil
 }
 
-// validateSlots checks the slots of node, an eval or a check named as an
-// error names it: each has a type, which is a value, and names an owner
-// exactly when borrowed.
-func validateSlots(plan, node string, slots []Slot) error {
+// validateSlots checks the slots of node, an eval or a check named as an error
+// names it, which hold the value of expr: each has a type, which is a value,
+// and names an owner exactly when borrowed. That owner is the binding that owns
+// what expr reads, and the borrow is whole exactly where expr is its name.
+func validateSlots(plan, node string, slots []Slot, expr ast.Expression) error {
+	owner, _ := OwnerOf(expr)
+	_, isName := expr.(*ast.Identifier)
 	for s, slot := range slots {
 		if slot.Type == nil {
 			return fmt.Errorf("plan %s: %s slot %d has no type", plan, node, s)
@@ -971,6 +994,12 @@ func validateSlots(plan, node string, slots []Slot) error {
 		case Borrowed:
 			if slot.Owner == "" {
 				return fmt.Errorf("plan %s: %s slot %d is borrowed from no owner", plan, node, s)
+			}
+			if slot.Owner != owner {
+				return fmt.Errorf("plan %s: %s slot %d borrows from %s, which does not own what it reads", plan, node, s, slot.Owner)
+			}
+			if slot.Whole != isName {
+				return fmt.Errorf("plan %s: %s slot %d has whole %t for its borrow from %s, and only a read of the name itself is whole", plan, node, s, slot.Whole, slot.Owner)
 			}
 		default:
 			return fmt.Errorf("plan %s: %s slot %d has unknown ownership %d", plan, node, s, slot.Ownership)
@@ -1135,6 +1164,9 @@ func (p *AssignPlan) validateSourceTransfer(m Mapping, src source, transfer Tran
 		want = Move
 	case Borrowed:
 		if transfer == Move {
+			if !slot.Whole {
+				return fmt.Errorf("plan %s: target %s takes %s's old value through %%t%d, which borrows only part of it", p.Label, m.Target.Name, slot.Owner, src.ref.Outcome)
+			}
 			if !alone {
 				return fmt.Errorf("plan %s: target %s takes %s's old value from %%t%d, one side of a first, which supplies it on one path only", p.Label, m.Target.Name, slot.Owner, src.ref.Outcome)
 			}

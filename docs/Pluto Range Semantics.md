@@ -163,7 +163,7 @@ range-bearing specialization. In particular, `F(arr[i])` may pass an internal,
 call-scoped `ArrayRange` descriptor so the callee loops over the selection.
 That descriptor is not a language value: it cannot be stored, returned,
 printed, or otherwise escape the call, and the parameter inside `F` observes
-one yielded element or owned subarray at a time.
+one yielded element or subarray at a time.
 
 A selection that reads one of the call's own destinations keeps the loop at
 the caller, whether it names the destination or reads it through an

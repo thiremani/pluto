@@ -250,8 +250,8 @@ ArrayRange_t2_Array_t1_Array_t1_I64_Range_t1_I64
 
 `ArrayRange` is not a source-level type. It cannot be bound to a variable,
 stored, returned, printed, or otherwise escape the call that created it. The
-function body observes one yielded element or owned subarray per iteration,
-not the descriptor itself.
+function body observes one yielded element or subarray per iteration, which it
+reads in the caller's array, not the descriptor itself.
 
 At the native boundary the descriptor is passed indirectly as a pointer to
 `{ <full lowered Array>, <full lowered Range> }`. For example, the following

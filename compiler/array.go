@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/thiremani/pluto/ast"
+	"github.com/thiremani/pluto/pir"
 	"github.com/thiremani/pluto/token"
 	"tinygo.org/x/go-llvm"
 )
@@ -13,9 +14,6 @@ type ArrayInfo struct {
 	NewName    string
 	ResizeName string
 	SetName    string
-	GetName    string
-	LenName    string
-	DataName   string
 	StrName    string
 	FormatName string
 	PushName   string
@@ -34,9 +32,6 @@ var ArrayInfos = map[Kind]ArrayInfo{
 		NewName:    ARR_I64_NEW,
 		ResizeName: ARR_I64_RESIZE,
 		SetName:    ARR_I64_SET,
-		GetName:    ARR_I64_GET,
-		LenName:    ARR_I64_LEN,
-		DataName:   ARR_I64_DATA,
 		StrName:    ARR_I64_STR,
 		FormatName: ARR_I64_FORMAT,
 		PushName:   ARR_I64_PUSH,
@@ -46,9 +41,6 @@ var ArrayInfos = map[Kind]ArrayInfo{
 		NewName:    ARR_F64_NEW,
 		ResizeName: ARR_F64_RESIZE,
 		SetName:    ARR_F64_SET,
-		GetName:    ARR_F64_GET,
-		LenName:    ARR_F64_LEN,
-		DataName:   ARR_F64_DATA,
 		StrName:    ARR_F64_STR,
 		FormatName: ARR_F64_FORMAT,
 		PushName:   ARR_F64_PUSH,
@@ -58,9 +50,6 @@ var ArrayInfos = map[Kind]ArrayInfo{
 		NewName:    ARR_STR_NEW,
 		ResizeName: ARR_STR_RESIZE,
 		SetName:    ARR_STR_SET,
-		GetName:    ARR_STR_GET,
-		LenName:    ARR_STR_LEN,
-		DataName:   ARR_STR_DATA,
 		StrName:    ARR_STR_STR,
 		FormatName: ARR_STR_FORMAT,
 		PushName:   ARR_STR_PUSH,
@@ -139,7 +128,7 @@ func (c *Compiler) CastArrayElem(val llvm.Value, from, to Type) llvm.Value {
 }
 
 func (c *Compiler) CopyArrayInto(vec llvm.Value, src *Symbol, srcElem, resElem Type, offset llvm.Value, applyOffset bool) {
-	length := c.ArrayLen(src, srcElem)
+	length := c.ArrayLen(src)
 	r := c.rangeZeroToN(length)
 	c.createLoop(r, func(iter llvm.Value) {
 		dstIdx := iter
@@ -238,50 +227,52 @@ func (c *Compiler) ArraySetOwnForType(elem Type, vec llvm.Value, idx llvm.Value,
 	c.builder.CreateCall(fnTy, fn, []llvm.Value{vec, idx, value}, "")
 }
 
-func (c *Compiler) ArrayLen(arr *Symbol, elem Type) llvm.Value {
-	info := ArrayInfos[elem.Kind()]
-	arrayType := arr.Type.(Array)
-	cast := c.ArrayBitCast(c.arrayDataValue(arr.Val, arrayType), info, "arrp")
-	fnTy, fn := c.GetCFunc(info.LenName)
-	return c.builder.CreateCall(fnTy, fn, []llvm.Value{cast}, "len")
+// arrayHeaderType is the runtime's array header: length, capacity, elements.
+func (c *Compiler) arrayHeaderType() llvm.Type {
+	i64 := c.Context.Int64Type()
+	return c.Context.StructType([]llvm.Type{i64, i64, llvm.PointerType(c.Context.Int8Type(), 0)}, false)
+}
+
+// loadArrayField loads one field of arr's header. An array that has never held
+// an element can be a null pointer, which reads as an empty header.
+func (c *Compiler) loadArrayField(arr *Symbol, field int, name string) llvm.Value {
+	headerType := c.arrayHeaderType()
+	empty := c.Module.NamedGlobal("empty_array")
+	if empty.IsNil() {
+		empty = c.makeGlobalConst(headerType, "empty_array", llvm.ConstNull(headerType), llvm.PrivateLinkage)
+	}
+
+	header := c.arrayDataValue(arr.Val, arr.Type.(Array))
+	header = c.builder.CreateSelect(c.builder.CreateIsNull(header, "array_is_null"), empty, header, "array_header")
+	slot := c.builder.CreateStructGEP(headerType, header, field, name+"_ptr")
+	return c.builder.CreateLoad(headerType.StructElementTypes()[field], slot, name)
+}
+
+func (c *Compiler) ArrayLen(arr *Symbol) llvm.Value {
+	return c.loadArrayField(arr, 0, "array_len")
 }
 
 // ArrayData returns the address of an array's element buffer, which is null
 // until the array holds an element.
-func (c *Compiler) ArrayData(arr *Symbol, elem Type) llvm.Value {
-	info := ArrayInfos[elem.Kind()]
-	arrayType := arr.Type.(Array)
-	cast := c.ArrayBitCast(c.arrayDataValue(arr.Val, arrayType), info, "arrp")
-	fnTy, fn := c.GetCFunc(info.DataName)
-	return c.builder.CreateCall(fnTy, fn, []llvm.Value{cast}, "array_elements")
+func (c *Compiler) ArrayData(arr *Symbol) llvm.Value {
+	return c.loadArrayField(arr, 2, "array_elements")
 }
 
+// ArrayGet reads the element at idx, which the caller has checked is in bounds.
+// The caller owns the result: a string is copied.
 func (c *Compiler) ArrayGet(arr *Symbol, elem Type, idx llvm.Value) llvm.Value {
-	info := ArrayInfos[elem.Kind()]
-	arrayType := arr.Type.(Array)
-	cast := c.ArrayBitCast(c.arrayDataValue(arr.Val, arrayType), info, "arrp")
-	fnTy, fn := c.GetCFunc(info.GetName)
-	return c.builder.CreateCall(fnTy, fn, []llvm.Value{cast, idx}, "get")
+	value := c.ArrayGetBorrowed(arr, elem, idx)
+	if elem.Kind() == StrKind {
+		return c.copyString(value)
+	}
+	return value
 }
 
-// ArrayGetBorrowed returns a borrowed reference to an array element.
-// For string arrays, this avoids the strdup that ArrayGet performs.
-// For int/float arrays, this is identical to ArrayGet (value types have no ownership).
-// Use this for internal operations where the value is immediately passed to set/push.
+// ArrayGetBorrowed reads the element at idx as ArrayGet does, but in place: a
+// string it returns is still the array's own.
 func (c *Compiler) ArrayGetBorrowed(arr *Symbol, elem Type, idx llvm.Value) llvm.Value {
-	info := ArrayInfos[elem.Kind()]
-	arrayType := arr.Type.(Array)
-	cast := c.ArrayBitCast(c.arrayDataValue(arr.Val, arrayType), info, "arrp")
-
-	// For strings, use the borrow function to avoid unnecessary strdup
-	if elem.Kind() == StrKind {
-		fnTy, fn := c.GetCFunc(ARR_STR_BORROW)
-		return c.builder.CreateCall(fnTy, fn, []llvm.Value{cast, idx}, "borrow")
-	}
-
-	// For value types (int, float), regular get is fine - no ownership issues
-	fnTy, fn := c.GetCFunc(info.GetName)
-	return c.builder.CreateCall(fnTy, fn, []llvm.Value{cast, idx}, "get")
+	slot := c.builder.CreateInBoundsGEP(c.mapToLLVMType(elem), c.ArrayData(arr), []llvm.Value{idx}, "array_element_ptr")
+	return c.createLoad(slot, elem, "array_element")
 }
 
 // Array compilation functions
@@ -768,8 +759,8 @@ func (c *Compiler) compileArrayConcat(left *Symbol, right *Symbol, leftElem Type
 		dimensions = c.concatDimensions(left, right)
 	}
 	// Get lengths of both arrays
-	leftLen := c.ArrayLen(left, leftElem)
-	rightLen := c.ArrayLen(right, rightElem)
+	leftLen := c.ArrayLen(left)
+	rightLen := c.ArrayLen(right)
 
 	// Calculate total length
 	totalLen := c.builder.CreateAdd(leftLen, rightLen, "concat_len")
@@ -822,8 +813,7 @@ func (c *Compiler) concatDimensions(left, right *Symbol) []llvm.Value {
 
 func (c *Compiler) compileArrayScalarInfix(op string, arr *Symbol, scalar *Symbol, resElem Type, arrayOnLeft bool) *Symbol {
 	arrType := arr.Type.(Array)
-	arrElem := arrType.ElemType
-	loopLen := c.ArrayLen(arr, arrElem)
+	loopLen := c.ArrayLen(arr)
 	dimensions := c.arrayValueDimensions(arr)
 	resVec := c.CreateArrayForType(resElem, loopLen)
 	c.forEachArrayPair(arr, scalar, loopLen, nil, func(iter llvm.Value, elemSym *Symbol, scalarSym *Symbol) {
@@ -899,8 +889,7 @@ func (c *Compiler) compileArrayArrayMask(op string, left *Symbol, right *Symbol,
 
 func (c *Compiler) compileArrayScalarMask(op string, arr *Symbol, scalar *Symbol, resElem Type, arrayOnLeft bool) *Symbol {
 	arrType := arr.Type.(Array)
-	arrElem := arrType.ElemType
-	loopLen := c.ArrayLen(arr, arrElem)
+	loopLen := c.ArrayLen(arr)
 	dimensions := c.arrayValueDimensions(arr)
 	resVec := c.CreateArrayForType(resElem, loopLen)
 	c.forEachArrayPair(arr, scalar, loopLen, nil, func(iter llvm.Value, elemSym *Symbol, scalarSym *Symbol) {
@@ -922,7 +911,7 @@ func (c *Compiler) compileArrayUnaryPrefix(op string, arr *Symbol, result Array)
 	arrType := arr.Type.(Array)
 	elem := arrType.ElemType
 	resElem := result.ElemType
-	n := c.ArrayLen(arr, elem)
+	n := c.ArrayLen(arr)
 	dimensions := c.arrayValueDimensions(arr)
 	resVec := c.CreateArrayForType(resElem, n)
 
@@ -1009,10 +998,31 @@ func (c *Compiler) compileArrayRangeOperands(expr *ast.ArrayRangeExpression) (*S
 		idxLoadName = idxIdent.Value + "_load"
 	}
 
-	arraySym := c.derefIfPointer(c.compileExpression(expr.Array, nil)[0], arrayLoadName)
+	arraySym := c.derefIfPointer(c.compileIndexedArray(expr.Array), arrayLoadName)
 	idxSym := c.derefIfPointer(c.compileExpression(expr.Range, nil)[0], idxLoadName)
 	arrType := arraySym.Type.(Array)
 	return arraySym, idxSym, arrType
+}
+
+// compileIndexedArray compiles the array an index read takes its element from.
+// A row that a binding owns is read in place, so reading a cell copies no row.
+// One out of bounds has no elements, so every read of it fails its own check,
+// and its own failure is recorded first, which skips a call in a cell's index.
+func (c *Compiler) compileIndexedArray(expr ast.Expression) *Symbol {
+	row, isRow := expr.(*ast.ArrayRangeExpression)
+	if _, bound := pir.OwnerOf(expr); !isRow || !bound {
+		return c.compileExpression(expr, nil)[0]
+	}
+
+	matrix, idxSym, _ := c.compileArrayRangeOperands(row)
+	index := c.normalizeArrayIndex(idxSym)
+	dimensions := c.arrayDimensions(matrix)[1:]
+	if !c.isFastAffineAccess(row) {
+		inBounds := c.arrayIndexInBounds(matrix, index)
+		c.recordStmtBoundsCheck(inBounds)
+		dimensions[0] = c.builder.CreateSelect(inBounds, dimensions[0], c.ConstI64(0), "array_subarray_dimension")
+	}
+	return c.viewRow(matrix, index, dimensions)
 }
 
 // compileArrayRangeCallArg builds the internal descriptor used only at an
@@ -1051,23 +1061,28 @@ func (c *Compiler) storeRangedOutput(output *Symbol, value llvm.Value, valueType
 	)
 }
 
-func (c *Compiler) compileArraySubarray(array *Symbol, index llvm.Value) *Symbol {
+// viewRow returns the row of array at index, with the given dimensions, as a
+// view: an array that reads array's own buffer through a header on the stack.
+// It owns nothing and must not outlive array.
+func (c *Compiler) viewRow(array *Symbol, index llvm.Value, dimensions []llvm.Value) *Symbol {
 	arrayType := array.Type.(Array)
-	resultType := arrayIndexResultType(arrayType).(Array)
-	dimensions := c.arrayDimensions(array)[1:]
-	subarrayLen := dimensions[0]
-	for _, dimension := range dimensions[1:] {
-		subarrayLen = c.builder.CreateMul(subarrayLen, dimension, "array_subarray_len")
-	}
+	length := c.scaleByDimensions(c.ConstI64(1), dimensions)
+	start := c.builder.CreateMul(index, length, "array_subarray_start")
+	elements := c.builder.CreateGEP(c.mapToLLVMType(arrayType.ElemType), c.ArrayData(array), []llvm.Value{start}, "array_subarray_elements")
 
-	data := c.CreateArrayForType(arrayType.ElemType, subarrayLen)
-	start := c.builder.CreateMul(index, subarrayLen, "array_subarray_start")
-	c.createLoop(c.rangeZeroToN(subarrayLen), func(iter llvm.Value) {
-		sourceIndex := c.builder.CreateAdd(start, iter, "array_subarray_index")
-		value := c.ArrayGetBorrowed(array, arrayType.ElemType, sourceIndex)
-		c.ArraySetForType(arrayType.ElemType, data, iter, value)
-	})
-	return c.arrayValueSymbol(data, resultType, dimensions)
+	headerType := c.arrayHeaderType()
+	header := c.builder.CreateInsertValue(llvm.ConstNull(headerType), length, 0, "array_subarray_header")
+	header = c.builder.CreateInsertValue(header, elements, 2, "array_subarray_header")
+	slot := c.createEntryBlockAlloca(headerType, "array_subarray_view")
+	c.builder.CreateStore(header, slot)
+
+	view := c.arrayValueSymbol(slot, arrayIndexResultType(arrayType).(Array), dimensions)
+	view.Borrowed = true
+	return view
+}
+
+func (c *Compiler) compileArraySubarray(array *Symbol, index llvm.Value) *Symbol {
+	return c.deepCopyIfNeeded(c.viewRow(array, index, c.arrayDimensions(array)[1:]))
 }
 
 func (c *Compiler) zeroArraySubarray(array *Symbol) *Symbol {
@@ -1118,31 +1133,32 @@ func (c *Compiler) compileArrayRangeBasic(expr *ast.ArrayRangeExpression) []*Sym
 	if idxSym.Type.Kind() == RangeKind {
 		panic("internal: ranged array access reached scalar lowering without an iterator loop")
 	}
-	// Scalar element access does not retain the source array pointer.
-	// Release temporary array sources on all scalar return paths; a consumed
-	// frame mask ((arr > 1)[i]) is recorded so the sweep skips it.
+	// A temporary source array is released on every return path, so what is read
+	// from it is copied out; a consumed frame mask ((arr > 1)[i]) is recorded so
+	// the sweep skips it.
 	defer c.freeConsumedTemporary(expr.Array, []*Symbol{arraySym})
 
 	// Scalar index - element access
-	arrElemType := arrType.ElemType
-	resultType := arrayIndexResultType(arrType)
 	idxVal := c.normalizeArrayIndex(idxSym)
 
 	// Bounds are checked in IR before get. OOB reads materialize a zero value
 	// for expression evaluation; assignment/condition guards decide whether the
-	// enclosing statement commits.
+	// enclosing statement commits. A fast loop reads only named arrays.
 	if c.currentLoopBoundsMode() == loopBoundsModeAffineFast && c.isFastAffineAccess(expr) {
-		return []*Symbol{c.arrayElementAt(arraySym, idxVal)}
+		return []*Symbol{c.borrowElementAt(arraySym, idxVal)}
 	}
 
-	inBounds := c.arrayIndexInBounds(arraySym, arrElemType, idxVal)
+	inBounds := c.arrayIndexInBounds(arraySym, idxVal)
 	c.recordStmtBoundsCheck(inBounds)
 	if arrType.Rank > 1 {
-		return []*Symbol{{Type: resultType, Val: c.checkedArraySubarray(arraySym, idxVal, inBounds)}}
+		return []*Symbol{{Type: arrayIndexResultType(arrType), Val: c.checkedArraySubarray(arraySym, idxVal, inBounds)}}
 	}
-	elemVal := c.checkedArrayGet(arraySym, arrElemType, resultType, idxVal, inBounds)
 
-	return []*Symbol{{Type: resultType, Val: elemVal}}
+	element := c.checkedArrayGet(arraySym, idxVal, inBounds)
+	if _, bound := pir.OwnerOf(expr); !bound {
+		element = c.deepCopyIfNeeded(element)
+	}
+	return []*Symbol{element}
 }
 
 // arrayElementAt reads the element, or a matrix's row, at idx, which the
@@ -1153,6 +1169,16 @@ func (c *Compiler) arrayElementAt(array *Symbol, idx llvm.Value) *Symbol {
 		return c.compileArraySubarray(array, idx)
 	}
 	return &Symbol{Type: arrayIndexResultType(arrType), Val: c.ArrayGet(array, arrType.ElemType, idx)}
+}
+
+// borrowElementAt reads the element, or a matrix's row, at idx as
+// arrayElementAt does, in place: what it returns is array's own.
+func (c *Compiler) borrowElementAt(array *Symbol, idx llvm.Value) *Symbol {
+	arrType := array.Type.(Array)
+	if arrType.Rank > 1 {
+		return c.viewRow(array, idx, c.arrayDimensions(array)[1:])
+	}
+	return &Symbol{Type: arrayIndexResultType(arrType), Val: c.ArrayGetBorrowed(array, arrType.ElemType, idx), Borrowed: true}
 }
 
 func (c *Compiler) compileArrayRangeRanges(info *ExprInfo, dest []*ast.Identifier) []*Symbol {
@@ -1194,7 +1220,7 @@ func (c *Compiler) compileArrayRangeRanges(info *ExprInfo, dest []*ast.Identifie
 				return
 			}
 
-			inBounds := c.arrayIndexInBounds(arraySym, arrElemType, idxVal)
+			inBounds := c.arrayIndexInBounds(arraySym, idxVal)
 			if c.stmtBoundsUsed() {
 				operandsOK := c.createLoad(guardPtr, Int{Width: 1}, "array_range_operands_ok")
 				inBounds = c.builder.CreateAnd(operandsOK, inBounds, "array_range_iter_ok")

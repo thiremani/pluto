@@ -157,8 +157,17 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   expression reads a destination of the call. In the issue's `Shrink` fixture,
   both `a[0:8]` and `a[0:8] + 0` must give `[20]`. An explicit snapshot must
   still give `[370]`. Cover computed array expressions too.
-- [ ] Borrow string elements. Copy an escaping element before releasing its
-  owner, including when the same assignment replaces the array.
+- [x] Borrow string elements ([#199](https://github.com/thiremani/pluto/pull/199)).
+  Copy an escaping element before releasing its owner, including when the
+  same assignment replaces the array. Loops, prints and call arguments borrow
+  them too.
+- [x] Read a matrix cell in place (#199). `m[i][j]` copied row `i` out of the
+  flat buffer to read cell `j` out of the copy. It now reads the row through a
+  view of the buffer, in loops too, and borrows a string cell from `m` as a
+  string element read borrows from its array. A planned statement borrows a
+  whole row or a table column the same way. A print or a call argument still
+  copies a row it reads for itself, except in a loop whose range is known to
+  fit the matrix.
 - [ ] Finish Step 6 and the outstanding Step 4 and 5 cases as their dependencies
   land. Cover heap-valued conditionals and operators over conditions
   ([#161](https://github.com/thiremani/pluto/issues/161), rows 2–3), then
@@ -223,9 +232,9 @@ the ABI after checking parity and measuring scalar and heap results.
 1. Forward unchanged arrays across calls. Step 7.6 covers a local carry.
    Reusing a buffer across `Visit` also requires proving that the caller can
    give it up and the callee has finished reading the old contents (PIR §6).
-2. Use direct numeric loads and reuse a stable buffer address and length.
-   Keep bounds checks until a proof covers the access. Test empty arrays,
-   out-of-bounds reads and calls that can replace the buffer.
+2. Done for reads (#199): compiled code loads an array's length and elements
+   itself, so LLVM reuses a stable buffer address and length. Every bounds
+   check stays until a proof covers the access. Writes still call the runtime.
 3. Try ending `ok = Check(ok, x, primes, 0:count)` once `ok` reaches zero.
    Prove that every remaining invocation preserves all outputs and observable
    behavior, including prints, runtime stops and cleanup. Test a second output
@@ -268,7 +277,7 @@ from the compiler optimization that ends an inactive loop.
 | Benchmark correctness | See [Prime trial division](#prime-trial-division) for the harness fix and the first case to add. |
 | Independent PIR construction | Build plans from backend-independent binding facts without prior LLVM emission; extract shared storage-state transitions rather than maintain competing state authorities |
 | Remaining PIR capabilities | Continue plan section 16 in slices; give checked failure, fallback, mixed writes, and shaped collectors explicit regression milestones |
-| String flavors in expanded PIR (after PR #101) | Presentation-only follow-up: expanded `-emit-pir` spells `StrG`/`StrH` where the concise view and diagnostics keep `Str`, via a type formatter the compiler passes to the renderer (like the compatibility function) — never wrapper type objects, which would break the validator's compiler-type assertion; recursive through arrays, tables, and struct fields (`[StrH]`, `Table[Name:StrH Score:I64]`); ownership annotations retained, since the flavor is the solver's semantic type, not current storage. Goldens: the `StrG → StrH` copy (`s = "hi"` into a heap-typed `s`) and the widened read `%t0 = eval borrowed(other) StrG other`; plan §12 qualified accordingly |
+| String flavors in expanded PIR (after PR #101) | Presentation-only follow-up: expanded `-emit-pir` spells `StrG`/`StrH` where the concise view and diagnostics keep `Str`, via a type formatter the compiler passes to the renderer (like the compatibility function) — never wrapper type objects, which would break the validator's compiler-type assertion; recursive through arrays, tables, and struct fields (`[StrH]`, `Table[Name:StrH Score:I64]`); ownership annotations retained, since the flavor is the solver's semantic type, not current storage. Goldens: the `StrG → StrH` copy (`s = "hi"` into a heap-typed `s`) and the widened read `%t0 = eval borrowed StrG other`; plan §12 qualified accordingly |
 | Self-assignment is an error (language rule, own PR) | Decided: reject an assignment whose slot maps an identifier directly back to itself — `x = x`, and `x, y = x, x` (error on the `x` slot); `x, y = y, x` stays valid. A compiler error, not a lint, matching the existing unused-write rejection. Narrow: identifier-to-same-identifier only; not `x = x + 0`, not indexed targets; gates do not change it (`x = c > 0 x` is the same no-op). Decide function outputs in the same PR — `res = res` leaves the value unchanged but counts as a write in the effect model. Implement in the solver/CFG pass beside the unused-write diagnostics, never in PIR (the router sees only accepted script-root statements). Diagnostic: "self-assignment to `x`; remove its matching target and value." Same PR rewrites the fixtures that use the pattern deliberately — `mem/mem.spt` (`d1, d2 = d1, d1`, `da1, da2 = da1, da1`) and `TestPlanGoldenDuplicateSource` — to `src, a, b = "new" ⊕ "!", src, src`, which still exercises one move and one copy of the old value; semantics-doc entry and CFG tests |
 | Collector failure propagation | [Issue #88](https://github.com/thiremani/pluto/issues/88): `[arr[9] - arr[0]]` currently yields `[-10]` for `arr = [10 20]`; preserve absence until the cell consumer applies the specified zero policy |
 | Cache identity and complexity | Continue [#83](https://github.com/thiremani/pluto/issues/83) and [#90](https://github.com/thiremani/pluto/issues/90); do not create duplicate backlogs |

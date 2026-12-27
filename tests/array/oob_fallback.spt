@@ -22,8 +22,8 @@ kept = arr[9] || -1
 kept = arr[2] || -1
 "ExistingIn: -kept"
 
-# a heap read moves into its target, and the fallback is copied when it is a
-# static string or a binding and moved when it is a temporary
+# a string read is copied into its target, as the fallback is when it is a
+# static string or a binding, and a temporary fallback is moved
 shared = "heap" ⊕ "!"
 text = "old" ⊕ "!"
 "HeapSeed: -text"
@@ -58,8 +58,7 @@ firstIn = "old" ⊕ "!"
 firstIn = sarr[0] || sarr[9]
 "FirstIn: -firstIn"
 
-# a row read out of bounds still builds a zero row, which is released where
-# the fallback takes over
+# a row read out of bounds builds nothing, and the fallback takes over
 matrix = [
     1 2
     3 4

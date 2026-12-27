@@ -842,16 +842,17 @@ nfA = a > 2 && (b > 5 || Loud(1) > 0) || Loud(2)
 "NestedFirstSecondYields: -nfA"
 
 # A read that ends an && whose value is never used asks whether its index
-# exists: in bounds the && yields, out of bounds the || falls back, and what
-# each read built is released either way.
+# exists: in bounds the && yields, out of bounds the || falls back, and each
+# read borrows its element, so nothing is left to release.
 trA = (a > 2 && aoStrs[1] || aoStrs[0] > "z") && 7
 trB = 9
 trB = (a > 2 && aoStrs[9] || aoStrs[0] > "z") && 7
 "TestedRead: -trA -trB"
 
 # A read as a statement gate asks whether its index exists: an in-bounds zero
-# admits the statement, an index past the end keeps the old value, and what a
-# string read built is released either way (leak-checked).
+# admits the statement, an index past the end keeps the old value, and a
+# string read borrows its element, so it builds nothing either way
+# (leak-checked).
 rgArr = [10 0 30]
 rgIn = 5
 rgIn = rgArr[1] 7
@@ -1023,7 +1024,7 @@ cfRepA, cfRepB = cfD[1] > Pair(5, 1)
 
 # Heap-valued checked-eval selection with fallback across all 3 paths (OOB,
 # failed comparison, passing comparison; leak-checked).
-cfStrs = ["0" "b"]
+cfStrs = ["0" "b" "t0!"]
 cfS = "init" ⊕ "!"
 "CheckedConcatInit: -cfS"
 cfS = ((cfStrs[9] ⊕ "!") > "a") || MkStr(1)
@@ -1033,8 +1034,34 @@ cfS = ((cfStrs[0] ⊕ "!") > "a") || MkStr(2)
 cfS = ((cfStrs[1] ⊕ "!") > "a") || MkStr(3)
 "CheckedConcatPass: -cfS"
 
-# Two owned reads in a comparison (bare-left handoff + failure-exit drop on
-# second read OOB + read drop after compare) and in a concatenation.
+# A bare read on a check's left borrows its element, as a binding fallback is
+# borrowed, so on every path (OOB, failed comparison, passing comparison) the
+# statement only copies into its target (leak-checked).
+cfB = "init" ⊕ "!"
+cfFallback = "fb" ⊕ "!"
+"BorrowedCheckInit: -cfB"
+cfB = (cfStrs[9] > "a") || cfFallback
+"BorrowedCheckOob: -cfB"
+cfB = (cfStrs[0] > "a") || cfFallback
+"BorrowedCheckFail: -cfB"
+cfB = (cfStrs[1] > "a") || cfFallback
+"BorrowedCheckPass: -cfB -cfFallback"
+
+# A string read on the left of a comparison of two slots borrows its element
+# for both: both slots first take their own copy of "t0!", then the first holds
+# and takes "b", and the second fails and keeps its copy.
+cfRepS, cfRepT = cfStrs[2] > Pair("a", "b")
+cfRepS, cfRepT = cfStrs[1] > Pair("a", "z")
+"RepeatedStrLeft: -cfRepS -cfRepT"
+
+# A string read as the fallback of a check of three slots borrows its element
+# for the slots that failed: the first holds "c", and the other two each take
+# their own copy of "b".
+cfOrS, cfOrT, cfOrU = Triple("c", "a", "a") > Triple("b", "b", "b") || cfStrs[1]
+"RepeatedStrFallback: -cfOrS -cfOrT -cfOrU"
+
+# Two reads in a comparison and in a concatenation, each borrowing its
+# element, so an OOB second read and a finished comparison drop no read.
 cfT = "t0" ⊕ "!"
 "TwoReadInit: -cfT"
 cfT = (cfStrs[9] > cfStrs[0]) || MkStr(1)

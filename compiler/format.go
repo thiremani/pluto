@@ -692,7 +692,7 @@ func (c *Compiler) storageAddress(sym *Symbol) (llvm.Value, bool) {
 	case StrKind:
 		return sym.Val, true
 	case ArrayKind:
-		return c.ArrayData(sym, sym.Type.(Array).ElemType), true
+		return c.ArrayData(sym), true
 	default:
 		return llvm.Value{}, false
 	}

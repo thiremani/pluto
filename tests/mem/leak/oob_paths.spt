@@ -12,6 +12,13 @@ sInfix = ""
 sInfix = sInfix ⊕ arr[j]
 "LeakInfixStrOOB: -sInfix"
 
+# Comparison path: an OOB iteration compares a static empty string and then
+# fails, so it has nothing to free.
+cmpIdx = 0:5
+cmpLast = -1
+cmpLast = arr[cmpIdx] != "zz" cmpIdx
+"LeakCompareStrOOB: -cmpLast"
+
 # Direct call path: expressions commit independently — the clean StrG-returning
 # call overwrites (freeing the old heap value exactly once) while the OOB
 # sibling keeps its prior value.
