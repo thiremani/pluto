@@ -3852,7 +3852,7 @@ s`)
 		require.Equal(t, tc.stmt, plan.Source)
 		rendered := plan.Render(true)
 		_, afterRead, found := strings.Cut(rendered, `(a ⊕ ["w"])[9] [on-oob=skip]`+"\n")
-		require.True(t, found, "no read of index 9 in\n%s", rendered)
+		require.True(t, found, "no read of (a ⊕ [\"w\"])[9] in\n%s", rendered)
 		var printed []string
 		for _, line := range strings.Split(afterRead, "\n") {
 			ref, isDrop := strings.CutPrefix(strings.TrimSpace(line), "drop ")
@@ -3861,7 +3861,7 @@ s`)
 			}
 			printed = append(printed, strings.TrimSuffix(ref, " [on-skip]"))
 		}
-		require.Equal(t, tc.want, printed, "drops printed after index 9 in\n%s", rendered)
+		require.Equal(t, tc.want, printed, "drops printed after (a ⊕ [\"w\"])[9] in\n%s", rendered)
 
 		ir := sc.Compiler.GenerateIR()
 		reads := regexp.MustCompile(`(%t\d+) = eval owned Str \(a ⊕ \["w"\]\)\[\d\]`).FindAllStringSubmatch(rendered, -1)
@@ -3877,7 +3877,7 @@ s`)
 		for _, free := range regexp.MustCompile(`call void @free\(ptr (%[\w.]+)\)`).FindAllStringSubmatch(lastReadFails, -1) {
 			freed = append(freed, readOf[free[1]])
 		}
-		require.Equal(t, tc.want, freed, "frees where index 9 fails in\n%s", ir)
+		require.Equal(t, tc.want, freed, "frees where (a ⊕ [\"w\"])[9] fails in\n%s", ir)
 	}
 }
 
