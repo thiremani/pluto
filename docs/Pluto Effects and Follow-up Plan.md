@@ -169,7 +169,8 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   copies a row it reads for itself, except in a loop whose range is known to
   fit the matrix.
 - [x] Plan a condition under an operator where numbers come out of it
-  ([#161](https://github.com/thiremani/pluto/issues/161), rows 2–3), a
+  ([#204](https://github.com/thiremani/pluto/pull/204), for
+  [#161](https://github.com/thiremani/pluto/issues/161)'s rows 2–3), a
   comparison inside another one's operand, and a condition in an index or a
   range bound. Checks that call, divide or allocate nothing now run before those
   that do.
