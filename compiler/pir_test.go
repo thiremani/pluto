@@ -2208,9 +2208,9 @@ s, t, h, g`)
 }
 
 // Plan §4, §12 and matrix rows 15, 19: an || plans as a statement's gate and as
-// a side of an &&. A first or a last binds an outcome only where a gate or a
-// mapping names it, so one nested in the other binds none. A node no mapping
-// takes from is only tested, whatever its kind, and what it built is released
+// a side of an &&. A first or a last binds an outcome only where something
+// names it, so one nested in the other binds none. A node whose value nothing
+// takes is only tested, whatever its kind, and what it built is released
 // once it ran. A failed access goes to the nearest fallback that follows a
 // side holding it, however deep the side, and with none it skips.
 func TestPlanGoldenNestedSelections(t *testing.T) {
@@ -2387,7 +2387,7 @@ x, v, t, u, y`)
     commit
         u = %t0 [copy]
 `, plans[13].Render(true))
-	// An eval is only tested where no mapping takes from it, as a check is.
+	// An eval is only tested where nothing takes its value, as a check is.
 	require.Equal(t, `assign y
     source
         y = (sarr[9] || MkStr(b) > "a") && 7

@@ -1319,10 +1319,10 @@ func nodeSourceCount(node pir.Node) int {
 	return 1
 }
 
-// lowerSupplying runs node, whose value a mapping takes, under need (whose
+// lowerSupplying runs node, whose value is taken, under need (whose
 // width must match node's slots) into sources and flags, which hold its
 // sources in the order they run. A source stages its value in memory named
-// slot, which the commit reads where it yielded; a first or a last names its
+// slot, which is read where it yielded; a first or a last names its
 // own sides'.
 func (c *Compiler) lowerSupplying(node pir.Node, need slotMask, slot string, sources []loweredSource, flags []sideFlags) {
 	need.checkWidth(pir.SlotCount(node))
@@ -1336,7 +1336,7 @@ func (c *Compiler) lowerSupplying(node pir.Node, need slotMask, slot string, sou
 	}
 }
 
-// lowerSide runs a side whose value a mapping takes, as lowerSupplying runs a
+// lowerSide runs a side whose value is taken, as lowerSupplying runs a
 // node. The node an align repeats has one slot, so it is entered whole and
 // taken as one value, staged in memory named slot, which its own sources chose
 // where they ran; the align records need and leaves provisional un-narrowed
@@ -1440,8 +1440,8 @@ func (c *Compiler) lowerStaged(sup pir.Supplier, need slotMask, slot string, fla
 	return src
 }
 
-// stageSlots stages each slot value in entry-block memory named slot, so the
-// commit reads it where its source yielded.
+// stageSlots stages each slot value in entry-block memory named slot, which is
+// read where its source yielded.
 func (c *Compiler) stageSlots(out []*Symbol, slot string) []*Symbol {
 	staged := make([]*Symbol, len(out))
 	for i, sym := range out {

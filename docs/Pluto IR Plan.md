@@ -745,7 +745,7 @@ labels line up, the sides line up, and no column depends on a name's width;
 no side carries a `yield` line, a side's value being its last outcome; a
 side is spelled as the node it is — an `eval`, a `check`, or a `last`, an
 `&&` of its own, as a side of a `last` may be a `first` — and a `first` or a
-`last` binds an outcome only where a mapping or a gate names it, so one that
+`last` binds an outcome only where something names it, so one that
 is a side of the other binds none and its head line sits where the outcome
 line would have gone, its own sides staying one level in from it (decided
 2026-11-20 for a `last` in a `first`, 2026-11-26 for a `first` in a `last`);
@@ -2390,9 +2390,9 @@ assign t
 ```
 
 A `first` or a `last` binds an outcome only where something names it, a
-mapping or a gate, so a `first` that is a side of a `last` binds none, as a
-`last` in a `first` binds none (decided 2026-11-26). A gate takes a `first`'s
-own outcome as it takes a `last`'s:
+mapping, a gate or another node, so a `first` that is a side of a `last` binds
+none, as a `last` in a `first` binds none (decided 2026-11-26). A gate takes a
+`first`'s own outcome as it takes a `last`'s:
 `x = a > 9 || b > 0 7` prints `%t0 =`, the `first` of two checks, and then
 `gate %t0`. A selection that is only tested has no value (decided 2026-12-20,
 replacing 2026-11-26's head line of the solver's type): the solver gives each
@@ -2400,14 +2400,14 @@ slot of its `||` or `&&` no type, so its sides need not share one, as in
 `x = n > 0 || f > 0.0 7` with `f` a float, and its head prints the bare word.
 Its sides pair by count alone, so one of a single slot gates every slot with
 no `align`. The validator holds each slot of a `first` or a `last` to no
-value where a gate, a check or a side only tests it, and to a value where a
-mapping, a check, a side that pairs or an `align` takes its value; it holds
-the selection to as many slots as its widest side, and gives no other node
-a slot with no value.
+value where a gate, an eval, a check or a side only tests it, and to a value
+where a mapping, an eval, a check, a side that pairs or an `align` takes it; it
+holds the selection to as many slots as its widest side, and gives no other
+node a slot with no value.
 
-A node no mapping takes from is only tested, whatever its kind: every node of
-a gate's condition, and every node of a side before the final one of a
-`last`. What such a node built is released once it ran, with no word after
+A node whose value nothing takes is only tested, whatever its kind: a gate's
+condition, a side before an `&&`'s final one, and each side inside one of
+those. What such a node built is released once it ran, with no word after
 the `drop`. An eval can be one, as in `y = (arr[9] || b > 0) && 7`, whose
 read yields where it is in bounds, or in the gate `x = arr[9] || b > 0 5`.
 Only whether such a node yields is read, so it must be able to fail or drive

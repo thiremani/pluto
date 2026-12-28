@@ -114,9 +114,9 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 	return !c.repeatsOwned(cmp.Left, len(types))
 }
 
-// planEvalEligible admits an expression as one eval; reads says whether what
-// can fail below its operators may, as planExprEligible says. One whose value
-// an operator makes from a condition holds no heap value until strings plan.
+// planEvalEligible admits an expression as one eval, an index read or a
+// condition in it only where reads holds (planExprEligible). One whose value an
+// operator makes from a condition holds no heap value until strings plan.
 func (c *Compiler) planEvalEligible(expr ast.Expression, reads bool) bool {
 	if !c.planExprEligible(expr, reads) {
 		return false
@@ -191,7 +191,7 @@ func (c *Compiler) planValueEligible(expr ast.Expression, reads bool) bool {
 }
 
 // planFirstEligible admits an || as one first, each of whose sides plans and
-// pairs with its slots; supplies says a mapping takes its value.
+// pairs with its slots; supplies says its value is taken, not only tested.
 func (c *Compiler) planFirstEligible(expr ast.Expression, supplies bool) bool {
 	n := len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes)
 	for _, side := range ast.LogicalSides(expr, token.SYM_COND_OR) {
@@ -205,7 +205,7 @@ func (c *Compiler) planFirstEligible(expr ast.Expression, supplies bool) bool {
 // planSideEligible admits a side that pairs with the n slots of its first or
 // last, taking its kind from the side itself as buildNode does: an && is a
 // last, an || is a first, a comparison is a check, and any other expression
-// is an eval. Where a mapping takes the value, as supplies says, a side of
+// is an eval. Where the value is taken, as supplies says, a side of
 // one slot that several repeat supplies no owned value, a move no plan
 // decides yet.
 func (c *Compiler) planSideEligible(side ast.Expression, n int, supplies bool) bool {
@@ -227,7 +227,7 @@ func (c *Compiler) planSideEligible(side ast.Expression, n int, supplies bool) b
 
 // planLastEligible admits an && as one last: sides that are only tested, then
 // a final side, whose value the last yields and which pairs with its slots;
-// supplies says a mapping takes that value.
+// supplies says that value is taken, not only tested.
 func (c *Compiler) planLastEligible(expr ast.Expression, supplies bool) bool {
 	sides := ast.LogicalSides(expr, token.SYM_COND_AND)
 	for _, side := range sides[:len(sides)-1] {

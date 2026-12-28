@@ -33,9 +33,9 @@ func HasValue(types []Type) bool { return !slices.Contains(types, Type(NoValue{}
 type OutcomeID int
 
 // NoOutcome is the result of a first or a last that binds none: one nested as
-// a side of the other, which neither a mapping nor a gate names. Its value
-// reaches a mapping through the outcome of the selection around it, so its
-// name would be a name nothing could reference, and it has none.
+// a side of the other, which nothing names. Its value is taken through the
+// outcome of the selection around it, so its name would be a name nothing
+// could reference, and it has none.
 const NoOutcome OutcomeID = -1
 
 // Ownership is an outcome slot's annotation (plan §8).
@@ -163,7 +163,7 @@ func sourceIndex(side []Node) int {
 
 // Check evaluates one comparison (plan §4): its outcome is the left operand,
 // and a slot yields where every selection yielded it and the comparison holds.
-// A mapping takes the outcome as a value; where none does, it is only tested.
+// Where neither a mapping nor another node takes its value, it is only tested.
 // Selections that can fail run first, each for the slots the ones before it
 // yielded, and the others where the operands spell them. An && there gives its
 // final side's value; its other sides are selections or work nothing reads.
@@ -463,7 +463,7 @@ func (*Gate) node()  {}
 
 // Outcome is a node whose outcome a mapping can take: an eval, a check, a
 // first or a last. A gate is no outcome, and a first or a last nested as a
-// side of the other binds none, though its value still reaches a mapping.
+// side of the other binds none, though its value can still be taken.
 // MayFail reports one a failure can keep from yielding, wherever it sits.
 type Outcome interface {
 	Node
@@ -937,8 +937,8 @@ func appendTested(tested []Supplier, node Node) []Supplier {
 	return tested
 }
 
-// appendTestedSide adds the evals and checks of a side whose value a mapping
-// takes that are only tested, as appendRegionLeaves adds a region's that gives
+// appendTestedSide adds the evals and checks of a side whose value is taken
+// that are only tested, as appendRegionLeaves adds a region's that gives
 // no value of its own: of the node an align repeats, which passes its value
 // on, and of each selection.
 func appendTestedSide(tested []Supplier, side []Node) []Supplier {

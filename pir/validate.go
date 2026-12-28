@@ -354,7 +354,7 @@ func evaluates(node Node, expr ast.Expression) bool {
 }
 
 // validateUnmanaged checks that node, whose operators hold a condition, holds
-// no heap value, which no plan of one decides yet (plan §12).
+// no heap value, since no release says yet where to free one (plan §12).
 func validateUnmanaged(plan, node string, slots []Slot) error {
 	for s, slot := range slots {
 		if slot.Ownership != Unmanaged {
