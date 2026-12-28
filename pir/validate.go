@@ -69,13 +69,14 @@ func (p *AssignPlan) validateValues(next int, compatible func(target, outcome Ty
 
 	slots := 0
 	for i, node := range region {
-		if !slices.Contains(roots, i) {
+		if i != roots[0] {
 			if err := validateSelectionNode(p.Label, next, node, children[i], compatible); err != nil {
 				return 0, err
 			}
 			next += Outcomes(node)
 			continue
 		}
+		roots = roots[1:]
 
 		switch n := node.(type) {
 		case *Eval:
