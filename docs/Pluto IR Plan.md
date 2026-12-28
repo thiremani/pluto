@@ -167,7 +167,7 @@ first, each with the operands it needs evaluated by the same rule, and a slot
 stops at its first failed check. Checks that do no work run before those that
 do, each group in source order (decided 2026-12-28); *work* here is a call, a
 `⊕`, an array literal, or a `÷` or `%` by anything but a nonzero integer
-literal, which can print, stop the program or allocate. The scope's other work
+literal, what can print or stop the program. The scope's other work
 then runs in source order, only for the slots that passed, reusing what the
 checks computed; a call that feeds several slots runs when any of them passed,
 and a suppressed scope releases what its checks allocated. So
@@ -3111,11 +3111,13 @@ way it goes: that way 58 of 138 loops measured ran over 5% slower than on
 legacy lowering, by up to 4 times. So conditions on numbers that do no work
 run one after another with no branch between them, and one branch goes around
 the rest of the node's work. A call, a divide that can stop and an eval's read
-keep a branch of their own. The value of an `&&` below an operator is computed
-on a path of its own, with a zero stored where it does not run, as on legacy
-lowering: LLVM makes a small value there a select, but not where the value
-shares its path with the operator. In milliseconds, over 40 million iterations
-with `r` random from 0 to 1023, `Sq` one multiplication and `Big` six
+keep a branch of their own. So does a condition that does work and holds more
+than numbers, such as a comparison of strings in an `&&`: what it builds is
+released on the path that built it. The value of an `&&` below an operator is
+computed on a path of its own, with a zero stored where it does not run, as on
+legacy lowering: LLVM makes a small value there a select, but not where the
+value shares its path with the operator. In milliseconds, over 40 million
+iterations with `r` random from 0 to 1023, `Sq` one multiplication and `Big` six
 remainders:
 
 | statement | legacy | planned |
@@ -3156,8 +3158,8 @@ array comparison; and a ranged statement. Pinned by
 hand-built plans by `pir`'s `TestSelectionsOrder`, `TestValidateAccepts`,
 `TestElaborate`, `TestValidateSelectionsRejects` and `TestRenderSelections`, and
 at run time, with leak checks, by `cond/value_cond_expr`'s blocks from
-`PosNotYet` to `PosNested`, `cond/logical_ops`' `AndValueOrder`,
-`AndValueSkip`, `AndValueSlots` and `AndAfterApart`, and
+`PosNotYet` to `PosSkippedString`, `cond/logical_ops`' `AndValueOrder`,
+`AndValueSkip`, `AndValueSlots`, `AndValueShared` and `AndAfterApart`, and
 `numeric/divide_checked`'s statements that keep their value. The stop test holds
 the string forms that still stop, `in_bounds_read_beside_a_later_check` and
 `divide_before_a_later_and_value`.
@@ -3288,7 +3290,10 @@ infix, prefix, calls, array indexing, and array-literal cells:
 - Move affine form recognition and whole-domain versioning (`isFastAffineAccess`,
   the decision side of `withLoopNestVersioned`) into the builder; the checked
   path stays the semantics-first fallback. Remove AST-pointer-identity
-  decisions and statement bounds orchestration.
+  decisions and statement bounds orchestration. Planned conditions that run
+  with no branch between them guard their calls and divides through the same
+  bounds stack (`withWorkGuard`, Step 6's eleventh slice), so that part stays
+  until they have a guard of their own.
 - Affine proofs use overflow-safe arithmetic throughout — coefficients,
   endpoints, negative steps, extreme `I64` bounds — extending `addInt64` and
   `mulInt64`; the current guard already checks its endpoints at run time

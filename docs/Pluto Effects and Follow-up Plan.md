@@ -172,8 +172,7 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   ([#204](https://github.com/thiremani/pluto/pull/204), for
   [#161](https://github.com/thiremani/pluto/issues/161)'s rows 2–3), a
   comparison inside another one's operand, and a condition in an index or a
-  range bound. Checks that call, divide or allocate nothing now run before those
-  that do.
+  range bound. Checks that do no work (IR plan §3) now run before those that do.
 - [ ] Finish Step 6 and the outstanding Step 4 and 5 cases as their dependencies
   land. Cover the strings and arrays an operator makes from a condition (#161's
   rows 2–3 in their string and array forms), then failing call arguments (matrix

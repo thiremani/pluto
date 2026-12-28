@@ -277,8 +277,8 @@ func appendSideSelections(held selectionGroups, sides []ast.Expression, split bo
 }
 
 // DoesWork reports an expression that holds a call, a ⊕, an array literal, or
-// a divide that can stop: work that can print, stop the program or allocate,
-// which a failed check that does none can skip.
+// a divide that can stop: what can print or stop the program, which a failed
+// check that does none can skip.
 func DoesWork(expr ast.Expression) bool {
 	switch e := expr.(type) {
 	case *ast.CallExpression, *ast.ArrayLiteral:
