@@ -3019,6 +3019,67 @@ x, k, s, r`)
 	}
 }
 
+// functionIR returns the IR of a function of params, called with args, that
+// keeps 5 where expr does not yield. Nothing in it folds, as its body does not
+// know its parameters.
+func functionIR(t *testing.T, module, params, args, expr string) string {
+	t.Helper()
+	ir, _ := compileScriptAndCodeIR(t, module, "r = F("+params+")\n    r = 5\n    r = "+expr+"\n", "d = [1 2]\nd\nF("+args+")")
+	return ir[strings.LastIndex(ir, "\ndefine "):]
+}
+
+// Plan §16 Step 6, eleventh slice: a number's conditions that do no work run
+// with no branch between them, ahead of the reads beside them, and one branch
+// goes around the operators. The bit it tests also chooses the value that lands.
+func TestPlanChecksShareOneBranchIR(t *testing.T) {
+	sum := functionIR(t, "planChecksInSum", "a, b", "1, 3", "(a > 0) + (b > 2)")
+	entry := irBlock(sum, "entry")
+	require.Equal(t, 2, strings.Count(entry, "icmp sgt i64"))
+	require.NotContains(t, entry, "slot_held", "no check waits for the one before it")
+	need := irCapture(t, entry, `br i1 (%need\d*), label %sel_if,`)
+	require.Contains(t, irBlock(sum, "sel_if"), "add i64")
+	require.Contains(t, irBlock(sum, "sel_cont"), "select i1 "+need+",")
+
+	inside := irBlock(functionIR(t, "planCheckInsideCheck", "a, b", "1, 3", "((a > b) + 1) > 2"), "entry")
+	require.Equal(t, 2, strings.Count(inside, "icmp sgt i64"), "a check and the operator over it take no branch inside another")
+	require.Regexp(t, `select i1 %check_held\d*,`, inside)
+
+	onRead := functionIR(t, "planChecksOnRead", "a, b, d", "1, 3, d", "(d[b] > 1) + (a > 0)")
+	require.Equal(t, 1, strings.Count(onRead, ", label %sel_if"), "a check on a read adds no branch around its comparison")
+
+	read := functionIR(t, "planChecksBeforeRead", "a, b, d", "1, 3, d", "d[b] + (a > 0)")
+	held := irCapture(t, irBlock(read, "entry"), `(%gt_I64\d*) = icmp sgt i64`)
+	require.Contains(t, irBlock(read, "entry"), "br i1 "+held+", label %whole_if,")
+	require.Contains(t, irBlock(read, "whole_if"), "%idx_in_bounds = icmp ult")
+}
+
+// Plan §16 Step 6, eleventh slice: the value of an && below an operator runs on
+// a path of its own, which leaves a zero where it did not run, before the
+// operator's branch: LLVM makes a small value a select there, and not where it
+// shares that branch. A check that does work has run by then, so it does not
+// hold the value back.
+func TestPlanAndValueOwnPathIR(t *testing.T) {
+	ir := functionIR(t, "planAndValue", "a, b", "7, 3", "((a > 5) && (a * b)) + 1")
+	require.Contains(t, irBlock(ir, "entry"), "label %and_value_if,")
+	require.Contains(t, irBlock(ir, "and_value_if"), "mul i64")
+	require.Contains(t, irBlock(ir, "logical_seed_0_if"), "store i64 0, ptr %logical_slot_0.mem")
+	require.Contains(t, irBlock(ir, "sel_if"), "add i64 %logical_slot_0, 1")
+
+	after := functionIR(t, "planAndValueAfterWork", "a, b", "7, 3", "((a ÷ b) > 1) + ((a > 5) && (a * b))")
+	require.Contains(t, irBlock(after, "and_value_if"), "mul i64")
+}
+
+// Plan §16 Step 6, eleventh slice: a check compares on every path, so what did
+// not run reads there as a zero, not as memory nothing stored: an element out
+// of bounds, or a divide whose slot failed.
+func TestPlanSkippedValuesCompareAsZeroIR(t *testing.T) {
+	read := functionIR(t, "planSkippedRead", "a, b, d", "1, 3, d", "(d[b] + (a > 0)) > 2")
+	require.Regexp(t, `%value_or_zero = select i1 %idx_in_bounds, i64 %\w+, i64 0\n`, read)
+
+	divide := irBlock(functionIR(t, "planSkippedDivide", "a, b", "1, 3", "((a > 0) ÷ b) > 0"), "entry")
+	require.Regexp(t, `store i64 0, ptr %slot_value\.mem, align 8\n\s+br i1 %gt_I64, label %slot_need_if,`, divide)
+}
+
 // A side after one whose slots yield apart runs where some slot it needs held
 // (plan §4), and each slot's operators only where that slot is needed: the
 // side's calls build both slots in the block the side's bit admits, and each
