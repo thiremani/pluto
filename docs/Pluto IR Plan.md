@@ -5,8 +5,8 @@ in progress (five slices landed: heap values and ownership elaboration,
 calls and multi-output outcomes, function bodies and output targets,
 ordinary prints, then block-layout literals), Step 5 in progress (two
 slices landed: assignments whose value holds a checked index read, then the
-fallback after one), Step 6 in progress (ten slices landed, the latest
-borrowing element, row and column reads)
+fallback after one), Step 6 in progress (eleven slices landed, the latest
+planning conditions under an operator, for numbers)
 
 **Scope:** A typed, structured execution plan for one Pluto statement
 
@@ -103,7 +103,7 @@ A print plan is its own side-effecting plan type, **`PrintPlan`**, modeling
 call-merge rule applies to it: any unresolved argument suppresses the
 complete invocation, exactly as an OOB argument keeps `Id(arr[oob])`'s whole
 output tuple old. For each admitted point, `PrintPlan` runs every argument's
-checks first, in source order (evaluation order, below); the first failure
+checks first (evaluation order, below); the first failure
 suppresses the invocation, and only when every check passes does it finish
 the remaining argument outcomes and invoke print **exactly once** — an
 unresolved argument emits neither content nor newline. A `fallback` resolves
@@ -163,16 +163,22 @@ whose plan is then the statement gate on a statement with no targets.
 resolver closes — an RHS slot, a print invocation, a collector cell, a
 `fallback`'s left side — and its *checks* are the comparisons and checked
 accesses whose failure reaches that resolver. Each scope runs its checks
-first, in source order, each with the operands it needs evaluated by the same
-rule, and a slot stops at its first failed check. The scope's other work then
-runs in source order, only for the slots that passed, reusing what the checks
-computed; a call that feeds several slots runs when any of them passed, and a
-suppressed scope releases what its checks allocated. So
+first, each with the operands it needs evaluated by the same rule, and a slot
+stops at its first failed check. Checks that do no work run before those that
+do, each group in source order (decided 2026-12-28); *work* here is a call, a
+`⊕`, an array literal, or a `÷` or `%` by anything but a nonzero integer
+literal, which can print, stop the program or allocate. The scope's other work
+then runs in source order, only for the slots that passed, reusing what the
+checks computed; a call that feeds several slots runs when any of them passed,
+and a suppressed scope releases what its checks allocated. So
 `r = Pair(Loud(a), c > 5)` runs `Loud` only when `c > 5`,
-`x = F(io(), arr[oob])` runs neither `io()` nor `F`, and in a body that sets
-`res = 1` first, `res = Fact(n - 1) * (n > 1)` stops recursing at `n = 1`: a
-comparison guards the work beside it wherever it is written, as a gate or an
-`&&` left side does. The builder makes the order explicit, emitting a scope's
+`x = F(io(), arr[oob])` runs neither `io()` nor `F`,
+`x = arr[7 ÷ n] + (n != 0)` divides only where `n` is not 0, and in a body that
+sets `res = 1` first, `res = Fact(n - 1) * (n > 1)` stops recursing at `n = 1`:
+a comparison that does no work guards the work beside it wherever it is
+written, as a gate or an `&&` left side does. An `&&`'s sides still run left to
+right, so a check in one waits for the working checks of the sides before it.
+The builder makes the order explicit, emitting a scope's
 checks first. Each check that fails removes its slot from the scope's need,
 the rest of the scope's work runs only for the slots left, and each node
 passes that need on to the nodes it reads, so no region marks the work a
@@ -185,22 +191,25 @@ supplies the need it starts from, as a print's invocation does for its
 arguments, and the left side of an `||` is a scope of its own, so its failed
 checks leave its fallback to run.
 
-Today's lowering already follows this order for comparisons: extraction
+Legacy lowering runs comparisons first too, in source order: extraction
 evaluates each one under a guard of those before it, and the other operands
 run under a guard of the checks, so `a, b = Pair(1 > 2, Loud(7) > 0)` and
 `(1 > 0) && ((1 > 2) + Loud(1))` call no `Loud`. The rest of the order is a
 **behavior change**: a checked access becomes a check, so `Loud(1) + arr[oob]`
 stops calling `Loud`, and an OOB print argument suppresses the invocation
-instead of printing its materialized zero (§9); and an `||` that can't fail
-becomes work, so `((1 > 9) || Loud(2)) + (1 > 2)` stops calling `Loud`.
+instead of printing its materialized zero (§9); an `||` that can't fail
+becomes work, so `((1 > 9) || Loud(2)) + (1 > 2)` stops calling `Loud`; and a
+check that does work waits for those that do none, so
+`(Loud(1) > 0) + (1 > 2)` stops calling `Loud`.
 
 Step 6 makes these changes for non-ranged statements and prints, including
-the checked-only assignments Step 5 migrates in today's order; ranged
-statements and collector cells take the order when they migrate in Steps 7
-and 8. Effects follow the same order: a check's calls run before the work it
-gates, so `x = io() + (io() > 0)` runs the second `io()` first, and a
-statement boundary keeps text order (`v = io()`, then `x = v + (v > 0)`). The
-regressions in §17 pin each change.
+the checked-only assignments Step 5 migrated in legacy lowering's order; since
+its eleventh slice every scope PIR plans takes the order. Ranged statements and
+collector cells take it when they migrate in Steps 7 and 8. Effects follow the
+same order: a check's calls run before the work it gates, so
+`x = io() + (io() > 0)` runs the second `io()` first, and a statement boundary
+keeps text order (`v = io()`, then `x = v + (v > 0)`). The regressions in §17
+pin each change.
 
 Prints are migration scope, not a future extension: today's
 `compilePrintStatement` consumes the conditional-extraction and
@@ -836,8 +845,8 @@ new value, so `[old]` says which value is freed, as `[on-skip]` says on
 which path a release runs.
 
 The failure paths take §3's checks-first order, which Step 6's eighth slice
-brought to checked accesses and its ninth to a check's `&&`s and to the
-`||`s that cannot fail:
+brought to checked accesses, its ninth to a check's `&&`s and to the `||`s that
+cannot fail, and its eleventh to every condition a planned eval or check holds:
 a failed read builds no value for its missing element, and its failure
 scope's other work does not run, so `s = sarr[i] || h` has nothing to release
 where it falls back. Before that slice the lowering gave a failed read an
@@ -908,25 +917,31 @@ names. A slot a node built with its others where no slot needed it is released
 by `drop %t2#0 [unneeded]`, after the `[on-skip]` and `[on-fallback]` releases
 and before the discarded and replaced ones.
 
-Each `||` a check's operands hold below their operators is one of its
-selections (Step 6's seventh slice), and so is each checked read there, as
-each checked read below an eval's operators or in its range's bounds is one
-of the eval's (the eighth slice). An `&&` there is split (the ninth slice):
-each side before its final one that is a selection itself is one the check
-only tests, any other such side holds the check's selections as an operand
-does, and the final side stands in its place, its own `||`s, reads and
-comparisons the check's selections. That `first`, `check` or `eval` binds its
+Each `||`, comparison and checked read that an eval or a check holds below its
+operators, in a range's bounds or in the operands of a read is one of the
+node's *selections*: a check's `||`s since Step 6's seventh slice, checked
+reads since the eighth, and the rest since the eleventh. An `&&` there is split
+(the ninth slice): each side before its final one that is a selection itself is
+one the node only tests, any other such side holds the node's selections as an
+operand does, and the final side stands in its place, its own `||`s, reads and
+comparisons the node's selections. That `first`, `check` or `eval` binds its
 outcome on lines of its own just before the node, in the node's region, a
-read inside another's operands just before that read, and the node's operand
-spells the subtree as the outcome,
+selection inside another's operands just before that one, and the node's
+operand spells the subtree as the outcome,
 `%t5 = check I64, I64 (Pair(10, 10) ÷ %t2) > 0`, an `&&` keeping its final
 side and the work of its other sides,
 `%t2 = check I64 ((%t0 && Loud(1)) + ((%t1 + Loud(2)) && Loud(3))) > 0`.
-A check's selections that can fail come first, then the `||`s that cannot,
-each in source order. The ones that can fail run before the check's own
-work, and an `||` that cannot fail runs as that work, where the check's
-operand spells it, as does a side before an `&&`'s final one that is no
-selection itself, whose value nothing reads (§3).
+A node's selections come in §3's order: those that can fail and do no work,
+then those that can fail and do, then the `||`s that cannot fail, each group in
+source order, except that one that does work in a side of an `&&` holds back
+those of the sides after it. The ones that can fail run before the node's own
+work, and an `||` that cannot fail runs as that work, where the node's operand
+spells it, as does a side before an `&&`'s final one that is no selection
+itself, whose value nothing reads.
+A node that holds a comparison, an `||` or an `&&` below its operators holds no
+heap value, and neither does the `first` or `check` it reads there: what the
+node built where its selections yielded would be released where that work ran, a
+scope no release records yet.
 A region's value is its
 last node. A check or an eval comes just after its selections, and an
 `align` or an `all` just after the node it names, which may be an `eval`, a
@@ -1136,10 +1151,11 @@ The validator rejects a plan unless:
     every textual reference is unambiguous; a named node exposes its
     allocated name to validation. Names are display labels that lowering
     never parses.
-25. In every failure scope, the checks run in source order, every `eval`
-    that runs before a check supplies that check or an earlier one, and the
-    scope's other work runs only after its checks pass (§3). Enforced from
-    Step 6, which revisits the checked-only plans Step 5 builds in today's
+25. In every failure scope, the checks that do no work run first and those
+    that do after them, each group in source order, every `eval` that runs
+    before a check supplies that check or an earlier one, and the scope's
+    other work runs only after its checks pass (§3). Enforced from Step 6,
+    which revisits the checked-only plans Step 5 builds in legacy lowering's
     order; later steps build their plans this way from the start.
 26. A mapping's sources all store, or none does: whether a binding holds heap
     once the statement ends is fixed before it runs, whichever source yields,
@@ -1970,7 +1986,9 @@ and at run time by `array/oob_fallback`.
   fail as the check's own work, where its operand spells it, so
   `x = (((1 > 0) && Loud(3)) + ((1 > 9) || Loud(2))) > 0` calls `Loud(3)`
   first, and `x = (Loud(1) + ((1 > 9) || Loud(2))) > 0` calls `Loud(1)`
-  first.
+  first. The eleventh slice completes the order: an eval's conditions take it
+  too, and the checks that do no work run first, so with `n = 0`,
+  `x = ((7 ÷ n) > 0) + (n != 0)` keeps `x` without dividing.
   Legacy lowering, which PIR is planned to replace, keeps its slices.
 - Ownership of `first` and `last` sides and repeated values comes from
   elaboration (§8), as for every other outcome: each side stays a borrow of
@@ -2038,8 +2056,8 @@ and at run time by `array/oob_fallback`.
   arguments take the same rule. After #123 no non-ranged call
   defers here for its callee's write effects. `value_cond_expr`'s `Pos` blocks
   pin that no call beside a failed check runs, in values, calls, cells and
-  prints, and its `PosNotYet` block pins the evaluation still to change, so that
-  block's `called` lines go here (`pgA`'s went with the eighth slice).
+  prints. Its `PosNotYet` block pinned the evaluation still to change; the
+  eighth slice removed `pgA`'s `called` line and the eleventh `pgB`'s.
 - Prints as calls (§3), in their own PR after row 6c's calls plan: every
   non-ranged print, the ordinary ones Step 4 planned as `PrintPlan`s and those
   still on legacy lowering, lowers from a plan with no targets whose
@@ -2622,8 +2640,9 @@ The sixth slice's `p, q = (Pair(1, 2) + arr[0]) && 7` now plans.
 Pinned by `TestPlanGoldenSlots`, `TestPlanSlotWorkRunsWhereNeeded`,
 `TestPlanReleasesUnneededSlotWhereItsNodeRanAlone` and
 `TestPlanRouterRejections` (`gp, gs`, `gm`, `ld, le`, `fm, fn`, `rm, rn`,
-`bo, bp` and `vo, vp` plan; `mk, ml`, `ro, rp`, `hl, hm`, `io, iz` and
-`op, oq` do not), on hand-built plans by `pir`'s `TestValidateAccepts`,
+`bo, bp` and `vo, vp` plan; `mk, ml`, `ro, rp`, `hl, hm` and `io, iz` do not,
+and `op, oq` does since the eleventh slice), on hand-built plans by `pir`'s
+`TestValidateAccepts`,
 `TestElaborate`, `TestValidateSlotsRejects` and `TestRenderSlots`, and at run
 time, with leak checks, by `cond/logical_ops` (`GatePairsInOr`,
 `NeedReadBeforeCall`, `AlignedFirstOwnYield`, `AlignedAndBeforeFallback`,
@@ -2663,7 +2682,8 @@ assign u, v
 ```
 
 A check's selections bind their outcomes just before it, in source order
-(failing ones first since the eighth slice), in whatever region holds it:
+(failing ones first since the eighth slice, and of those the ones that do no
+work first since the eleventh), in whatever region holds it:
 the values', a side, or the one before a gate, which
 takes its last node. No commit mapping takes the outcome of a check's
 selection. Each of a check's selections runs for the slots its context needs
@@ -2689,7 +2709,7 @@ What a selection only tests, as a `last`'s earlier side, is released where it
 was built, as anywhere: `x = (MkStr(1) > "a" && 5 || 7) > 0` drops the string
 `MkStr` built with `drop %t1`. The validator holds a check's selections to
 every `||` and `&&` its operands hold below their operators, in source order
-(failing ones first since the eighth slice), a `first` for an `||` and a
+(in §3's since the eleventh slice), a `first` for an `||` and a
 `last` for an `&&` (since the ninth slice, the selections its sides are or
 hold), each with one slot or
 the check's own, found just before
@@ -2707,10 +2727,12 @@ Staying legacy: an `||` or `&&` that supplies a heap value
 (`MkStr(x) > (s > "z" || "b")`), one under a comparison or a call inside the
 operand (`((x > 9) + 1) > 0`, `Both(x > 2 || 7) > Both(1)`), and a value
 whose top is an operator over a condition, a comparison that would have one
-included (`p, q = A' + ((A' || 7 ÷ z) > -99)`, with `A'` a check).
+included (`p, q = A' + ((A' || 7 ÷ z) > -99)`, with `A'` a check). The eleventh
+slice plans the first of the third pair and, for numbers, the last.
 
 Pinned by `TestPlanGoldenSelections` and `TestPlanRouterRejections` (`nc, nd`
-plans; `nh`, `no` and `nn` do not), on hand-built plans by `pir`'s
+plans; `nh` and `no` do not, and `nn` does since the eleventh slice), on
+hand-built plans by `pir`'s
 `TestValidateAccepts`, `TestValidateSelectionsRejects` and
 `TestRenderSelections`, and at run time, with leak checks, by `cond/logical_ops`
 (`NamedGate`, `NamedSkipsWork`, `NamedReleasesTested`, `NamedSlotSides`,
@@ -2779,7 +2801,7 @@ fails first. That order is the first bullet's stopgap: an `&&` runs whole,
 so the three statements listed there still run out of §3's order, and the
 first now calls its two `Loud`s in the reverse of master's order, until the
 ninth slice splits the `&&` and runs those `||`s as the check's work
-(below).
+(below). The eleventh puts the failing ones that do no work first.
 
 Over the fixtures, the same 4041 statements plan as on master, in every test
 directory, and the four benchmarks' machine code is unchanged.
@@ -2796,8 +2818,9 @@ with its read in bounds, where the zero divisor still stops. Pinned by
 `TestRenderChecksFirst`, and at run time, with leak checks, by
 `cond/logical_ops`' checks-first blocks, `ChecksFirstDivideSkip` to
 `ChecksFirstCmpPass`. The stop test's `read_beside_a_later_check` and
-`fallback_before_a_failed_check` stop until a value whose top is an operator
-over a condition plans, and `ranged_check_before_a_divide` until Step 7.
+`fallback_before_a_failed_check` stopped until the eleventh slice planned a
+value whose top is an operator over a condition, for numbers; their string
+forms still stop, and `ranged_check_before_a_divide` does until Step 7.
 
 **Ninth slice landed — a check takes its `&&`s apart.** An `&&` below a
 check's operators is no `last` of its own. Each side before its final one
@@ -3035,6 +3058,109 @@ two prints after `RepeatMaskRight`) and replaced targets (`RangeOldMatrix`,
 `mem/leak/oob_paths`' `LeakCompareStrOOB`, `array/array`'s mask over a column,
 and `array/oob_skip`'s `RowOOBSkipsCall` and `RowFarOOB` (a cell of a row out
 of bounds runs no call and reads no memory).
+
+**Eleventh slice landed — conditions under an operator, for numbers.** A value
+that applies an operator to a condition plans, as in `x = (a > 0) + 1`, and so
+do a comparison inside another one's operand, `x = a > n > -1`, a condition in
+an index or a range's bound, `s = ws[n > 0]` and `r = 0:(a > 3)`, and each of
+these where a gate or a side of an `&&` only tests it, `x = d[n > 0] 9`. The
+plan text has nothing new, since an eval holds its conditions as a check does,
+as its selections (§12). With `d = [1 2]`, `n = 0` and `x = 5`, this statement
+keeps 5, where legacy lowering stopped the program:
+
+```text
+assign x
+    source
+        x = (d[9] + 1) + ((7 ÷ n) > 0)
+
+    execute
+        %t0 = eval I64 d[9] [on-oob=skip]
+        %t1 = check I64 (7 ÷ n) > 0
+        %t2 = eval I64 (%t0 + 1) + %t1
+
+    commit
+        x = %t2 [on-skip=keep]
+```
+
+The order is what changes for programs. An eval's conditions run before the
+rest of its work, and in every planned eval and check the conditions and reads
+that do no work run before those that do (§3). With `a = 7` besides,
+`x = ((a > 9) || Quo(7, n)) + (n != 0)` and `x = ((7 ÷ n) > 0) + (n != 0)` keep
+5 where they stopped the program. `x = ((1 > 9) || Loud(2)) + (1 > 2)`,
+`x = (1 > 0 && Loud(5)) + d[9]`, `x = d[9] + (Loud(1) > 0)` and
+`x = (Loud(1) > 0) + (n > 0)` keep 5 without calling `Loud`, and
+`k = Loud(1) + ((1 > 9) || Loud(2))` calls 1, then 2, where it called 2 first.
+One kind of statement goes the other way: a read whose index does work, beside
+a condition that does some too, now runs in its turn, where legacy lowering ran
+every comparison first. `x = d[7 ÷ n] + (Loud(n) > 0)` therefore stops the
+program, where it kept 5.
+
+An eval whose conditions are all `||`s that cannot fail, as in
+`k = (n > 0 || a) + 1`, always yields, so its mapping carries no skip policy and
+its store sits behind no branch. An eval that reads a condition of several
+slots has slots that yield apart, so each lands on its own. `pir.Selections` is
+the one walk that says what a node reads through its selections, in which order
+they run and which of them it only tests. The builder plans what it lists, and
+the validator rejects an eval or a check whose selections differ from it, or
+whose selection another kind of node computes. It also rejects an eval of a
+comparison, an `||` or an `&&`, one that is only tested and cannot fail, and a
+heap value in a node that holds a condition below its operators.
+
+A branch around each check is slow where no pattern tells the processor which
+way it goes: that way 58 of 138 loops measured ran over 5% slower than on
+legacy lowering, by up to 4 times. So conditions on numbers that do no work
+run one after another with no branch between them, and one branch goes around
+the rest of the node's work. A call, a divide that can stop and an eval's read
+keep a branch of their own. The value of an `&&` below an operator is computed
+on a path of its own, with a zero stored where it does not run, as on legacy
+lowering: LLVM makes a small value there a select, but not where the value
+shares its path with the operator. In milliseconds, over 40 million iterations
+with `r` random from 0 to 1023, `Sq` one multiplication and `Big` six
+remainders:
+
+| statement | legacy | planned |
+|---|---|---|
+| `x = (r > 511) + (((i % 7) > 2) && (i % 5))` | 70.6 | 70.9 |
+| `x = ((r > 511) && (i % 5)) + 1` | 53.4 | 53.4 |
+| `x = ((r > 511) && ((i % 7) > 2) && (i % 5)) + 1` | 156.7 | 68.2 |
+| `x = (Sq(i % 7) > 4) + (r > 511)` | 67.7 | 78.3 |
+| `x = (Big(i) > 9) + (r > 511)` | 134.3 | 261.0 |
+
+In the last two the call comes before a condition that does no work, and now
+runs only where that condition holds, where legacy lowering ran it every time.
+`Big` sits behind a branch, which the processor guesses wrong half the time
+here, at about 22 cycles a miss; where `r` keeps its value for 512 iterations
+it guesses right, and the loop takes 127 ms against 141. LLVM runs `Sq` every
+time all the same and spends three more instructions on dropping its value.
+Either call on a line of its own runs every time, at legacy lowering's speed.
+
+Over the fixtures, the 4694 statements that planned on master still plan, with
+the same text, and 115 more do: 52 in `cond/value_cond_expr`, 38 in
+`numeric/divide_checked`, 19 in `cond/logical_ops`, 3 in `numeric/shift`, and
+one each in `array/oob_fallback`, `math/rec` (`SumDown`) and `cond/empty_range`
+(`KeepRange`). Their output differs only in the `called 2` line before
+`PosNotYet`, which goes. With the router held to what it admitted before, the
+machine code of 87 of the 89 programs is the same; `cond/logical_ops` and
+`numeric/divide_checked` differ, since checks that already planned take the
+same lowering.
+
+Staying legacy: a string or an array that an operator makes from a condition,
+or a comparison takes from one, `s = (n > 0 && t) ⊕ "!"` (next, and the plan
+text leaves open which owner a borrow names where an `||` can give either of
+two bindings' strings); a condition in a call argument, a cell or a print; an
+array comparison; and a ranged statement. Pinned by
+`TestPlanGoldenOperatorConditions`, `TestPlanChecksShareOneBranchIR`,
+`TestPlanAndValueOwnPathIR`, `TestPlanSkippedValuesCompareAsZeroIR` and
+`TestPlanRouterRejections` (`gc`, `lc`, `fo`, `fq`, `fh`, `fk`, `op, oq` and
+`nn` plan; `nh`, `no`, `na`, `nb`, `nl`, `hv`, `hc`, `hs` and `hf` do not), on
+hand-built plans by `pir`'s `TestSelectionsOrder`, `TestValidateAccepts`,
+`TestElaborate`, `TestValidateSelectionsRejects` and `TestRenderSelections`, and
+at run time, with leak checks, by `cond/value_cond_expr`'s blocks from
+`PosNotYet` to `PosNested`, `cond/logical_ops`' `AndValueOrder`,
+`AndValueSkip`, `AndValueSlots` and `AndAfterApart`, and
+`numeric/divide_checked`'s statements that keep their value. The stop test holds
+the string forms that still stop, `in_bounds_read_beside_a_later_check` and
+`divide_before_a_later_and_value`.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 
@@ -3334,17 +3460,18 @@ immediate deletion at the last consumer.
   `x = Loud(1) + (Loud(2) > 0)` prints `called 2` before `called 1`; and a
   recursion guarded by a comparison beside its call terminates
   (`res = Fact(n - 1) * (n > 1)`)
-- checks stop at the first failure and otherwise keep source order:
-  `a, b = Pair(1 > 2, Loud(7) > 0)` and `"print", 1 > 2, Loud(8) > 0` call no
+- checks stop at the first failure, the ones that do no work running first and
+  each group keeping source order: `a, b = Pair(1 > 2, Loud(7) > 0)`,
+  `a, b = Pair(Loud(7) > 0, 1 > 2)` and `"print", Loud(8) > 0, 1 > 2` call no
   `Loud`; `y = (Loud(1) > 0) + (Loud(2) > 0)` prints `called 1` before
   `called 2`; a later failed check releases what earlier checks allocated
-  (`"p", ("x" ⊕ s) > "a", 1 > 2`, leak-checked); and sibling right-hand
+  (`"p", ("x" ⊕ s) > "a", Loud(1) > 2`, leak-checked); and sibling right-hand
   sides stay separate scopes, so `c, d = 3 > 5, Loud(10)` calls `Loud` and
   sets `d` (§3)
 - a check's dependencies run once: `y = (Loud(1) > 0) + 1` calls `Loud` once
   and adds 1 to its result, and with `Wrap` returning a heap string,
-  `"p", Wrap(s) > "a", 1 > 2` releases `Wrap`'s result when the later check
-  fails (leak-checked)
+  `"p", Wrap(s) > "a", Loud(1) > 2` releases `Wrap`'s result when the later
+  check fails (leak-checked)
 - failures stay in their scope: a failure an `||` resolves is no check of the
   scope around it, so `x = Loud(1) + ((1 > 2) || 5)` calls `Loud` and gives
   6, and a call a surviving slot needs still runs, so

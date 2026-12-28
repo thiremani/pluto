@@ -532,48 +532,62 @@ shape — unresolved meaning no closer resolver claimed it first: in
 A **failure scope** is the region one resolver closes — an RHS slot, a print
 invocation, a collector cell, an `||`'s left side — and its **checks** are the
 comparisons and checked accesses whose failure reaches that resolver. Each
-scope runs its checks first, in source order, each with the operands it needs
-evaluated by the same rule, and a slot stops at its first failed check. The
-scope's other work then runs in source order, only for the slots that passed,
-reusing what the checks computed; a call that feeds several slots runs when
-any of them passed. A failed slot runs nothing beyond its checks (`Loud`
-prints its argument and returns it):
+scope runs its checks first, each with the operands it needs evaluated by the
+same rule, and a slot stops at its first failed check. Checks that do no work
+run before those that do, each group in source order. The scope's other work
+then runs in source order, only for the slots that passed, reusing what the
+checks computed; a call that feeds several slots runs when any of them passed.
+A failed slot runs nothing beyond its checks (`Loud` prints its argument and
+returns it):
 
 ```pluto
 r1, r2 = Pair(Loud(a), c > 5)  # c <= 5: Loud doesn't run, r1 and r2 keep old
 x = Loud(1) + arr[i]           # i out of bounds: Loud doesn't run, x keeps old
+x = (Loud(1) > 0) + (c > 5)    # c <= 5: Loud doesn't run, x keeps old
+x = arr[7 ÷ n] + (n != 0)      # n = 0: nothing divides, x keeps old
 res = 1
 res = Fact(n - 1) * (n > 1)    # n <= 1: res stays 1 and Fact isn't called
 ```
 
-A comparison therefore guards the work beside it wherever it is written, as a
-statement gate or an `&&` left side does, and all three skip the same calls. A
+A check does work if it holds a call, a `⊕`, an array literal, or a `÷` or `%`
+by anything but a nonzero integer literal: work that can print, stop the
+program or allocate. Two that do keep their order, so with `n = 0`
+`x = ((7 ÷ n) > 0) + (Loud(n) > 0)` stops.
+
+A comparison that does no work therefore guards every call beside it, wherever
+it is written, as a statement gate or an `&&` left side does. One that does
+work guards the checks after it that do, and all of the scope's other work. A
 failure that a collector cell or an `||` resolves is not a check of the scope
 around it: `Pair(Loud(1), [3 > 5])` calls `Loud` and yields `1 [0]`. Effects
 follow the same order: a check's own calls run before the work it gates, so
 `x = io() + (io() > 0)` runs the second `io()` first, and a statement boundary
 keeps text order (`v = io()`, then `x = v + (v > 0)`).
 
-**Status (decided; PIR Steps 6–8):** today's lowering follows this order for
-comparisons: after a failed comparison, the calls and divides in that slot's
-later checks and other work don't run. An out-of-bounds read is a condition
-wherever one is tested, and where PIR plans its statement it is a check that
-runs first, so `x = Loud(1) + arr[oob]` calls no `Loud`. Elsewhere, as in a
-value whose top is an operator over a condition, it is tested where it is
-read. An `&&` in a planned comparison's operands splits: the checks in the
-sides before its final one are checks of the comparison, and the rest of it
-is work, so `(((1 > 0) && Loud(5)) + arr[oob]) > 0` calls no `Loud`, and
-`(((1 > 0) && Loud(1)) + ((arr[0] + Loud(2)) && Loud(3))) > 0` calls its
-`Loud`s in source order. An `||` runs
-where it stands among the checks, so `((1 > 9) || Loud(2)) + (1 > 2)` calls
-`Loud`, and one that cannot fail runs as a planned comparison's other work,
-in source order, so `(Loud(1) + ((1 > 9) || Loud(2))) > 0` calls `Loud(1)`
-first. A
-comparison with no range runs before the loop of a ranged check beside
-it. A zero divisor stops the program unless a check of its own scope and slot has
-failed by then, so `(arr[oob] + 1) + ((7 ÷ n) > 0)` stops. PIR Step 6 makes
-non-ranged statements and prints check first, and ranged statements and
-collector cells follow when they migrate in Steps 7 and 8.
+An `||` that can fail is one check. One that cannot is work, so
+`((1 > 9) || Loud(2)) + (1 > 2)` calls no `Loud`, and
+`Loud(1) + ((1 > 9) || Loud(2))` calls `Loud(1)` first. An `&&` under an
+operator splits: the checks in its sides are checks of the scope around it, and
+the rest of it is work, so `((1 > 0) && Loud(5)) + arr[oob]` calls no `Loud`,
+and `((1 > 0) && Loud(1)) + ((arr[0] + Loud(2)) && Loud(3))` calls its `Loud`s
+in source order. Its sides still run in order, so a check in a later side waits
+for one in an earlier side that does work: `((Loud(1) > 0) && (c > 5)) + 1`
+calls `Loud` whatever `c` is.
+
+**Status (decided; PIR Steps 6–8):** the statements PIR plans follow this
+order, most assignments with no range among them. The rest keep the older
+lowering: prints, ranged statements, and assignments where an operator makes a
+string or an array from a condition, where a call argument or a cell holds a
+condition or an index read, or where a comparison gives an array mask, with a
+few rarer shapes. It runs a scope's comparisons in source order, whatever work
+they do, each `||` where it stands among them, and tests an out-of-bounds read
+where it is read. After a failed comparison, the calls and divides in that
+slot's later checks and other work don't run there either. So with `t` and `u`
+strings and `Str` returning one, `((t > "z") || Str(2)) ⊕ (u > "z")` still
+calls `Str`, and `(ws[oob] ⊕ "!") ⊕ (Str(7 ÷ n) > "a")` still stops where `n`
+is 0. A comparison with no range runs before the loop of a ranged check beside
+it. PIR Step 6 is planned to make prints and the remaining assignments with no
+range check first, and ranged statements and collector cells follow when they
+migrate in Steps 7 and 8.
 
 ## Why this model
 
@@ -591,9 +605,10 @@ collector cells follow when they migrate in Steps 7 and 8.
   resolver deliberately introduces them (a fresh seed, a cell's zero-fill, an
   explicit `|| 0`). `x ÷ 0` makes no zero either: it stops the program; see
   [Pluto Numeric Semantics](Pluto%20Numeric%20Semantics.md).
-- **Checks guard work:** a slot that fails runs nothing beyond its checks, so
-  a comparison guards the calls beside it wherever it is written — a base
-  case stops a recursion — the same way a statement gate or an `&&` does.
+- **Checks guard work:** a slot that fails runs nothing beyond its checks, and
+  the checks that do no work run first, so a comparison guards the calls beside
+  it wherever it is written — a base case stops a recursion — the same way a
+  statement gate or an `&&` does.
 
 ## Status
 

@@ -89,13 +89,22 @@ that failed stays failed through the checks after it, so
 `p, q = (Pair(1, 1) > Pair(2, n)) + ((Pair(a, a) ÷ Pair(n, 1)) > 0)` keeps `p` and
 sets `q`.
 
+A check that calls and divides nothing runs before one that does, wherever each
+is written, so `x = ((7 ÷ n) > 0) + (n != 0)` and `x = v[7 ÷ n] + (n != 0)` keep
+`x` when `n` is 0. Two that do run left to right
+([checks first](./Pluto%20Conditional%20Value%20Semantics.md#evaluation-order-checks-first)).
+
 These spellings stop despite a check, because today the divide or call runs before
-the check does:
+the check does. The first three stop where an operator makes a string or an array
+from its checks, and in a print, a call argument or a cell. An assignment that
+makes a number from them, as `x = (v[9] + 1) + ((7 ÷ n) > 0)` does, keeps `x`.
 
 - A read runs after the comparison beside it:
-  `x = (v[9] + 1) + ((7 ÷ n) > 0)`.
+  `s = (w[9] ⊕ "!") ⊕ (Str(7 ÷ n) > "a")`.
 - A fallback's right side runs before a later check:
-  `x = ((a > 9) || Div(7, n)) + (n != 0)`.
+  `s = ((t > "z") || Str(7 ÷ n)) ⊕ (u > "z")`.
+- A check that divides runs before a later one that doesn't:
+  `s = (Str(7 ÷ n) > "a") ⊕ (u > "z")`.
 - A comparison with no range runs before the loop of a ranged check beside it:
   `x = (i > 5) + ((7 ÷ n) > 0)`.
 
