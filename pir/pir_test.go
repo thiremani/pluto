@@ -3074,7 +3074,10 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		}, "first %t0 has a value in slot 0, and check %t3 only tests it"},
 		{"SelectionBindsNone", checkSelectionPlan, func(p *AssignPlan) {
 			lastAt(p, 0).Sides[1][0].(*First).Result = NoOutcome
-		}, "check %t6 names %t2, and the first in its place binds no outcome"},
+		}, "first has result ID -1 where 2 is next"},
+		{"SelectionIsAnAlign", checkSelectionGatePlan, func(p *AssignPlan) {
+			p.Execute[0] = &Align{Result: 1, Types: []Type{i64, i64}}
+		}, "*pir.Align in selection position is no first, check, or eval"},
 		{"SelectionSuppliesHeap", checkSelectionTestedPlan, func(p *AssignPlan) {
 			firstAt(p, 0).Sides[1][0].(*Eval).Slots = []Slot{ownedSlot(i64)}
 		}, "first %t0, a selection, takes %t3 slot 0, which is not unmanaged, and check %t4 releases nothing of it"},

@@ -182,23 +182,13 @@ func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (i
 }
 
 // validateRegionTree checks that every node in region has enough preceding
-// nodes on the post-order stack for its direct selections and that each direct
-// child binds the named outcome, returning the top-level roots and
-// direct-selection map.
+// nodes on the post-order stack for its direct selections, returning the
+// top-level roots and direct-selection map.
 func validateRegionTree(plan string, region []Node) ([]Node, map[Node][]Node, error) {
 	roots, children, bad, avail := regionChildren(region)
 	if bad != nil {
 		id, _ := result(bad)
 		return nil, nil, fmt.Errorf("plan %s: %s %%t%d has %d selections, and %d nodes precede it", plan, word(bad), id, selectionCount(bad), avail)
-	}
-	for _, node := range region {
-		direct := children[node]
-		if len(direct) == 0 {
-			continue
-		}
-		if err := validateSelectionBindings(plan, node, SelectionsOf(node), direct); err != nil {
-			return nil, nil, err
-		}
 	}
 	return roots, children, nil
 }
@@ -214,26 +204,6 @@ func validateSelectionNodes(plan string, id int, nodes []Node, children map[Node
 		id += Outcomes(node)
 	}
 	return id, nil
-}
-
-// validateSelectionBindings checks that each direct child in direct binds the
-// Outcome named by its SelectionRef.
-func validateSelectionBindings(plan string, owner Node, sels []SelectionRef, direct []Node) error {
-	ownerID, _ := result(owner)
-	for j, sel := range sels {
-		if bound, binds := result(direct[j]); !binds || bound != sel.Outcome {
-			return fmt.Errorf("plan %s: %s %%t%d names %%t%d, and the %s in its place binds %s", plan, word(owner), ownerID, sel.Outcome, word(direct[j]), outcomeName(bound, binds))
-		}
-	}
-	return nil
-}
-
-// outcomeName spells the outcome a node binds, or that it binds none.
-func outcomeName(id OutcomeID, binds bool) string {
-	if !binds {
-		return "no outcome"
-	}
-	return fmt.Sprintf("%%t%d", id)
 }
 
 // validateSelectionNode checks a node in selection position whose outcome is
@@ -307,9 +277,9 @@ func validateCheck(plan string, id int, ch *Check, direct []Node, compatible fun
 }
 
 // validateSelectionRefs checks what reader reads of direct, its direct
-// selection nodes: the selections Selections lists, in that order, each only
-// tested where it says so, evaluated by its node, and with one slot or
-// reader's own.
+// selection nodes, each valid on its own: the selections Selections lists, in
+// that order, each naming the outcome its node binds, only tested where it says
+// so, evaluated by its node, and with one slot or reader's own.
 func validateSelectionRefs(plan string, reader Supplier, direct []Node) error {
 	id, _ := result(reader)
 	name := fmt.Sprintf("%s %%t%d", word(reader), id)
@@ -320,6 +290,9 @@ func validateSelectionRefs(plan string, reader Supplier, direct []Node) error {
 
 	for j, sel := range sels {
 		node := direct[j]
+		if bound, _ := result(node); bound != sel.Outcome {
+			return fmt.Errorf("plan %s: %s names %%t%d, and the %s in its place binds %%t%d", plan, name, sel.Outcome, word(node), bound)
+		}
 		if sel.Expr != held[j].Expr {
 			return fmt.Errorf("plan %s: %s names %%t%d for %s, where %s is the next selection its expression holds", plan, name, sel.Outcome, sel.Expr, held[j].Expr)
 		}
