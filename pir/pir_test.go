@@ -3407,6 +3407,8 @@ func TestSelectionsOrder(t *testing.T) {
 		{"a divide by a name waits", plus(&ast.ArrayRangeExpression{Array: ident("d"), Range: divide(intLit(7), ident("n"))}, n), []string{"(n > 0)", "d[(7 ÷ n)]"}},
 		{"a remainder by zero waits", plus(greater(&ast.InfixExpression{Left: intLit(7), Operator: "%", Right: intLit(0)}, intLit(1)), n), []string{"(n > 0)", "((7 % 0) > 1)"}},
 		{"a divide by a nonzero number is no work", plus(greater(divide(ident("n"), intLit(2)), intLit(1)), n), []string{"((n ÷ 2) > 1)", "(n > 0)"}},
+		{"a divide by a negative number is no work", plus(greater(divide(ident("n"), &ast.PrefixExpression{Operator: "-", Right: intLit(2)}), intLit(1)), n), []string{"((n ÷ (-2)) > 1)", "(n > 0)"}},
+		{"a divide by !2, which is 0, waits", plus(greater(divide(ident("n"), &ast.PrefixExpression{Operator: "!", Right: intLit(2)}), intLit(1)), n), []string{"(n > 0)", "((n ÷ (!2)) > 1)"}},
 		{"a call waits", plus(loud1, n), []string{"(n > 0)", "(Loud(1) > 0)"}},
 		{"a concatenation waits", plus(logicalAnd(greater(concat(ident("s"), strLit("!")), strLit("a")), intLit(1)), n), []string{"(n > 0)", `tested ((s ⊕ "!") > "a")`}},
 		{"an array literal waits", plus(&ast.ArrayRangeExpression{Array: &ast.ArrayLiteral{Rows: [][]ast.Expression{{intLit(7)}}}, Range: ident("n")}, n), []string{"(n > 0)", "[7][n]"}},
