@@ -162,18 +162,11 @@ func sourceIndex(side []Node) int {
 }
 
 // Check evaluates one comparison (plan §4): its outcome is the left operand,
-// slot by slot, and each slot yields where the comparison holds for it.
+// and a slot yields where every selection yielded it and the comparison holds.
 // A mapping takes the outcome as a value; where none does, it is only tested.
-//
-// Each ||, comparison, or checked read in an operand, below its operators, is
-// one of the check's selections, those an && there holds in its sides
-// included. The check only tests a side before the &&'s final one that is a
-// selection itself, runs any other as its own work, whose value nothing reads,
-// and the final side stands in the &&'s place. Selections that can fail run
-// first, in the order Selections gives them, each only for the slots the ones
-// before it yielded; an || that cannot fail runs as the check's own work, where
-// its operands spell it. Every selection's value is read, so a slot yields only
-// where every one yielded it.
+// Selections that can fail run first, each for the slots the ones before it
+// yielded, and the others where the operands spell them. An && there gives its
+// final side's value; its other sides are selections or work nothing reads.
 type Check struct {
 	Result     OutcomeID
 	Expr       *ast.InfixExpression

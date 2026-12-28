@@ -322,16 +322,8 @@ func planValueTypeSupported(t Type) bool {
 
 // planExprEligible accepts whitelisted node kinds with no range at any depth
 // and no condition of their own; planOperandEligible admits the conditions
-// among their parts. A field or
-// column read plans only off an identifier the router can inspect and that
-// is not widened; any other receiver fails closed. Deferred, not final: the
-// widened case needs ownership resolved against the receiver's effective
-// schema, as planSlot does for identifiers, once compileDotExpression types
-// the column by that schema too. A call is admitted with arguments that
-// cannot fail and none a range, so the callee writes every output.
-//
-// An index read or a condition plans where reads holds, where its failure
-// skips the statement's own outcome: not below a literal cell, which
+// among their parts. An index read or a condition plans where reads holds, its
+// failure skipping the statement's own outcome: not below a literal cell, which
 // zero-fills instead, or a call argument, whose failure keeps the call from
 // running (matrix rows 2d, 6c).
 func (c *Compiler) planExprEligible(expr ast.Expression, reads bool) bool {
@@ -345,6 +337,9 @@ func (c *Compiler) planExprEligible(expr ast.Expression, reads bool) bool {
 			return false
 		}
 	case *ast.DotExpression:
+		// A widened receiver waits until ownership resolves against its effective
+		// schema, as planSlot does for identifiers, and compileDotExpression types
+		// the column by that schema too.
 		receiver, isIdent := e.Left.(*ast.Identifier)
 		if !isIdent || c.widenedRead(receiver) {
 			return false

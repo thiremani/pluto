@@ -891,19 +891,12 @@ func (c *Compiler) evalSlots(ev *pir.Eval, need slotMask, selectionValues values
 	return out
 }
 
-// slotwiseValue compiles expr under need (whose width must match expr's slot
-// count) in evaluation order and returns its value per slot, and whether expr
-// is a leaf: a node of no operator or of one slot, which runs whole wherever
-// some slot is needed, every slot it feeds reading its one value, or one of a
-// node's selections, whose value its node gives. An && gives its final side's
-// value, after running the sides before it that are no selections as work
-// whose value nothing reads (discardTestedWork). What a leaf
-// operand built is released once, after the work that reads it (unless owned
-// by selectionValues, which PIR's own drop releases). An operator over several
-// slots or holding a selection compiles its operands first (converting width
-// explicitly via operandNeed), then each needed slot's work on that slot's own
-// path, staged in memory. One that gives numbers works on every slot where it
-// cannot stop, and otherwise leaves a zero in each slot it skips.
+// slotwiseValue compiles expr for the slots need names and returns its value
+// per slot, and whether expr is a leaf: one of its node's selections, or work
+// that runs whole where some slot is needed, every slot it feeds reading its
+// one value. What a leaf operand built is released once, after the work that
+// reads it, unless a selection owns it. An operator that gives numbers works on
+// every slot where it cannot stop, else it leaves a zero in each slot it skips.
 func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionValues valuesByExpr) ([]*Symbol, bool) {
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
 	need.checkWidth(len(types))
