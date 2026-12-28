@@ -206,11 +206,24 @@ func Selections(expr ast.Expression) []SelectionRef {
 		}
 	}
 
-	var held selectionGroups
-	for _, operand := range operands {
-		held = appendSelections(held, operand, false)
+	// Where only one can fail there is no order to pick, and asking what it does
+	// would walk a nested read again at every level.
+	held := heldSelections(operands, false)
+	if len(held.plain) > 1 {
+		held = heldSelections(operands, true)
 	}
 	return slices.Concat(held.plain, held.working, held.always)
+}
+
+// heldSelections groups the selections operands hold. Only where split is set
+// does it tell the ones that do work from the rest, which all go in plain
+// otherwise.
+func heldSelections(operands []ast.Expression, split bool) selectionGroups {
+	var held selectionGroups
+	for _, operand := range operands {
+		held = appendSelections(held, operand, false, split)
+	}
+	return held
 }
 
 // selectionGroups holds selections by when they run, as Selections says.
@@ -222,13 +235,13 @@ type selectionGroups struct {
 // range literal bounds, expr itself where it is one (isSelection). tested says
 // expr is a side before an &&'s final one, which its node only tests where it
 // is a selection itself.
-func appendSelections(held selectionGroups, expr ast.Expression, tested bool) selectionGroups {
+func appendSelections(held selectionGroups, expr ast.Expression, tested, split bool) selectionGroups {
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		return appendSideSelections(held, ast.LogicalSides(expr, token.SYM_COND_AND))
+		return appendSideSelections(held, ast.LogicalSides(expr, token.SYM_COND_AND), split)
 	}
 	if !isSelection(expr) {
 		for _, operand := range operatorOperands(expr) {
-			held = appendSelections(held, operand, false)
+			held = appendSelections(held, operand, false, split)
 		}
 		return held
 	}
@@ -237,7 +250,7 @@ func appendSelections(held selectionGroups, expr ast.Expression, tested bool) se
 	switch {
 	case !ExprMayFail(expr):
 		held.always = append(held.always, sel)
-	case DoesWork(expr):
+	case split && DoesWork(expr):
 		held.working = append(held.working, sel)
 	default:
 		held.plain = append(held.plain, sel)
@@ -247,10 +260,10 @@ func appendSelections(held selectionGroups, expr ast.Expression, tested bool) se
 
 // appendSideSelections is appendSelections for the sides of an &&, which run in
 // order, each as it would alone: one after a side that does work waits for it.
-func appendSideSelections(held selectionGroups, sides []ast.Expression) selectionGroups {
+func appendSideSelections(held selectionGroups, sides []ast.Expression, split bool) selectionGroups {
 	waits := false
 	for i, side := range sides {
-		own := appendSelections(selectionGroups{}, side, i < len(sides)-1)
+		own := appendSelections(selectionGroups{}, side, i < len(sides)-1, split)
 		if waits {
 			own.plain, own.working = nil, append(own.plain, own.working...)
 		}
@@ -272,6 +285,8 @@ func DoesWork(expr ast.Expression) bool {
 		return true
 	case *ast.InfixExpression:
 		return e.Operator == token.SYM_CONCAT || MayStop(e) || DoesWork(e.Left) || DoesWork(e.Right)
+	case *ast.ArrayRangeExpression:
+		return DoesWork(e.Array) || DoesWork(e.Range)
 	}
 	return slices.ContainsFunc(ast.ExprChildren(expr), DoesWork)
 }

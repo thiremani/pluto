@@ -3912,6 +3912,23 @@ func BenchmarkCompileReadChain(b *testing.B) {
 	}
 }
 
+// BenchmarkCompileNestedReads compiles `x = a[a[… a[0] …]]`, and its twin with a
+// second read beside each index, for growing depths, to show how compile time
+// and allocations grow with the depth.
+func BenchmarkCompileNestedReads(b *testing.B) {
+	for _, nest := range []struct{ name, shut string }{{"One", "]"}, {"Two", " + a[0]]"}} {
+		for _, n := range []int{256, 512, 1024, 2048} {
+			script := "a = [0 1]\nx = 7\nx = " + strings.Repeat("a[", n) + "0" + strings.Repeat(nest.shut, n) + "\nx"
+			b.Run(fmt.Sprintf("%s/%d", nest.name, n), func(b *testing.B) {
+				b.ReportAllocs()
+				for range b.N {
+					compileBenchScript(b, script)
+				}
+			})
+		}
+	}
+}
+
 // BenchmarkRenderReadChain prints the expanded plans of the && and || chains
 // BenchmarkCompileReadChain compiles, the Owned ones with a drop for each side,
 // to show how printing time grows with the sides. The I64 chain prints no
