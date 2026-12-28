@@ -89,11 +89,11 @@ that failed stays failed through the checks after it, so
 `p, q = (Pair(1, 1) > Pair(2, n)) + ((Pair(a, a) ÷ Pair(n, 1)) > 0)` keeps `p` and
 sets `q`.
 
-A check that calls and divides nothing runs before one that does, wherever each
-is written, so `x = ((7 ÷ n) > 0) + (n != 0)` and `x = v[7 ÷ n] + (n != 0)` keep
-`x` when `n` is 0. Two that do run left to right. So do the sides of an `&&`, so
-`x = ((7 ÷ n) > 0) && (n != 0)` stops
-([checks first](./Pluto%20Conditional%20Value%20Semantics.md#evaluation-order-checks-first)).
+A check that does no work runs before one that does, wherever each is written
+([checks first](./Pluto%20Conditional%20Value%20Semantics.md#evaluation-order-checks-first)
+says what counts as work). So `x = ((7 ÷ n) > 0) + (n != 0)` and
+`x = v[7 ÷ n] + (n != 0)` keep `x` when `n` is 0. Two that do run left to right,
+and so do the sides of an `&&`: `x = ((7 ÷ n) > 0) && (n != 0)` stops.
 
 These spellings stop despite a check, because today the divide or call runs before
 the check does. The first three stop where an operator makes a string or an array

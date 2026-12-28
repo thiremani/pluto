@@ -104,13 +104,12 @@ func (f *First) MayFail() bool { return sideMayFail(f.last()) }
 // last returns the side no fallback follows, whose failure is the first's own.
 func (f *First) last() []Node { return f.Sides[len(f.Sides)-1] }
 
-// Last is an && (plan §4): each slot yields its final side's where every side
-// yielded it, a side after the first running for the needed slots held so
-// far. A side is a region as a First's, a first in place of a last. One
-// before the final is only tested, with the last's slots or one gating all;
-// in the last a gate takes, an all folds one of several into one bit. A chain
-// of && is one Last, numbered as a First. An && below an operator is none:
-// the operator's node takes its sides as selections (Check).
+// Last is an && chain (plan §4), numbered as a First: each slot yields its
+// final side's where every side yielded it, a side after the first running for
+// the needed slots held so far. A side is a region as a First's, a first in
+// place of a last. One before the final is only tested, with the last's slots
+// or one gating all; in the last a gate takes, an all folds one of several into
+// one bit. An && below an operator is none: its sides are selections (Check).
 type Last struct {
 	Result OutcomeID
 	Types  []Type

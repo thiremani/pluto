@@ -126,13 +126,12 @@ func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node,
 	}
 }
 
-// writeNodeDrops prints the derived inline drops that run right after node, as
-// the lowering runs them, direct being node's selections and sites those of its
-// region: what node's own work releases (failed-check, unneeded-slot and
-// tested drops), then the last-use drops of its non-taken owned selections,
-// innermost first, then, where node may fail, for each reader its failure
-// keeps from running, innermost first, the failure-exit drops of the earlier
-// owned selections that reader leaves unread.
+// writeNodeDrops prints the derived inline drops that run right after node,
+// whose selections are direct, in the lowering's order: what node's own work
+// releases (failed-check, unneeded-slot and tested drops), the last-use drops
+// of its non-taken owned selections, innermost first, and, for each reader
+// node's failure keeps from running, innermost first, the failure-exit drops
+// of the earlier owned selections that reader leaves unread.
 func writeNodeDrops(b *strings.Builder, indent string, node Node, direct []Node, sites map[Node]selectionSite, by resolver, index NodeIndex, drops ReleaseIndex) {
 	id, binds := result(node)
 	if !binds {

@@ -608,9 +608,9 @@ migrate in Steps 7 and 8.
   explicit `|| 0`). `x ÷ 0` makes no zero either: it stops the program; see
   [Pluto Numeric Semantics](Pluto%20Numeric%20Semantics.md).
 - **Checks guard work:** a slot that fails runs nothing beyond its checks, and
-  the checks that do no work run first, so a comparison guards the calls beside
-  it wherever it is written — a base case stops a recursion — the same way a
-  statement gate or an `&&` does.
+  the checks that do no work run first, so a comparison among them guards the
+  calls beside it wherever it is written — a base case stops a recursion — the
+  same way a statement gate or an `&&` does.
 
 ## Status
 
