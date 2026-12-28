@@ -634,8 +634,8 @@ func (c *Compiler) lowerFinalSide(final ast.Expression, need slotMask, selection
 	slots := c.newLogicalSlots(types)
 	c.withNeed(c.partNeed(len(types), need), "and_value", func(inner slotMask) {
 		out, _ := c.slotwiseValue(final, inner, selectionValues)
-		for i, sym := range c.derefSlots(out) {
-			c.fillLogicalSlot(slots[i], sym, "and_value")
+		for i, slot := range slots {
+			c.fillLogicalSlot(slot, c.derefIfPointer(slotAt(out, i), ""), "and_value")
 		}
 	})
 

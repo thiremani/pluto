@@ -1243,6 +1243,12 @@ cxA, cxB = 9, 9
 cxA, cxB = (Pair(1, 2) > Pair(5, 0)) + ((1 > 0) && Pair(7, 8))
 "AndValueSlots: -cxA -cxB"
 
+# Where it compares one number with a pair, that number is the value of every
+# slot that passes.
+czA, czB = 9, 9
+czA, czB = ((1 > 0) && (3 > Pair(5, 0))) + 1
+"AndValueShared: -czA -czB"
+
 # The slots of a sum over a check of two slots pass or fail apart, so the
 # string the && after it builds for the failed slot is freed (leak-checked).
 cyA, cyB = "k0" ⊕ "!", "k1" ⊕ "!"
