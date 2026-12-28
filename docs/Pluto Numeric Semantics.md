@@ -91,7 +91,8 @@ sets `q`.
 
 A check that calls and divides nothing runs before one that does, wherever each
 is written, so `x = ((7 ÷ n) > 0) + (n != 0)` and `x = v[7 ÷ n] + (n != 0)` keep
-`x` when `n` is 0. Two that do run left to right
+`x` when `n` is 0. Two that do run left to right. So do the sides of an `&&`, so
+`x = ((7 ÷ n) > 0) && (n != 0)` stops
 ([checks first](./Pluto%20Conditional%20Value%20Semantics.md#evaluation-order-checks-first)).
 
 These spellings stop despite a check, because today the divide or call runs before

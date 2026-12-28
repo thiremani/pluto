@@ -1152,11 +1152,12 @@ The validator rejects a plan unless:
     allocated name to validation. Names are display labels that lowering
     never parses.
 25. In every failure scope, the checks that do no work run first and those
-    that do after them, each group in source order, every `eval` that runs
-    before a check supplies that check or an earlier one, and the scope's
-    other work runs only after its checks pass (§3). Enforced from Step 6,
-    which revisits the checked-only plans Step 5 builds in legacy lowering's
-    order; later steps build their plans this way from the start.
+    that do after them, each group in source order, except that a check in a
+    side of an `&&` waits for the working checks of the sides before it; every
+    `eval` that runs before a check supplies that check or an earlier one, and
+    the scope's other work runs only after its checks pass (§3). Enforced from
+    Step 6, which revisits the checked-only plans Step 5 builds in legacy
+    lowering's order; later steps build their plans this way from the start.
 26. A mapping's sources all store, or none does: whether a binding holds heap
     once the statement ends is fixed before it runs, whichever source yields,
     so a store beside a copy or a move would leave it wrong on some path. The
@@ -3099,7 +3100,7 @@ An eval whose conditions are all `||`s that cannot fail, as in
 `k = (n > 0 || a) + 1`, always yields, so its mapping carries no skip policy and
 its store sits behind no branch. An eval that reads a condition of several
 slots has slots that yield apart, so each lands on its own. `pir.Selections` is
-the one walk that says what a node reads through its selections, in which order
+the one place that says what a node reads through its selections, in which order
 they run and which of them it only tests. The builder plans what it lists, and
 the validator rejects an eval or a check whose selections differ from it, or
 whose selection another kind of node computes. It also rejects an eval of a
