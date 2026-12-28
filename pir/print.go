@@ -98,13 +98,13 @@ const (
 // and an all build nothing, so they print no ownership word, and an all
 // prints no type, having no value.
 func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node, by resolver, expanded bool, index NodeIndex, drops ReleaseIndex) {
-	var children map[Node][]Node
+	var children [][]Node
 	var sites map[Node]selectionSite
 	if expanded {
 		_, children, _, _ = regionChildren(nodes)
-		sites = selectionSites(children, drops.Exit)
+		sites = selectionSites(nodes, children, drops.Exit)
 	}
-	for _, node := range nodes {
+	for i, node := range nodes {
 		switch n := node.(type) {
 		case *Eval:
 			writeEval(b, indent, n, by, expanded)
@@ -121,24 +121,23 @@ func (p *AssignPlan) writeNodes(b *strings.Builder, indent string, nodes []Node,
 			p.writeNodes(b, indent+level, n.Body, by, expanded, index, drops)
 		}
 		if expanded {
-			writeNodeDrops(b, indent, node, children, sites, by, index, drops)
+			writeNodeDrops(b, indent, node, children[i], sites, by, index, drops)
 		}
 	}
 }
 
-// writeNodeDrops prints the derived inline drops that run right after node in
-// its region, whose selection tree children and sites give, as the lowering
-// runs them: what node's own work releases (failed-check, unneeded-slot and
+// writeNodeDrops prints the derived inline drops that run right after node, as
+// the lowering runs them, direct being node's selections and sites those of its
+// region: what node's own work releases (failed-check, unneeded-slot and
 // tested drops), then the last-use drops of its non-taken owned selections,
 // innermost first, then, where node may fail, for each reader its failure
 // keeps from running, innermost first, the failure-exit drops of the earlier
 // owned selections that reader leaves unread.
-func writeNodeDrops(b *strings.Builder, indent string, node Node, children map[Node][]Node, sites map[Node]selectionSite, by resolver, index NodeIndex, drops ReleaseIndex) {
+func writeNodeDrops(b *strings.Builder, indent string, node Node, direct []Node, sites map[Node]selectionSite, by resolver, index NodeIndex, drops ReleaseIndex) {
 	id, binds := result(node)
 	if !binds {
 		return
 	}
-	direct := children[node]
 	for _, slot := range drops.Skipped[id] {
 		fmt.Fprintf(b, "%sdrop %s [on-%s]\n", indent, refString(index, OutcomeRef{Outcome: id, Slot: slot}), by)
 	}

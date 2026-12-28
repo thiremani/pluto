@@ -65,6 +65,7 @@ CjMcStr: match
 re:CjMcStrF:\s*
 CjMcStrHeapVal: s9?
 CjMcCombo: 7
+CjMcRead: 7
 CjMcCounts: 7
 CjMcCountsOff: 0
 AndOrPerSlot: -1 70

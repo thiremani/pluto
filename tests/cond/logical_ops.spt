@@ -280,6 +280,10 @@ cjMcStrHeapVal = PairStr(3, 1) > PairStr(2, 0) MkStr(9) ⊕ "?"
 cjMcCombo = Pair(1, 2) > Pair(0, 1) && a > 2 7
 "CjMcCombo: -cjMcCombo"
 
+# Such a conjunct may read a condition of its own, here an index read.
+cjMcRead = Pair(11, 12) > cvBounds[0] && a > 2 7
+"CjMcRead: -cjMcRead"
+
 # A gate's && chain lists separate conditions, so their slot counts need not
 # line up: each conjunct folds on its own, and one failing slot turns the gate
 # off.

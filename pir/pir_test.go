@@ -3078,6 +3078,9 @@ func TestValidateSelectionsRejects(t *testing.T) {
 		{"SelectionIsAnAlign", checkSelectionGatePlan, func(p *AssignPlan) {
 			p.Execute[0] = &Align{Result: 1, Types: []Type{i64, i64}}
 		}, "*pir.Align in selection position is no first, check, or eval"},
+		{"ReaderListedTwice", checkSelectionGatePlan, func(p *AssignPlan) {
+			p.Execute = append(p.Execute, p.Execute[1])
+		}, "*pir.Gate in selection position is no first, check, or eval"},
 		{"SelectionSuppliesHeap", checkSelectionTestedPlan, func(p *AssignPlan) {
 			firstAt(p, 0).Sides[1][0].(*Eval).Slots = []Slot{ownedSlot(i64)}
 		}, "first %t0, a selection, takes %t3 slot 0, which is not unmanaged, and check %t4 releases nothing of it"},

@@ -66,15 +66,11 @@ func (p *AssignPlan) validateValues(next int, compatible func(target, outcome Ty
 	if err != nil {
 		return 0, err
 	}
-	isRoot := make(map[Node]bool, len(roots))
-	for _, root := range roots {
-		isRoot[root] = true
-	}
 
 	slots := 0
-	for _, node := range region {
-		if !isRoot[node] {
-			if err := validateSelectionNode(p.Label, next, node, children[node], compatible); err != nil {
+	for i, node := range region {
+		if !slices.Contains(roots, i) {
+			if err := validateSelectionNode(p.Label, next, node, children[i], compatible); err != nil {
 				return 0, err
 			}
 			next += Outcomes(node)
@@ -83,11 +79,11 @@ func (p *AssignPlan) validateValues(next int, compatible func(target, outcome Ty
 
 		switch n := node.(type) {
 		case *Eval:
-			if err := validateEval(p.Label, next, n, children[n]); err != nil {
+			if err := validateEval(p.Label, next, n, children[i]); err != nil {
 				return 0, err
 			}
 		case *Check:
-			if err := validateCheck(p.Label, next, n, children[n], compatible); err != nil {
+			if err := validateCheck(p.Label, next, n, children[i], compatible); err != nil {
 				return 0, err
 			}
 		case *First:
@@ -136,19 +132,20 @@ func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (i
 	if len(roots) != 1 {
 		return 0, fmt.Errorf("plan %s: gate follows %d nodes and takes one condition", p.Label, len(roots))
 	}
-	cond := roots[0]
-	id, err := validateSelectionNodes(p.Label, 0, before[:len(before)-1], children, compatible)
+	at := roots[0]
+	cond := before[at]
+	id, err := validateSelectionNodes(p.Label, 0, before[:at], children, compatible)
 	if err != nil {
 		return 0, err
 	}
 
 	switch c := cond.(type) {
 	case *Check:
-		if err := validateCheck(p.Label, id, c, children[c], compatible); err != nil {
+		if err := validateCheck(p.Label, id, c, children[at], compatible); err != nil {
 			return 0, err
 		}
 	case *Eval:
-		if err := validateEval(p.Label, id, c, children[c]); err != nil {
+		if err := validateEval(p.Label, id, c, children[at]); err != nil {
 			return 0, err
 		}
 	case *Last:
@@ -183,8 +180,8 @@ func (p *AssignPlan) validateGate(compatible func(target, outcome Type) bool) (i
 
 // validateRegionTree checks that every node in region has enough preceding
 // nodes on the post-order stack for its direct selections, returning the
-// top-level roots and direct-selection map.
-func validateRegionTree(plan string, region []Node) ([]Node, map[Node][]Node, error) {
+// top-level roots and each position's direct selections.
+func validateRegionTree(plan string, region []Node) ([]int, [][]Node, error) {
 	roots, children, bad, avail := regionChildren(region)
 	if bad != nil {
 		id, _ := result(bad)
@@ -196,9 +193,9 @@ func validateRegionTree(plan string, region []Node) ([]Node, map[Node][]Node, er
 // validateSelectionNodes checks each selection node in nodes starting at id,
 // passing its own direct selection children when nested, and returns the next
 // outcome ID.
-func validateSelectionNodes(plan string, id int, nodes []Node, children map[Node][]Node, compatible func(target, outcome Type) bool) (int, error) {
-	for _, node := range nodes {
-		if err := validateSelectionNode(plan, id, node, children[node], compatible); err != nil {
+func validateSelectionNodes(plan string, id int, nodes []Node, children [][]Node, compatible func(target, outcome Type) bool) (int, error) {
+	for i, node := range nodes {
+		if err := validateSelectionNode(plan, id, node, children[i], compatible); err != nil {
 			return 0, err
 		}
 		id += Outcomes(node)
@@ -584,7 +581,7 @@ func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideR
 		if role != pairs {
 			return fmt.Errorf("plan %s: %s of %s ends with an align, and only a side that pairs repeats a slot", plan, name, sel)
 		}
-		got, err := validateAlign(plan, sel, word, i, sourceID, source, children[source], v, compatible)
+		got, err := validateAlign(plan, sel, word, i, sourceID, source, children[at], v, compatible)
 		if err != nil {
 			return err
 		}
@@ -593,10 +590,10 @@ func validateSide(plan, sel, word string, i, sideID int, side []Node, role sideR
 		if role != folds {
 			return fmt.Errorf("plan %s: %s of %s ends with an all, and only a side before a next in the last a gate takes folds", plan, name, sel)
 		}
-		return validateAll(plan, sel, word, i, sourceID, source, children[source], v, compatible)
+		return validateAll(plan, sel, word, i, sourceID, source, children[at], v, compatible)
 	}
 
-	got, err := validateSideNode(plan, sel, word, i, sourceID, source, children[source], false, compatible)
+	got, err := validateSideNode(plan, sel, word, i, sourceID, source, children[at], false, compatible)
 	if err != nil {
 		return err
 	}

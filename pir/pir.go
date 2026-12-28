@@ -596,7 +596,7 @@ func leaves(node Node) []Supplier {
 // otherwise, whose value its reader reads, only those it tests itself.
 func appendRegionLeaves(tested []Supplier, region []Node, source int) []Supplier {
 	_, children, _, _ := regionChildren(region)
-	only := testedSelections(children)
+	only := testedSelections(region, children)
 	for _, node := range region[:source] {
 		if only[node] {
 			tested = append(tested, leaves(node)...)
@@ -610,12 +610,12 @@ func appendRegionLeaves(tested []Supplier, region []Node, source int) []Supplier
 	return tested
 }
 
-// testedSelections returns the selections of the selection tree children
-// gives whose readers only test them.
-func testedSelections(children map[Node][]Node) map[Node]bool {
+// testedSelections returns the selections of region, whose selection tree is
+// children, that their readers only test.
+func testedSelections(region []Node, children [][]Node) map[Node]bool {
 	only := make(map[Node]bool)
-	for reader, direct := range children {
-		sels := SelectionsOf(reader)
+	for i, direct := range children {
+		sels := SelectionsOf(region[i])
 		for j, sel := range direct {
 			if sels[j].Tested {
 				only[sel] = true
@@ -969,29 +969,24 @@ func selectionCount(node Node) int {
 }
 
 // regionChildren resolves the post-order selection tree of region: it returns
-// the top-level roots remaining on the stack and maps each node with
-// selections to its direct selection nodes in execution order. When any node
-// claims more selections than precede it on the stack, bad is that node and
-// avail is the stack depth.
-func regionChildren(region []Node) (roots []Node, children map[Node][]Node, bad Node, avail int) {
-	var stack []Node
-	for _, node := range region {
+// where in region the top-level roots remaining on the stack sit, and each
+// position's direct selection nodes in execution order. When any node claims
+// more selections than precede it on the stack, bad is that node, avail is the
+// stack depth, and neither it nor any node after it is given its selections.
+func regionChildren(region []Node) (roots []int, children [][]Node, bad Node, avail int) {
+	children = make([][]Node, len(region))
+	for i, node := range region {
 		k := selectionCount(node)
-		if k > len(stack) {
-			return nil, nil, node, len(stack)
+		if k > len(roots) {
+			return nil, children, node, len(roots)
 		}
-		if k > 0 {
-			if children == nil {
-				children = make(map[Node][]Node)
-			}
-			direct := make([]Node, k)
-			copy(direct, stack[len(stack)-k:])
-			children[node] = direct
-			stack = stack[:len(stack)-k]
+		children[i] = make([]Node, k)
+		for j, at := range roots[len(roots)-k:] {
+			children[i][j] = region[at]
 		}
-		stack = append(stack, node)
+		roots = append(roots[:len(roots)-k], i)
 	}
-	return stack, children, nil, 0
+	return roots, children, nil, 0
 }
 
 // selectionReleases derives the Read and Exit drops for owned selections across
@@ -1005,11 +1000,11 @@ func (p *AssignPlan) selectionReleases() (read, exit []OutcomeRef) {
 // region's nodes, each node's after those of the regions nested in it.
 func appendRegionSelectionDrops(region []Node, read, exit *[]OutcomeRef) {
 	_, children, _, _ := regionChildren(region)
-	for _, node := range region {
+	for i, node := range region {
 		for _, nested := range nestedRegions(node) {
 			appendRegionSelectionDrops(nested, read, exit)
 		}
-		appendReaderDrops(node, children[node], read, exit)
+		appendReaderDrops(node, children[i], read, exit)
 	}
 }
 
@@ -1074,11 +1069,13 @@ type selectionSite struct {
 	exits  []OutcomeRef
 }
 
-// selectionSites maps each selection of the selection tree children gives to
-// its site, whose exits are the ones exitSet, a plan's Exit drops, holds.
-func selectionSites(children map[Node][]Node, exitSet map[OutcomeRef]bool) map[Node]selectionSite {
+// selectionSites maps each selection of region, whose selection tree is
+// children, to its site, whose exits are the ones exitSet, a plan's Exit
+// drops, holds.
+func selectionSites(region []Node, children [][]Node, exitSet map[OutcomeRef]bool) map[Node]selectionSite {
 	sites := make(map[Node]selectionSite)
-	for reader, direct := range children {
+	for i, direct := range children {
+		reader := region[i]
 		sels := SelectionsOf(reader)
 		takenExpr := TakenExpr(reader)
 		var taken, exits []OutcomeRef
