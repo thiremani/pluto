@@ -34,6 +34,11 @@ func intLit(value int64) ast.Expression {
 	return &ast.IntegerLiteral{Token: token.Token{Type: token.INT, Literal: lit}, Value: value}
 }
 
+func floatLit(value float64) ast.Expression {
+	lit := strconv.FormatFloat(value, 'f', 1, 64)
+	return &ast.FloatLiteral{Token: token.Token{Type: token.FLOAT, Literal: lit}, Value: value}
+}
+
 func ident(name string) ast.Expression {
 	return &ast.Identifier{Token: token.Token{Type: token.IDENT, Literal: name}, Value: name}
 }
@@ -3408,6 +3413,10 @@ func TestSelectionsOrder(t *testing.T) {
 		{"a remainder by zero waits", plus(greater(&ast.InfixExpression{Left: intLit(7), Operator: "%", Right: intLit(0)}, intLit(1)), n), []string{"(n > 0)", "((7 % 0) > 1)"}},
 		{"a divide by a nonzero number is no work", plus(greater(divide(ident("n"), intLit(2)), intLit(1)), n), []string{"((n ÷ 2) > 1)", "(n > 0)"}},
 		{"a divide by a negative number is no work", plus(greater(divide(ident("n"), &ast.PrefixExpression{Operator: "-", Right: intLit(2)}), intLit(1)), n), []string{"((n ÷ (-2)) > 1)", "(n > 0)"}},
+		{"a divide by +-2 is no work", plus(greater(divide(ident("n"), &ast.PrefixExpression{Operator: "+", Right: &ast.PrefixExpression{Operator: "-", Right: intLit(2)}}), intLit(1)), n), []string{"((n ÷ (+(-2))) > 1)", "(n > 0)"}},
+		{"a divide by -0 waits", plus(greater(divide(ident("n"), &ast.PrefixExpression{Operator: "-", Right: intLit(0)}), intLit(1)), n), []string{"(n > 0)", "((n ÷ (-0)) > 1)"}},
+		{"a divide by 0.5 is no work", plus(greater(divide(ident("n"), floatLit(0.5)), intLit(1)), n), []string{"((n ÷ 0.5) > 1)", "(n > 0)"}},
+		{"a divide by 0.0 waits", plus(greater(divide(ident("n"), floatLit(0)), intLit(1)), n), []string{"(n > 0)", "((n ÷ 0.0) > 1)"}},
 		{"a divide by !2, which is 0, waits", plus(greater(divide(ident("n"), &ast.PrefixExpression{Operator: "!", Right: intLit(2)}), intLit(1)), n), []string{"(n > 0)", "((n ÷ (!2)) > 1)"}},
 		{"a call waits", plus(loud1, n), []string{"(n > 0)", "(Loud(1) > 0)"}},
 		{"a concatenation waits", plus(logicalAnd(greater(concat(ident("s"), strLit("!")), strLit("a")), intLit(1)), n), []string{"(n > 0)", `tested ((s ⊕ "!") > "a")`}},

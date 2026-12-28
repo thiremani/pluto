@@ -166,8 +166,8 @@ accesses whose failure reaches that resolver. Each scope runs its checks
 first, each with the operands it needs evaluated by the same rule, and a slot
 stops at its first failed check. Checks that do no work run before those that
 do, each group in source order (decided 2026-12-28); *work* here is a call, a
-`⊕`, an array literal, or a `÷` or `%` by anything but a nonzero integer
-literal such as `2` or `-2`, what can print or stop the program. The scope's
+`⊕`, an array literal, or a `÷` or `%` by anything but a nonzero number
+literal such as `2` or `-0.5`, what can print or stop the program. The scope's
 other work then runs in source order, only for the slots that passed, reusing
 what the checks computed; a call that feeds several slots runs when any of them
 passed, and a suppressed scope releases what its checks allocated. So

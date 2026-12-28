@@ -550,11 +550,12 @@ res = Fact(n - 1) * (n > 1)    # n <= 1: res stays 1 and Fact isn't called
 ```
 
 A check does work if it holds a call, a `⊕`, an array literal, or a `÷` or `%`
-by anything but a nonzero integer literal such as `2` or `-2`: the operations
+by anything but a nonzero number literal such as `2` or `-0.5`: the operations
 that can print or stop the program. Any other array arithmetic, and a string
 with a marker in it, can do neither, so they count as no work though they
-allocate. Two checks that do work keep their order, so with `n = 0`
-`x = ((7 ÷ n) > 0) + (Loud(n) > 0)` stops.
+allocate. The rule goes by how a divide is written, so `f ÷ g` counts as work
+even where both are F64 and it can't stop. Two checks that do work keep their
+order, so with `n = 0` `x = ((7 ÷ n) > 0) + (Loud(n) > 0)` stops.
 
 A comparison that does no work therefore guards every call beside it, wherever
 it is written, as a statement gate or an `&&` left side does. One that does

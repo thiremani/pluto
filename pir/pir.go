@@ -291,20 +291,24 @@ func DoesWork(expr ast.Expression) bool {
 	return slices.ContainsFunc(ast.ExprChildren(expr), DoesWork)
 }
 
-// MayStop reports a ÷ or % by anything but a nonzero integer literal such as
-// 2 or -2.
+// MayStop reports a ÷ or % by anything but a nonzero number.
 func MayStop(expr ast.Expression) bool {
 	in, isInfix := expr.(*ast.InfixExpression)
-	if !isInfix || in.Operator != token.SYM_QUO && in.Operator != token.SYM_MOD {
+	return isInfix && (in.Operator == token.SYM_QUO || in.Operator == token.SYM_MOD) && !isNonzeroNumber(in.Right)
+}
+
+// isNonzeroNumber reports a number literal other than 0, under any signs.
+func isNonzeroNumber(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return e.Value != 0
+	case *ast.FloatLiteral:
+		return e.Value != 0
+	case *ast.PrefixExpression:
+		return (e.Operator == token.SYM_ADD || e.Operator == token.SYM_SUB) && isNonzeroNumber(e.Right)
+	default:
 		return false
 	}
-
-	divisor := in.Right
-	if prefix, isPrefix := divisor.(*ast.PrefixExpression); isPrefix && prefix.Operator == token.SYM_SUB {
-		divisor = prefix.Right
-	}
-	number, isNumber := divisor.(*ast.IntegerLiteral)
-	return !isNumber || number.Value == 0
 }
 
 // ExprMayFail reports whether the node that plans expr can fail to yield, as
