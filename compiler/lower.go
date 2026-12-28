@@ -108,11 +108,10 @@ type loweredNode struct {
 }
 
 // landingGroups groups the slots of node that land together: every slot of an
-// eval, whose slots yield as one, and each slot on its own of any other node,
-// whose slots yield apart.
-func landingGroups(node pir.Node) [][]int {
+// eval whose slots yield as one, and each slot on its own of any other node.
+func landingGroups(node pir.Node, nodes pir.NodeIndex) [][]int {
 	n := pir.SlotCount(node)
-	if _, isEval := node.(*pir.Eval); isEval {
+	if _, isEval := node.(*pir.Eval); isEval && !nodes.YieldsApart(node) {
 		all := make([]int, n)
 		for i := range all {
 			all[i] = i
@@ -384,7 +383,7 @@ func (c *Compiler) lowerValues(plan *pir.AssignPlan) []loweredNode {
 		switch n := node.(type) {
 		case pir.Supplier:
 			src := c.lowerSource(n, slotMask{width: pir.SlotCount(n)})
-			nodes = append(nodes, loweredNode{id: src.id, sources: []loweredSource{src}, groups: landingGroups(n)})
+			nodes = append(nodes, loweredNode{id: src.id, sources: []loweredSource{src}, groups: landingGroups(n, c.currentStmtCtx().nodes)})
 		case *pir.First:
 			nodes = append(nodes, c.lowerSelection(n.Result, n, firstFlags))
 		case *pir.Last:
@@ -403,20 +402,15 @@ func (c *Compiler) lowerValues(plan *pir.AssignPlan) []loweredNode {
 func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	n := pir.SlotCount(sup)
 	need.checkWidth(n)
-	sels := pir.SelectionsOf(sup)
-	if len(sels) == 0 {
-		return c.lowerOwnWork(sup, need, nil)
+	failing, selectionValues := splitSelections(sup)
+	if len(failing) == 0 {
+		return c.lowerOwnWork(sup, need, selectionValues)
 	}
 
 	var src loweredSource
 	yieldedFlags := c.clearedFlags("sel_yielded.mem", n)
 	builtFlags := c.clearedFlags("sel_built.mem", n)
-	selectionValues := make(valuesByExpr, len(sels))
-	failing := failingSelections(c.currentStmtCtx().nodes, sels)
-	for _, sel := range sels[failing:] {
-		selectionValues[sel.Expr] = selectionValue{sel: sel}
-	}
-	c.withSelections(sels[:failing], need, selectionValues, nil, func(inner slotMask) {
+	c.withSelections(failing, need, selectionValues, nil, func(inner slotMask) {
 		src = c.stageOwnWork(sup, inner, selectionValues, yieldedFlags, builtFlags)
 	})
 
@@ -425,16 +419,20 @@ func (c *Compiler) lowerSource(sup pir.Supplier, need slotMask) loweredSource {
 	return src
 }
 
-// failingSelections counts the selections of sels, failing ones first, that can
-// fail and so run before their node's work. The rest are ||s that cannot fail,
-// whose checks read only unmanaged slots of them and release none.
-func failingSelections(nodes pir.NodeIndex, sels []pir.SelectionRef) int {
-	for j, sel := range sels {
-		if !nodes[sel.Outcome].(pir.Outcome).MayFail() {
-			return j
+// splitSelections returns the selections of sup that can fail, in plan order,
+// which run before its work, and the values that work starts from: the other
+// selections, ||s that cannot fail, which it runs where it reaches them.
+func splitSelections(sup pir.Supplier) ([]pir.SelectionRef, valuesByExpr) {
+	var failing []pir.SelectionRef
+	values := make(valuesByExpr)
+	for _, sel := range pir.SelectionsOf(sup) {
+		if pir.ExprMayFail(sel.Expr) {
+			failing = append(failing, sel)
+			continue
 		}
+		values[sel.Expr] = selectionValue{sel: sel}
 	}
-	return len(sels)
+	return failing, values
 }
 
 // stageOwnWork runs sup's own work inside its selections' regions and leaves
@@ -561,8 +559,8 @@ func (c *Compiler) commitValues(plan *pir.AssignPlan, nodes []loweredNode, repla
 // wholeFlags names the flags of the sources of a node taken whole.
 var wholeFlags = flagNames{ran: "whole_ran", yielded: "whole_yielded"}
 
-// lowerWhole runs a node taken as one value, a check's selection or a node an
-// align repeats, where some slot need names is needed (need's width must match
+// lowerWhole runs a node taken as one value, a selection or a node an align
+// repeats, where some slot need names is needed (need's width must match
 // node's slots), and returns its value, each slot taking the first source that
 // yielded it, and the mask of slots that yielded (nil bits where every needed
 // slot did). Its flags are cleared before it runs, so they read false where it
@@ -954,7 +952,7 @@ func (c *Compiler) lowerSelection(id pir.OutcomeID, node pir.Node, names flagNam
 	sources := make([]loweredSource, len(flags))
 	c.lowerSupplying(node, slotMask{width: n}, "", sources, flags)
 	c.loadSources(sources, flags, n, names)
-	return loweredNode{id: id, sources: sources, groups: landingGroups(node)}
+	return loweredNode{id: id, sources: sources, groups: landingGroups(node, c.currentStmtCtx().nodes)}
 }
 
 // loadSources reads into sources the flags a selection of n slots set for
@@ -1048,11 +1046,13 @@ func (c *Compiler) appendSideFlags(flags []sideFlags, node pir.Node, inLast bool
 }
 
 // runsBranched reports a supplier whose own work runs on a branch of its own:
-// a checked read, which fetches only in bounds, or any node with selections,
-// which runs only where they yielded. It may build nothing where it is
-// entered, and it stages its value in memory where its work runs.
+// a checked read, which fetches only in bounds, or any node with a selection
+// that can fail, those coming first, which runs only where they yielded. It may
+// build nothing where it is entered, and it stages its value in memory where
+// its work runs.
 func runsBranched(sup pir.Supplier) bool {
-	return len(pir.SelectionsOf(sup)) > 0 || isCheckedRead(sup)
+	sels := pir.SelectionsOf(sup)
+	return isCheckedRead(sup) || len(sels) > 0 && pir.ExprMayFail(sels[0].Expr)
 }
 
 // isCheckedRead reports an array read that can be out of bounds, which leaves

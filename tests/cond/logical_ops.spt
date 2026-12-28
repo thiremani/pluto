@@ -733,7 +733,7 @@ cnvA, cnvB = Pair("z", "z") > ((("a" > "z" || "b") ⊕ "!") ⊕ Pair("c", "d"))
 "NamedScalarFeedsSlots: -cnvA -cnvB"
 
 # Checks-first ordering runs the checked read before the non-failing ||
-# selection beside it (PIR Step 2a), so an OOB read skips Loud(7) and keeps 5.
+# selection beside it, so an OOB read skips Loud(7) and keeps 5.
 cnoArr = [1 2]
 cnoA = 5
 cnoA = cnoArr[9] > (0 > 1 || Loud(7))
@@ -986,7 +986,7 @@ rlNone = rlIter && rgArr[9] rlNone + 1
 "PrintReadAnd:", rgArr[1] && 7
 "PrintReadAndOut:", rgArr[9] && 7
 
-# Checks-first checked reads (PIR Step 2a): an OOB read suppresses earlier
+# Checks-first checked reads: an OOB read suppresses earlier
 # divisions in the same failure scope, including in multi-slot needed work.
 cfD = [1 2]
 cfV = [0]
@@ -1222,3 +1222,29 @@ cfAndWorkW1, cfAndWorkW2 = (((cfArr[0] + Loud(19)) && (cfArr[1] + Loud(20)) && P
 # ran there too (leak-checked).
 cfAndSide = (((MkStr(1) > "a" && 5) + 1) > 0) || 7
 "ChecksFirstAndSide: -cfAndSide"
+
+# An && below a value's operators gives them its final side, which runs in its
+# turn among the calls beside it.
+cuA = Loud(1) + ((1 > 0) && Loud(2))
+cuB = ((1 > 0) && Loud(3)) + Loud(4)
+cuC = ((1 > 9) || Loud(5)) + ((1 > 0) && Loud(6))
+cuD = (1 > 0) + ((cfD[0] + Loud(7)) && Loud(8))
+"AndValueOrder: -cuA -cuB -cuC -cuD"
+
+# A read or a check that fails skips that side.
+cwA, cwB = 9, 9
+cwA = ((1 > 0) && Loud(9)) + cfD[9]
+cwB = ((1 > 9) || Loud(10)) + ((1 > 2) && Loud(11))
+"AndValueSkip: -cwA -cwB"
+
+# Its slots feed those of the sum: the check beside it fails the first, so only
+# the second takes a value.
+cxA, cxB = 9, 9
+cxA, cxB = (Pair(1, 2) > Pair(5, 0)) + ((1 > 0) && Pair(7, 8))
+"AndValueSlots: -cxA -cxB"
+
+# The slots of a sum over a check of two slots pass or fail apart, so the
+# string the && after it builds for the failed slot is freed (leak-checked).
+cyA, cyB = "k0" ⊕ "!", "k1" ⊕ "!"
+cyA, cyB = ((Pair(1, 2) > Pair(0, 5)) + 1) && PairStr(3, 1)
+"AndAfterApart: -cyA -cyB"

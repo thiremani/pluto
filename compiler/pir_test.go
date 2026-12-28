@@ -142,27 +142,12 @@ s`)
 `, plans[5].Render(false))
 }
 
-// TestPlanRouterRejections pins the capability boundary: statements with
-// ranged RHS keep their legacy lowering, and so does a gate with a condition
-// of several slots or with a condition for an operand (row 15), while a gate
-// of plain comparisons plans, one or an && of them. A plain comparison plans
-// as a value too, alone or as the final side of an &&, which plans when it is
-// comparisons and then one plain value of one slot or a comparison, however
-// it is grouped (row 19), and not when it holds a chain, a side of several
-// slots, or a final comparison over a range. Legacy lowering also keeps a
-// comparison in a cell or a call argument,
-// a call given a range or an argument that can fail (matrix rows 13,
-// 6c) and a literal with an index read in a cell, while an index read whose
-// failure skips the statement's own value plans (row 7), and so does a ||
-// after one when it is the whole value (row 7b), not under an operator, in a
-// cell or a call argument, or with a side of several slots; a side of a || may
-// itself be a comparison or an && that plans (row 7b). An || plans as a
-// statement's gate and as a side of an && too (row 15), and not when one of
-// its own sides does not plan, in a gate or as an &&'s final side. Ordinary
-// heap values — both string flavours,
-// concatenations, array literals of either layout, table literals — and
-// calls with ordinary arguments plan alongside scalars and Range
-// descriptors.
+// TestPlanRouterRejections pins the capability boundary. A statement keeps its
+// legacy lowering where it holds a range, a condition or an index read in a
+// cell or a call argument, an array comparison, one owned slot that several
+// repeat, or a string or an array that an operator makes from a condition.
+// Everything else here plans: a condition as a value, a gate, a side of an &&
+// or an ||, or under a number's operators, ordinary heap values, and calls.
 func TestPlanRouterRejections(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
@@ -255,16 +240,20 @@ no = MkStr(x) > (s > "z" || "b")
 na = MkStr(x) > (x > 9 && "b")
 nb = MkStr(x) > ((arr[0] + 1) && "b")
 nn = ((x > 9) + 1) > 0
-g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn, mk, ml, ro, rp, bo, bp, vo, vp, hl, hm, wo, wp, wl, wm, wa, wb, wc, wd, io, iz, op, oq, nc, nd, nh, no, na, nb, nn`)
+nl = MkStr(x) > (s > "a")
+hv = (x > 9 && "a") ⊕ "b"
+hc = ((x > 9 && "a") ⊕ "b") > "a"
+hs = ((x > 9 && "a") ⊕ "b") && 7
+hf = s > "z" || ((x > 9 && "a") ⊕ "b")
+g, ga, gc, gp, gs, gm, la, ln, lb, lc, ld, le, y, sg, shc, z, zc, w, lr, d, dq, dz, dc, m, tbl, rc, cc, f, fo, fc, fd, fx, fa, fq, fg, fl, fh, fk, fm, fn, rg, ra, rm, rn, mk, ml, ro, rp, bo, bp, vo, vp, hl, hm, wo, wp, wl, wm, wa, wb, wc, wd, io, iz, op, oq, nc, nd, nh, no, na, nb, nn, nl, hv, hc, hs, hf`)
 
-	// A mask, a repeated side or left operand of one owned slot, a condition
-	// in a call argument, and one under an operator at a value's top stay
-	// legacy; a repeated side or left operand whose value is borrowed, a named
-	// array's string element among them, plans, whatever it only tests. An ||
-	// in a comparison's operand plans as one of the check's selections, and an
-	// && there as the selections the check takes from it, unless it supplies a
-	// heap value, the check holds one, or a comparison sits between them.
-	require.Equal(t, []string{"assign x", "assign g", "assign ga", "assign gp, gs", "assign gm", "assign la", "assign ln", "assign lb", "assign ld, le", "assign y", "assign y", "assign s", "assign sg", "assign sh", "assign shc", "assign arr", "assign ws", "assign z", "assign q", "assign _", "assign d", "assign m", "assign tbl", "assign f", "assign fx", "assign fa", "assign fg", "assign fl", "assign fm, fn", "assign rg", "assign ra", "assign rm, rn", "assign bo, bp", "assign vo, vp", "assign wo, wp", "assign wl, wm", "assign wa, wb", "assign wc, wd", "assign nc, nd"}, planLabels(plans))
+	// A mask, a repeated side or left operand of one owned slot, and a
+	// condition in a call argument stay legacy; a repeated side or left operand
+	// whose value is borrowed, a named array's string element among them,
+	// plans, whatever it only tests. A condition under an operator plans as one
+	// of its node's selections, an && as those the node takes from it, unless
+	// it supplies a heap value or the node holds one.
+	require.Equal(t, []string{"assign x", "assign g", "assign ga", "assign gc", "assign gp, gs", "assign gm", "assign la", "assign ln", "assign lb", "assign lc", "assign ld, le", "assign y", "assign y", "assign s", "assign sg", "assign sh", "assign shc", "assign arr", "assign ws", "assign z", "assign q", "assign _", "assign d", "assign m", "assign tbl", "assign f", "assign fo", "assign fx", "assign fa", "assign fq", "assign fg", "assign fl", "assign fh", "assign fk", "assign fm, fn", "assign rg", "assign ra", "assign rm, rn", "assign bo, bp", "assign vo, vp", "assign wo, wp", "assign wl, wm", "assign wa, wb", "assign wc, wd", "assign op, oq", "assign nc, nd", "assign nn"}, planLabels(plans))
 }
 
 func TestPlanValueTypeSupported(t *testing.T) {
@@ -2896,6 +2885,140 @@ u, v, g, x, k, w, r`)
 `, plans[13].Render(false))
 }
 
+// Plan §3, §4, §12: an eval reads the conditions its operators apply to, or
+// that its read's index or its range's bounds hold, as a check does, in value
+// position, a gate and a side alike. One whose every condition is an || that
+// cannot fail always yields, so its target needs no skip policy.
+func TestPlanGoldenOperatorConditions(t *testing.T) {
+	ctx := llvm.NewContext()
+	defer ctx.Dispose()
+
+	plans := compileScriptPlans(t, ctx, "planOperatorConditions", `y = Loud(x)
+    "called -x"
+    y = x
+`, `d = [1 2]
+ws = ["a" "b"]
+a, n, x = 7, 0, 5
+x = (d[9] + 1) + ((7 ÷ n) > 0)
+x = (1 > 0 && Loud(5)) + d[9]
+k = (n > 0 || a) + 1
+x = a > n > -1
+s = "old" ⊕ "!"
+s = ws[a > 3]
+r = 0:(a > 3)
+x = d[n > 0] 9
+x = ((a > 0) + 1) && 9
+x, k, s, r`)
+
+	bySource := make(map[string]*pir.AssignPlan, len(plans))
+	for _, p := range plans {
+		bySource[p.Source] = p
+	}
+
+	want := []string{`assign x
+    source
+        x = (d[9] + 1) + ((7 ÷ n) > 0)
+
+    execute
+        %t0 = eval I64 d[9] [on-oob=skip]
+        %t1 = check I64 (7 ÷ n) > 0
+        %t2 = eval I64 (%t0 + 1) + %t1
+
+    commit
+        x = %t2 [on-skip=keep]
+`, `assign x
+    source
+        x = (1 > 0 && Loud(5)) + d[9]
+
+    execute
+        %t0 = check I64 1 > 0
+        %t1 = eval I64 d[9] [on-oob=skip]
+        %t2 = eval I64 (%t0 && Loud(5)) + %t1
+
+    commit
+        x = %t2 [on-skip=keep]
+`, `assign k
+    source
+        k = (n > 0 || a) + 1
+
+    execute
+        %t0 =
+            first I64
+                %t1 = check I64 n > 0
+            fallback
+                %t2 = eval I64 a
+        %t3 = eval I64 %t0 + 1
+
+    commit
+        k = %t3
+`, `assign x
+    source
+        x = a > n > -1
+
+    execute
+        %t0 = check I64 a > n
+        %t1 = check I64 %t0 > (-1)
+
+    commit
+        x = %t1 [on-skip=keep]
+`, `assign s
+    source
+        s = ws[a > 3]
+
+    execute
+        %t0 = check I64 a > 3
+        %t1 = eval borrowed Str ws[%t0] [on-oob=skip]
+
+    commit
+        s = %t1 [copy] [on-skip=keep]
+
+    release
+        drop s [old]
+`, `assign r
+    source
+        r = 0:(a > 3)
+
+    execute
+        %t0 = check I64 a > 3
+        %t1 = eval I64:I64:I64 0:%t0
+
+    commit
+        r = %t1 [on-skip=zero]
+`, `assign x
+    source
+        x = d[n > 0] 9
+
+    execute
+        %t0 = check I64 n > 0
+        %t1 = eval I64 d[%t0] [on-oob=skip]
+        gate %t1
+            %t2 = eval I64 9
+
+    commit
+        x = %t2 [on-skip=keep]
+`, `assign x
+    source
+        x = ((a > 0) + 1) && 9
+
+    execute
+        %t0 =
+            last I64
+                %t1 = check I64 a > 0
+                %t2 = eval I64 %t1 + 1
+            next
+                %t3 = eval I64 9
+
+    commit
+        x = %t0 [on-skip=keep]
+`}
+	for _, plan := range want {
+		_, source, _ := strings.Cut(plan, "    source\n        ")
+		source, _, _ = strings.Cut(source, "\n")
+		require.Contains(t, bySource, source)
+		require.Equal(t, plan, bySource[source].Render(true))
+	}
+}
+
 // A side after one whose slots yield apart runs where some slot it needs held
 // (plan §4), and each slot's operators only where that slot is needed: the
 // side's calls build both slots in the block the side's bit admits, and each
@@ -3312,7 +3435,7 @@ s = MkStr(x)
 	}
 }
 
-// Plan §3, §12: Step 2a checks-first lowering and last-use releases across
+// Plan §3, §12: checks-first lowering and last-use releases across
 // arithmetic reads, borrowed string selections, nested index/matrix
 // reads, range bounds, mixed-slot checks, and failing-first selection ordering.
 func TestPlanGoldenChecksFirst(t *testing.T) {
