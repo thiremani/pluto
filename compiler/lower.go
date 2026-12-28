@@ -440,12 +440,20 @@ func splitSelections(sup pir.Supplier) ([]pir.SelectionRef, valuesByExpr) {
 }
 
 // runsStraight reports whether lowerStraight runs a node whose selections that
-// can fail are failing: all give numbers, and one is a condition. A node that
-// only holds reads nests them instead, so one out of bounds skips the rest.
+// can fail are failing: all give numbers, and at least one is a condition.
+// Where all are index reads, nesting them is faster: one out of bounds skips
+// the rest.
 func (c *Compiler) runsStraight(failing []pir.SelectionRef) bool {
-	return c.readsNumbers(failing) && slices.ContainsFunc(failing, func(sel pir.SelectionRef) bool {
-		return !pir.IsRead(sel.Expr)
-	})
+	if !c.readsNumbers(failing) {
+		return false
+	}
+
+	for _, sel := range failing {
+		if !pir.IsRead(sel.Expr) {
+			return true
+		}
+	}
+	return false
 }
 
 // readsNumbers reports selections that all give numbers, which leave their
