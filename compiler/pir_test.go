@@ -3069,12 +3069,14 @@ func TestPlanAndValueOwnPathIR(t *testing.T) {
 	require.Contains(t, irBlock(after, "and_value_if"), "mul i64")
 }
 
-// Plan §16 Step 6, eleventh slice: a check compares on every path, so what did
-// not run reads there as a zero, not as memory nothing stored: an element out
-// of bounds, or a divide whose slot failed.
+// Plan §16 Step 6, eleventh slice: a check compares on every path, as does a
+// read there that does no work, so what did not run reads there as a zero, not
+// as memory nothing stored: an element out of bounds, or a divide whose slot
+// failed.
 func TestPlanSkippedValuesCompareAsZeroIR(t *testing.T) {
-	read := functionIR(t, "planSkippedRead", "a, b, d", "1, 3, d", "(d[b] + (a > 0)) > 2")
-	require.Regexp(t, `%value_or_zero = select i1 %idx_in_bounds, i64 %\w+, i64 0\n`, read)
+	read := functionIR(t, "planSkippedRead", "a, b, d", "1, 3, d", "((a > 0) + d[b]) > 2")
+	require.NotContains(t, read, "whole_if")
+	require.Regexp(t, `%value_or_zero = select i1 %whole_yielded, i64 %\w+, i64 0\n`, read)
 
 	divide := irBlock(functionIR(t, "planSkippedDivide", "a, b", "1, 3", "((a > 0) ÷ b) > 0"), "entry")
 	require.Regexp(t, `store i64 0, ptr %slot_value\.mem, align 8\n\s+br i1 %gt_I64, label %slot_need_if,`, divide)

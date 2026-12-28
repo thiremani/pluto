@@ -1549,6 +1549,20 @@ pzC, pzD = (Pair(1, 2) > Pair(5, 0)) + pgArr[1]
 pzE = ((((pxWords ⊕ ["c"])[1] > (pxWords ⊕ ["d"])[0]) && 5) > 3) + (3 > 1)
 "PosNested: -pzA -pzB -pzC -pzD -pzE"
 
+# One number compared with a pair feeds the check around it for the slot that
+# passed, though the other slot failed.
+qaA, qaB = 9, 9
+qaA, qaB = (((1 > 2 || 3 > 0) && 3) > Pair(5, 0)) > 0
+"PosShared: -qaA -qaB"
+
+# A failed check skips the string that a check after it compares, in an operand
+# and in an index (leak-checked).
+qbWord = "a" ⊕ "b"
+qbA, qbB = 9, 9
+qbA = (1 > 2) + ((((qbWord ⊕ "!") > "a") && 5) > 0)
+qbB = ((1 > 2) + pgArr[((qbWord ⊕ "!") > "a") && 0]) > 0
+"PosSkippedString: -qbA -qbB"
+
 # Checking every result of a call in a cell takes a helper that returns one
 # value per call; a gate checks every slot itself.
 hpI = 0:5

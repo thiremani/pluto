@@ -532,15 +532,14 @@ func checksFirst(sels []pir.SelectionRef) []pir.SelectionRef {
 
 // lowerStraightRef runs sel, a selection of a node that lowerStraight runs,
 // where some slot need names is needed, or whatever failed where it does no
-// work. An eval's read stays on a branch. A check, as compares says its reader
-// is, reads every value, so a slot that did not yield one gives it a zero.
+// work and is no eval's read. Only a check that reads numbers runs straight
+// too: any other node may build what it then has to release, so it runs on a
+// branch. A check, as compares says its reader is, reads every value, so a
+// slot that did not yield one gives it a zero.
 func (c *Compiler) lowerStraightRef(sel pir.SelectionRef, need slotMask, compares bool) loweredValue {
 	node := c.currentStmtCtx().nodes[sel.Outcome]
 	need = c.partNeed(pir.SlotCount(node), need)
-	if pir.IsRead(sel.Expr) && !compares {
-		return c.lowerWhole(node, need)
-	}
-	if need.bits != nil && !pir.DoesWork(sel.Expr) {
+	if need.bits != nil && (compares || !pir.IsRead(sel.Expr)) && !pir.DoesWork(sel.Expr) {
 		need = slotMask{width: need.width}
 	}
 
@@ -549,9 +548,7 @@ func (c *Compiler) lowerStraightRef(sel pir.SelectionRef, need slotMask, compare
 		return loweredValue{out: c.derefSlots(src.out), yielded: src.yielded}
 	}
 
-	var res loweredValue
-	c.withWorkGuard(need, func() { res = c.lowerSelectionRef(sel, need) })
-	res.out = c.derefSlots(res.out)
+	res := c.lowerWhole(node, need)
 	if !compares {
 		return res
 	}
