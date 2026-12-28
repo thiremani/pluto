@@ -284,24 +284,26 @@ func DoesWork(expr ast.Expression) bool {
 	return slices.ContainsFunc(ast.ExprChildren(expr), DoesWork)
 }
 
-// MayStop reports a ÷ or % by anything but a nonzero number.
+// MayStop reports a ÷ or % whose divisor may be zero.
 func MayStop(expr ast.Expression) bool {
 	in, isInfix := expr.(*ast.InfixExpression)
-	return isInfix && (in.Operator == token.SYM_QUO || in.Operator == token.SYM_MOD) && !isNonzeroNumber(in.Right)
+	return isInfix && (in.Operator == token.SYM_QUO || in.Operator == token.SYM_MOD) && mayBeZero(in.Right)
 }
 
-// isNonzeroNumber reports a number literal other than 0, under any signs.
-func isNonzeroNumber(expr ast.Expression) bool {
+// mayBeZero reports an expression that can be zero when it runs: a literal 0,
+// under any signs, or one that is no number literal.
+func mayBeZero(expr ast.Expression) bool {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
-		return e.Value != 0
+		return e.Value == 0
 	case *ast.FloatLiteral:
-		return e.Value != 0
+		return e.Value == 0
 	case *ast.PrefixExpression:
-		return (e.Operator == token.SYM_ADD || e.Operator == token.SYM_SUB) && isNonzeroNumber(e.Right)
-	default:
-		return false
+		if e.Operator == token.SYM_ADD || e.Operator == token.SYM_SUB {
+			return mayBeZero(e.Right)
+		}
 	}
+	return true
 }
 
 // ExprMayFail reports whether the node that plans expr can fail to yield, as
@@ -323,11 +325,11 @@ func ExprMayFail(expr ast.Expression) bool {
 // a comparison, an || or an &&: a node whose value an operator makes from one
 // still holds no heap value (plan §12).
 func HoldsCondition(expr ast.Expression) bool {
-	return isCondition(expr) || slices.ContainsFunc(operatorOperands(expr), HoldsCondition)
+	return IsCondition(expr) || slices.ContainsFunc(operatorOperands(expr), HoldsCondition)
 }
 
-// isCondition reports a comparison, an || or an &&.
-func isCondition(expr ast.Expression) bool {
+// IsCondition reports a comparison, an || or an &&.
+func IsCondition(expr ast.Expression) bool {
 	_, isOr := ast.IsLogicalOr(expr)
 	_, isAnd := ast.IsLogicalAnd(expr)
 	return isOr || isAnd || isComparison(expr)
@@ -347,13 +349,15 @@ func AndSides(expr ast.Expression) (final ast.Expression, tested []ast.Expressio
 // literal's bounds included, and nothing for any other expression, a
 // comparison, an || or an && among them.
 func operatorOperands(expr ast.Expression) []ast.Expression {
+	if IsCondition(expr) {
+		return nil
+	}
+
 	switch e := expr.(type) {
 	case *ast.RangeLiteral:
 		return ast.ExprChildren(e)
 	case ast.Operation:
-		if !isCondition(expr) {
-			return e.Operands()
-		}
+		return e.Operands()
 	}
 	return nil
 }

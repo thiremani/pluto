@@ -108,7 +108,8 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 			return false
 		}
 	}
-	if (pir.HoldsCondition(cmp.Left) || pir.HoldsCondition(cmp.Right)) && !c.unmanaged(cmp.Left, types) {
+	holdsCondition := pir.HoldsCondition(cmp.Left) || pir.HoldsCondition(cmp.Right)
+	if holdsCondition && !c.unmanaged(cmp.Left, types) {
 		return false
 	}
 	return !c.repeatsOwned(cmp.Left, len(types))
@@ -118,10 +119,12 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 // condition in it only where reads holds (planExprEligible). One whose value an
 // operator makes from a condition holds no heap value until strings plan.
 func (c *Compiler) planEvalEligible(expr ast.Expression, reads bool) bool {
-	if !c.planExprEligible(expr, reads) {
-		return false
+	eligible := c.planExprEligible(expr, reads)
+	if pir.HoldsCondition(expr) {
+		types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
+		return eligible && c.unmanaged(expr, types)
 	}
-	return !pir.HoldsCondition(expr) || c.unmanaged(expr, c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes)
+	return eligible
 }
 
 // planOperandEligible admits an operand of an eval's or a check's work: a
@@ -131,10 +134,10 @@ func (c *Compiler) planEvalEligible(expr ast.Expression, reads bool) bool {
 func (c *Compiler) planOperandEligible(expr ast.Expression, reads bool) bool {
 	_, isOr := ast.IsLogicalOr(expr)
 	_, isAnd := ast.IsLogicalAnd(expr)
-	if !isOr && !isAnd && !c.scalarComparison(expr) {
-		return c.planExprEligible(expr, reads)
+	if isOr || isAnd || c.scalarComparison(expr) {
+		return c.planValueEligible(expr, reads) && c.suppliesUnmanaged(expr)
 	}
-	return c.planValueEligible(expr, reads) && c.suppliesUnmanaged(expr)
+	return c.planExprEligible(expr, reads)
 }
 
 // scalarComparison reports a comparison whose every slot is a scalar

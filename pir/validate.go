@@ -829,7 +829,7 @@ func validateEval(plan string, i int, ev *Eval, direct []Node) error {
 	}
 
 	node := fmt.Sprintf("eval %%t%d", i)
-	if isCondition(ev.Expr) {
+	if IsCondition(ev.Expr) {
 		return fmt.Errorf("plan %s: %s evaluates %s, a condition, which plans as another node", plan, node, ev.Expr)
 	}
 	if err := validateSlots(plan, node, ev.Slots, ev.Expr); err != nil {
