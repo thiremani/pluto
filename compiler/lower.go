@@ -503,11 +503,11 @@ func (c *Compiler) lowerStraight(sup pir.Supplier, need slotMask) loweredSource 
 	c.withNeed(reached, "sel", func(inner slotMask) {
 		src = c.stageOwnWork(sup, inner, selectionValues, yieldedFlags, builtFlags)
 	})
-	src.yielded = c.loadMask(yieldedFlags, n, "sel_yielded")
 	src.built = c.loadMask(builtFlags, n, "sel_built")
-	if !isCheckedRead(sup) {
-		// Known before the branch, so choosing the value needs no other.
-		src.yielded = reached
+	// Known before the branch, so choosing the value needs no other.
+	src.yielded = reached
+	if isCheckedRead(sup) {
+		src.yielded = c.loadMask(yieldedFlags, n, "sel_yielded")
 	}
 	return src
 }

@@ -1514,8 +1514,9 @@ pwA = Loud(1) + ((1 > 9) || Loud(2))
 "PosOrWork: -pwA"
 
 # An index or a range's bound may hold a condition. A string read there copies
-# its element, a failed check keeps the old string, and a row of a temporary
-# matrix is freed after its cell is read (leak-checked).
+# its element, a failed check keeps the old string, as an index past the end
+# keeps the old number, and a row of a temporary matrix is freed after its cell
+# is read (leak-checked).
 pxWords = ["a" "b"]
 pxA, pxB = "old" ⊕ "!", "kept" ⊕ "!"
 pxA = pxWords[1 > 0]
@@ -1527,9 +1528,10 @@ pxGrid = [
     1 2
     3 4
 ]
-pxCell = 9
+pxCell, pxPast = 9, 9
 pxCell = (pxGrid + 0)[1][1 > 0]
-"PosIndexCheck: -pxA -pxB -pxSum -pxCell"
+pxPast = pgArr[5 > 0]
+"PosIndexCheck: -pxA -pxB -pxSum -pxCell -pxPast"
 
 # A gate and the left of an && only test such a value.
 pyA, pyB, pyC, pyD = 9, 9, 9, 9

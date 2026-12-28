@@ -415,7 +415,7 @@ PosAndWaits: 9 9
 called 1
 called 2
 PosOrWork: 3
-PosIndexCheck: b kept! 3 4
+PosIndexCheck: b kept! 3 4 9
 PosTested: 7 9 9 7
 PosNested: 3 4 9 4 8
 PosShared: 9 3
