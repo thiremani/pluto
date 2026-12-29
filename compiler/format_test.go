@@ -374,8 +374,8 @@ digits = 4
 			name: "CharacterArg",
 			input: `x = 65
 "x is -x%c"`,
-			expectOutput: "x is %c",
-			expectIR:     "i32 65)",
+			expectOutput: "x is %s",
+			expectIR:     `store [2 x i8] c"A\00"`,
 		},
 		{
 			name: "MixedBackToBack",

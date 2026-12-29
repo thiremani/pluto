@@ -750,7 +750,16 @@ func (c *Compiler) formatSpecialValue(tok token.Token, mainID string, mainSym *S
 		if mainType.Kind() != IntKind {
 			return true, formatSpecifierTypeError(tok, specRune, mainID, mainType)
 		}
-		result.args = append(result.args, c.formatCIntArg(mainSym, "format_char_i32"))
+		// Apply width and alignment to the visible escape when the low byte is NUL.
+		i8 := c.Context.Int8Type()
+		ch := c.builder.CreateTrunc(c.formatCIntArg(mainSym, "format_char_i32"), i8, "format_char")
+		pair := llvm.ArrayType(i8, 2)
+		buf := c.createEntryBlockAlloca(pair, "format_char_buf")
+		c.builder.CreateStore(c.builder.CreateInsertValue(llvm.ConstNull(pair), ch, 0, "format_char_str"), buf)
+		isNUL := c.builder.CreateICmp(llvm.IntEQ, ch, llvm.ConstNull(i8), "format_char_nul")
+		arg := c.builder.CreateSelect(isNUL, c.constCString("\\x00"), buf, "format_char_arg")
+		result.text = result.text[:len(result.text)-1] + "s"
+		result.args = append(result.args, arg)
 		return true, nil
 	default:
 		return false, nil
