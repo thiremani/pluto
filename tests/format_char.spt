@@ -1,0 +1,23 @@
+x = 0
+s = "a-x%cb"
+w = "[-x%5c]"
+s
+w
+"a-x%cb"
+
+x = 256
+s = "a-x%cb"
+w = "[-x%-5c]"
+s
+w
+"a-x%cb"
+
+a = 65
+width = 5
+"[-a%(-width)c][-x%(-width)c]"
+
+b = 66
+x = 0
+s = "-a%c-x%c-b%c"
+s
+"-a%c-x%c-b%c"
