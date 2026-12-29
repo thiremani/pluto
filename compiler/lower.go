@@ -460,19 +460,11 @@ func (c *Compiler) runsStraight(failing []pir.SelectionRef) bool {
 // reader nothing to release.
 func (c *Compiler) readsNumbers(sels []pir.SelectionRef) bool {
 	for _, sel := range sels {
-		if !c.givesNumbers(sel.Expr) {
-			return false
-		}
-	}
-	return true
-}
-
-// givesNumbers reports an expression whose every slot is a number.
-func (c *Compiler) givesNumbers(expr ast.Expression) bool {
-	for _, t := range c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes {
-		isNumber := t.Kind() == IntKind || t.Kind() == FloatKind
-		if !isNumber {
-			return false
+		for _, t := range c.ExprCache[key(c.FuncNameMangled, sel.Expr)].OutTypes {
+			isNumber := t.Kind() == IntKind || t.Kind() == FloatKind
+			if !isNumber {
+				return false
+			}
 		}
 	}
 	return true
@@ -908,7 +900,7 @@ func (c *Compiler) evalSlots(ev *pir.Eval, need slotMask, selectionValues values
 // per slot, and whether expr is a leaf: one of its node's selections, or work
 // that runs whole where some slot is needed, every slot it feeds reading its
 // one value. What a leaf operand built is released once, after the work that
-// reads it, unless a selection owns it. An operator that gives numbers works on
+// reads it, unless a selection owns it. An operator with no heap value works on
 // every slot where it cannot stop, else it leaves a zero in each slot it skips.
 func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionValues valuesByExpr) ([]*Symbol, bool) {
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
@@ -941,15 +933,15 @@ func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionVa
 		values[j], leaves[j] = c.slotwiseValue(operand, c.operandNeed(operand, need), selectionValues)
 	}
 
-	numbers := c.givesNumbers(expr)
-	if numbers && !pir.MayStop(expr) {
+	unmanaged := c.unmanaged(expr, types)
+	if unmanaged && !pir.MayStop(expr) {
 		need = slotMask{width: len(types)}
 	}
 	mems := make([]llvm.Value, len(types))
 	for i, t := range types {
 		mems[i] = c.createEntryBlockAlloca(c.mapToLLVMType(t), "slot_value.mem")
 		maySkip := !need.at(i).IsNil()
-		if numbers && maySkip {
+		if unmanaged && maySkip {
 			c.createStore(llvm.ConstNull(c.mapToLLVMType(t)), mems[i], t)
 		}
 		c.withCondBranch(need.at(i), "slot_need", func() {
@@ -1106,16 +1098,16 @@ func (c *Compiler) slotwiseOperands(cmp *ast.InfixExpression, need slotMask, sel
 // only compared, so it is released here unless owned by selectionValues (which
 // PIR's drop frees).
 func (c *Compiler) compareEach(cmp *ast.InfixExpression, need slotMask, left, right []*Symbol, rightIsLeaf bool, held []llvm.Value, selectionValues valuesByExpr) {
-	numbers := c.givesNumbers(cmp.Left) && c.givesNumbers(cmp.Right)
 	for i := range held {
-		if numbers {
-			_, bit := c.compareScalars(cmp.Operator, slotAt(left, i), slotAt(right, i))
-			c.createStore(c.andConds(need.at(i), bit, "slot_held"), held[i], Int{Width: 1})
+		l, r := slotAt(left, i), slotAt(right, i)
+		if l.Type.Kind() == StrKind {
+			c.withCondBranch(need.at(i), "slot_need", func() {
+				c.compareSlot(cmp.Operator, l, r, !rightIsLeaf, held[i])
+			}, nil)
 			continue
 		}
-		c.withCondBranch(need.at(i), "slot_need", func() {
-			c.compareSlot(cmp.Operator, slotAt(left, i), slotAt(right, i), !rightIsLeaf, held[i])
-		}, nil)
+		_, bit := c.compareScalars(cmp.Operator, l, r)
+		c.createStore(c.andConds(need.at(i), bit, "slot_held"), held[i], Int{Width: 1})
 	}
 	if rightIsLeaf {
 		c.freeOperand(cmp.Right, right, selectionValues)
