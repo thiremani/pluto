@@ -443,8 +443,9 @@ func splitSelections(sup pir.Supplier) ([]pir.SelectionRef, valuesByExpr) {
 
 // runsStraight reports whether lowerStraight runs a node whose selections that
 // can fail are failing: all give numbers, and at least one is a condition.
-// Where all are index reads, nesting them is faster: one out of bounds skips
-// the rest.
+// Running straight saves a branch per condition. An index read needs its branch
+// either way, to stay in bounds, so where all are reads nesting them is faster:
+// one out of bounds skips the rest.
 func (c *Compiler) runsStraight(failing []pir.SelectionRef) bool {
 	hasCondition := false
 	for _, sel := range failing {
