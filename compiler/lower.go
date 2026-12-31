@@ -533,17 +533,18 @@ func checksFirst(sels []pir.SelectionRef) []pir.SelectionRef {
 
 // lowerStraightRef runs sel, a selection of a node that lowerStraight runs: an
 // eval, as isEval says, or a check. What does work, and an eval's read, runs
-// only where some slot need names is needed; the rest runs whatever failed
-// before it. Only a check that reads numbers runs straight too: any other node
-// may build what it then has to release, so it runs on a branch. A check reads
+// only where some slot is still reached; the rest runs whatever failed before
+// it. Only a check that reads numbers runs straight too: any other node may
+// build what it then has to release, so it runs on a branch. A check reads
 // every value, so a slot that did not yield one gives it a zero.
-func (c *Compiler) lowerStraightRef(sel pir.SelectionRef, need slotMask, isEval bool) loweredValue {
+func (c *Compiler) lowerStraightRef(sel pir.SelectionRef, reached slotMask, isEval bool) loweredValue {
 	node := c.currentStmtCtx().nodes[sel.Outcome]
-	need = c.partNeed(pir.SlotCount(node), need)
+	n := pir.SlotCount(node)
+
+	need := slotMask{width: n} // always
 	evalRead := isEval && pir.IsRead(sel.Expr)
-	waits := need.bits != nil && (evalRead || pir.DoesWork(sel.Expr))
-	if !waits {
-		need = slotMask{width: need.width}
+	if evalRead || pir.DoesWork(sel.Expr) {
+		need = c.partNeed(n, reached)
 	}
 
 	if ch, isCheck := node.(*pir.Check); isCheck && c.readsNumbers(ch.Selections) {
