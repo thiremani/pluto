@@ -595,11 +595,12 @@ func (c *Compiler) withWorkGuard(need slotMask, body func()) {
 	c.popBoundsGuard()
 }
 
-// lowerFinalSides runs the final side of each && that an operator of expr, a
-// node's own work, applies to on a path of its own, which leaves a zero where
-// it did not run (loadLogicalResults): LLVM then makes a small one a select,
-// and would not if it shared a path with the operator. It stops at the first
-// other part that does work, whose turn comes first, and reports whether it did.
+// lowerFinalSides runs the final side of each && below an operator of expr, a
+// node's own work, on a branch of its own, leaving a zero where it did not run.
+// It stops at the first other part that does work, whose turn comes first, and
+// reports whether it did. The separate branch is only for speed: LLVM turns a
+// branch into a select if the work in it is cheap. In ((a > 3) && (i % 5)) + 1,
+// i % 5 alone is cheap enough, and i % 5 with the + 1 is not.
 func (c *Compiler) lowerFinalSides(expr ast.Expression, need slotMask, selectionValues valuesByExpr) bool {
 	if value, isSelection := selectionValues[expr]; isSelection {
 		return value.out == nil && pir.DoesWork(expr)
