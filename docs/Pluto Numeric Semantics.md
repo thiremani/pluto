@@ -96,7 +96,7 @@ says what counts as work). So `x = ((7 ÷ n) > 0) + (n != 0)` and
 and so do the sides of an `&&`: `x = ((7 ÷ n) > 0) && (n != 0)` stops.
 
 These spellings stop despite a check, because today the divide or call runs before
-the check does. The first three stop where an operator makes a string or an array
+the check does. The first three stop in an assignment of a string or an array made
 from its checks, and in a print, a call argument or a cell. An assignment that
 makes a number from them, as `x = (v[9] + 1) + ((7 ÷ n) > 0)` does, keeps `x`.
 

@@ -3432,6 +3432,7 @@ func TestSelectionsOrder(t *testing.T) {
 		{"two that work keep their order", plus(loud2, loud1), []string{"(Loud(2) > 0)", "(Loud(1) > 0)"}},
 		{"an || that cannot fail runs last", plus(logicalOr(greater(ident("a"), intLit(9)), intLit(4)), loud1), []string{"(Loud(1) > 0)", "((a > 9) || 4)"}},
 		{"an || whose last side can fail runs as a check", plus(loud1, logicalOr(greater(ident("a"), intLit(9)), plus(n, intLit(1)))), []string{"((a > 9) || ((n > 0) + 1))", "(Loud(1) > 0)"}},
+		{"an || that ends in an && runs as a check, even if only a call's argument can fail", plus(logicalOr(n, logicalAnd(call("Id", read("d", 9)), intLit(5))), loud1), []string{"((n > 0) || (Id(d[9]) && 5))", "(Loud(1) > 0)"}},
 		{"a side after one that works waits for it", plus(logicalAnd(loud1, n), greater(ident("a"), intLit(0))), []string{"(a > 0)", "tested (Loud(1) > 0)", "(n > 0)"}},
 		{"a side after one that does no work waits for nothing", plus(loud1, logicalAnd(greater(ident("a"), intLit(0)), n)), []string{"tested (a > 0)", "(n > 0)", "(Loud(1) > 0)"}},
 		{"a side that waits runs its own check that does no work first", plus(logicalAnd(loud1, plus(loud2, n)), intLit(1)), []string{"tested (Loud(1) > 0)", "(n > 0)", "(Loud(2) > 0)"}},

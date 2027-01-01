@@ -184,10 +184,11 @@ type SelectionRef struct {
 	Tested  bool
 }
 
-// Selections lists the selections expr's node reads, with no outcome, in the
-// order they run (plan §3): those that can fail and do no work, those that can
-// fail and do some, then the ||s that cannot fail, each group in source order.
-// In an &&, one that can fail waits for working ones in the sides before it.
+// Selections lists the selections that the eval or check of expr reads, with
+// no outcome, in the order they run (plan §3): those that can fail and do no
+// work, those that can fail and do some, then the ||s that cannot fail, each
+// group in source order. In an &&, one that can fail waits for working ones in
+// the sides before it.
 func Selections(expr ast.Expression) []SelectionRef {
 	operands := operatorOperands(expr)
 	if readExpr, isReadExpr := expr.(*ast.ArrayRangeExpression); isReadExpr {

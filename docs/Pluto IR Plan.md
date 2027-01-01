@@ -3147,8 +3147,9 @@ machine code of 87 of the 89 programs is the same; `cond/logical_ops` and
 `numeric/divide_checked` differ, since checks that already planned take the
 same lowering.
 
-Staying legacy: a string or an array that an operator makes from a condition,
-`s = (n > 0 && t) ⊕ "!"`, and a heap string that a comparison takes from one
+Staying legacy: a heap string or an array whose node holds a condition below its
+operators, `s = (n > 0 && t) ⊕ "!"` or `MkStr(x) > (x > 9 && "b")`, and a
+condition that supplies one to an operator or comparison, `"z" > (n > 0 && t)`
 (next, and the plan text leaves open which owner a borrow names where an `||`
 can give either of two bindings' strings); a condition in a call argument, a
 cell or a print; an array comparison; and a ranged statement. Pinned by

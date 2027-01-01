@@ -578,8 +578,8 @@ calls `Loud` whatever `c` is.
 
 **Status (decided; PIR Steps 6–8):** the statements PIR plans follow this
 order, most assignments with no range among them. The rest keep the older
-lowering: prints, ranged statements, and assignments where an operator makes a
-string or an array from a condition, where a call argument or a cell holds a
+lowering: prints, ranged statements, and assignments of a string or an array
+that an operator makes from a condition, where a call argument or a cell holds a
 condition or an index read, or where a comparison gives an array mask, with a
 few rarer shapes. It runs a scope's comparisons in source order, whatever work
 they do, each `||` where it stands among them, and tests an out-of-bounds read
