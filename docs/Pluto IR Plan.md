@@ -3148,10 +3148,10 @@ machine code of 87 of the 89 programs is the same; `cond/logical_ops` and
 same lowering.
 
 Staying legacy: a string or an array that an operator makes from a condition,
-or a comparison takes from one, `s = (n > 0 && t) ⊕ "!"` (next, and the plan
-text leaves open which owner a borrow names where an `||` can give either of
-two bindings' strings); a condition in a call argument, a cell or a print; an
-array comparison; and a ranged statement. Pinned by
+`s = (n > 0 && t) ⊕ "!"`, and a heap string that a comparison takes from one
+(next, and the plan text leaves open which owner a borrow names where an `||`
+can give either of two bindings' strings); a condition in a call argument, a
+cell or a print; an array comparison; and a ranged statement. Pinned by
 `TestPlanGoldenOperatorConditions`, `TestPlanChecksShareOneBranchIR`,
 `TestPlanAndValueOwnPathIR`, `TestPlanSkippedValuesCompareAsZeroIR` and
 `TestPlanRouterRejections` (`gc`, `lc`, `fo`, `fq`, `fh`, `fk`, `op, oq` and
@@ -3159,11 +3159,11 @@ array comparison; and a ranged statement. Pinned by
 hand-built plans by `pir`'s `TestSelectionsOrder`, `TestValidateAccepts`,
 `TestElaborate`, `TestValidateSelectionsRejects` and `TestRenderSelections`, and
 at run time, with leak checks, by `cond/value_cond_expr`'s blocks from
-`PosNotYet` to `PosSkippedString`, `cond/logical_ops`' `AndValueOrder`,
-`AndValueSkip`, `AndValueSlots`, `AndValueShared` and `AndAfterApart`, and
-`numeric/divide_checked`'s statements that keep their value. The stop test holds
-the string forms that still stop, `in_bounds_read_beside_a_later_check` and
-`divide_before_a_later_and_value`.
+`PosNotYet` to `PosSkippedString`, `cond/logical_ops`' `CvArithLast`,
+`AndValueOrder`, `AndValueSkip`, `AndValueSlots`, `AndValueShared` and
+`AndAfterApart`, and `numeric/divide_checked`'s statements that keep their
+value. The stop test holds the string forms that still stop,
+`in_bounds_read_beside_a_later_check` and `divide_before_a_later_and_value`.
 
 ### Step 7: Ranges and carries, then ranged conditionals (~3-4 weeks)
 

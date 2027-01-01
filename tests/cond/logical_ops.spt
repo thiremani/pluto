@@ -42,6 +42,11 @@ cvArithFalse = (b > 2 && 10) + 1
 cvArithZero = (b > 2 && 10 || 0) + 1
 "CvArithZero: -cvArithZero"
 
+# An || whose last side is an && fails where that does.
+cvArithLast = 9
+cvArithLast = (b > 2 || a > 9 && 10) + 1
+"CvArithLast: -cvArithLast"
+
 # Deeper nesting: 2*(a>2 && 10) + (b>0 && 3) = 20 + 3.
 cvDeep = 2 * (a > 2 && 10) + (b > 0 && 3)
 "CvDeep: -cvDeep"
@@ -1228,8 +1233,8 @@ cfAndSide = (((MkStr(1) > "a" && 5) + 1) > 0) || 7
 "ChecksFirstAndSide: -cfAndSide"
 
 # An && below a value's operators gives them its final side, which runs in its
-# turn among the calls beside it.
-cuA = Loud(1) + ((1 > 0) && Loud(2))
+# turn among the calls beside it, also one inside another operator.
+cuA = (Loud(1) + 1) + ((1 > 0) && Loud(2))
 cuB = ((1 > 0) && Loud(3)) + Loud(4)
 cuC = ((1 > 9) || Loud(5)) + ((1 > 0) && Loud(6))
 cuD = (1 > 0) + ((cfD[0] + Loud(7)) && Loud(8))
@@ -1254,8 +1259,8 @@ czA, czB = 9, 9
 czA, czB = ((1 > 0) && (3 > Pair(5, 0))) + 1
 "AndValueShared: -czA -czB"
 
-# The slots of a sum over a check of two slots pass or fail apart, so the
-# string the && after it builds for the failed slot is freed (leak-checked).
+# The slots of a sum over an || of two pairs pass or fail apart, so the string
+# the && after it builds for the failed slot is freed (leak-checked).
 cyA, cyB = "k0" ⊕ "!", "k1" ⊕ "!"
-cyA, cyB = ((Pair(1, 2) > Pair(0, 5)) + 1) && PairStr(3, 1)
+cyA, cyB = ((Pair(1, 2) > Pair(0, 5) || Pair(1, 2) > Pair(5, 5)) + 1) && PairStr(3, 1)
 "AndAfterApart: -cyA -cyB"

@@ -1509,9 +1509,11 @@ pvA = ((Loud(1) > 0) && (1 > 2)) + 1
 pvB = ((Loud(2) > 0) && ((Loud(3) > 0) + (1 > 2))) + 1
 "PosAndWaits: -pvA -pvB"
 
-# An || that cannot fail runs with the work beside it, in source order.
+# An || that cannot fail runs with the work beside it, in source order. A failed
+# check in its first side skips that side's call, not the next side's.
 pwA = Loud(1) + ((1 > 9) || Loud(2))
-"PosOrWork: -pwA"
+pwB = (1 > 2 > Loud(3)) || Loud(4)
+"PosOrWork: -pwA -pwB"
 
 # An index or a range's bound may hold a condition. A string read there copies
 # its element, a failed check keeps the old string, as an index past the end
@@ -1552,10 +1554,12 @@ pzE = ((((pxWords ⊕ ["c"])[1] > (pxWords ⊕ ["d"])[0]) && 5) > 3) + (3 > 1)
 "PosNested: -pzA -pzB -pzC -pzD -pzE"
 
 # One number compared with a pair feeds the check around it for the slot that
-# passed, though the other slot failed.
-qaA, qaB = 9, 9
+# passed, though the other slot failed. An || of two pairs feeds each slot its
+# own value.
+qaA, qaB, qaC, qaD = 9, 9, 9, 9
 qaA, qaB = (((1 > 2 || 3 > 0) && 3) > Pair(5, 0)) > 0
-"PosShared: -qaA -qaB"
+qaC, qaD = (Pair(1, 2) > Pair(5, 0) || Pair(3, 4) > Pair(0, 9)) > 0
+"PosShared: -qaA -qaB -qaC -qaD"
 
 # A failed check skips the string that a check after it compares, in an operand
 # and in an index (leak-checked).

@@ -3153,6 +3153,14 @@ func TestValidateSelectionsRejects(t *testing.T) {
 			p.Commit = []Mapping{{Target: heapLocal("x", str), Outcome: OutcomeRef{Outcome: 1}, OnSkip: KeepOnSkip}}
 			Elaborate(p)
 		}, "eval %t1 holds a condition below its operators and its slot 0 is not unmanaged"},
+		{"EvalKeepsAReadInACall", operatorPlan, func(p *AssignPlan) {
+			ev := evalAt(p, 4)
+			ev.Expr = plus(ev.Expr, call("Loud", read("d", 1)))
+		}, "eval %t6 holds an un-split checked access"},
+		{"CheckKeepsAReadInACall", nestedReadCheckPlan, func(p *AssignPlan) {
+			ch := p.Execute[2].(*Check)
+			ch.Expr = greater(ch.Expr.Left, logicalAnd(plus(ident("n"), intLit(1)), call("Loud", read("d", 1))))
+		}, "check %t2 holds an un-split checked access"},
 		{"SwappedTwoReadsInEval", divideTwoReadsPlan, func(p *AssignPlan) {
 			ev := p.Execute[2].(*Eval)
 			ev.Selections[0].Outcome, ev.Selections[1].Outcome = 1, 0

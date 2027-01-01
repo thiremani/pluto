@@ -3057,9 +3057,10 @@ func TestPlanChecksShareOneBranchIR(t *testing.T) {
 // on a path of its own, which leaves a zero where it did not run, before the
 // operator's branch: LLVM makes a small value a select there, and not where it
 // shares that branch. A check that does work has run by then, so it does not
-// hold the value back, beside the && or inside it.
+// hold the value back, beside the && or inside it. Nor does what does no work.
+// A check of a decimal counts as one of a number.
 func TestPlanAndValueOwnPathIR(t *testing.T) {
-	ir := functionIR(t, "planAndValue", "a, b", "7, 3", "((a > 5) && (a * b)) + 1")
+	ir := functionIR(t, "planAndValue", "a, b", "7.5, 3", "((a > 5) && (b * b)) + 1")
 	require.Contains(t, irBlock(ir, "entry"), "label %and_value_if,")
 	require.Contains(t, irBlock(ir, "and_value_if"), "mul i64")
 	require.Contains(t, irBlock(ir, "logical_seed_0_if"), "store i64 0, ptr %logical_slot_0.mem")
@@ -3072,6 +3073,9 @@ func TestPlanAndValueOwnPathIR(t *testing.T) {
 
 	inside := functionIR(t, "planAndValueInsideWork", "a, b", "7, 3", "((((a ÷ b) > 1) + 1) && (a * b)) + 1")
 	require.Contains(t, irBlock(inside, "and_value_if"), "mul i64")
+
+	noWork := functionIR(t, "planAndValueAfterNoWork", "a, b", "7, 3", "b + (a > 9 || b) + ((a > 5) && (a * b))")
+	require.Contains(t, irBlock(noWork, "and_value_if"), "mul i64")
 }
 
 // DoesWork walks a whole expression, so asking it at every level of a nested

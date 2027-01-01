@@ -7,6 +7,7 @@ CvExistingZero: 0
 CvArithTrue: 11
 CvArithFalse: 0
 CvArithZero: 1
+CvArithLast: 9
 CvDeep: 23
 CvExprValue: 105
 CvFbTrue: 10
@@ -294,7 +295,7 @@ called 5
 called 6
 called 7
 called 8
-AndValueOrder: 3 7 11 9
+AndValueOrder: 4 7 11 9
 AndValueSkip: 9 9
 called 12
 AndValueSlots: 9 10 9 14
