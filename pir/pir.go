@@ -190,13 +190,8 @@ type SelectionRef struct {
 // In an &&, one that can fail waits for working ones in the sides before it.
 func Selections(expr ast.Expression) []SelectionRef {
 	operands := operatorOperands(expr)
-	switch e := expr.(type) {
-	case *ast.ArrayRangeExpression:
-		operands = []ast.Expression{e.Array, e.Range}
-	case *ast.InfixExpression:
-		if isComparison(e) {
-			operands = e.Operands()
-		}
+	if readExpr, isReadExpr := expr.(*ast.ArrayRangeExpression); isReadExpr {
+		operands = []ast.Expression{readExpr.Array, readExpr.Range}
 	}
 
 	// Where only one can fail there is no order to pick, and asking what it does
@@ -346,13 +341,8 @@ func AndSides(expr ast.Expression) (final ast.Expression, tested []ast.Expressio
 }
 
 // operatorOperands returns what expr applies its operator to, a range
-// literal's bounds included, and nothing for any other expression, a
-// comparison, an || or an && among them.
+// literal's bounds included, and nothing for any other expression.
 func operatorOperands(expr ast.Expression) []ast.Expression {
-	if IsCondition(expr) {
-		return nil
-	}
-
 	switch e := expr.(type) {
 	case *ast.RangeLiteral:
 		return ast.ExprChildren(e)
