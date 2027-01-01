@@ -3053,11 +3053,11 @@ func TestPlanChecksShareOneBranchIR(t *testing.T) {
 	require.Contains(t, irBlock(read, "whole_if"), "%idx_in_bounds = icmp ult")
 }
 
-// Plan §16 Step 6, eleventh slice: the value of an && below an operator runs on
-// a path of its own, which leaves a zero where it did not run, before the
+// Plan §16 Step 6, eleventh slice: the value of each && below an operator runs
+// on a path of its own, which leaves a zero where it did not run, before the
 // operator's branch: LLVM makes a small value a select there, and not where it
 // shares that branch. A check that does work has run by then, so it does not
-// hold the value back.
+// hold the value back, beside the && or inside it.
 func TestPlanAndValueOwnPathIR(t *testing.T) {
 	ir := functionIR(t, "planAndValue", "a, b", "7, 3", "((a > 5) && (a * b)) + 1")
 	require.Contains(t, irBlock(ir, "entry"), "label %and_value_if,")
@@ -3065,8 +3065,13 @@ func TestPlanAndValueOwnPathIR(t *testing.T) {
 	require.Contains(t, irBlock(ir, "logical_seed_0_if"), "store i64 0, ptr %logical_slot_0.mem")
 	require.Contains(t, irBlock(ir, "sel_if"), "add i64 %logical_slot_0, 1")
 
-	after := functionIR(t, "planAndValueAfterWork", "a, b", "7, 3", "((a ÷ b) > 1) + ((a > 5) && (a * b))")
-	require.Contains(t, irBlock(after, "and_value_if"), "mul i64")
+	beside := functionIR(t, "planAndValueBesideWork", "a, b", "7, 3", "((a ÷ b) > 1) + ((a > 5) && (a * b)) + ((b > 2) && (a - b))")
+	require.Contains(t, irBlock(beside, "and_value_if"), "mul i64")
+	second := irCapture(t, beside, `\n(and_value_if\d+):`)
+	require.Contains(t, irBlock(beside, second), "sub i64")
+
+	inside := functionIR(t, "planAndValueInsideWork", "a, b", "7, 3", "((((a ÷ b) > 1) + 1) && (a * b)) + 1")
+	require.Contains(t, irBlock(inside, "and_value_if"), "mul i64")
 }
 
 // DoesWork walks a whole expression, so asking it at every level of a nested

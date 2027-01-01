@@ -92,8 +92,8 @@ type valuesByExpr map[ast.Expression]selectionValue
 
 // selectionValue is one selection and, where it ran before the node's work as
 // one that can fail does, its value per slot. One that cannot fail runs as
-// that work, where it reaches the selection, in source order (plan §3). The
-// final side of an &&, where lowerFinalSide ran it, has a value and no sel.
+// that work, where it reaches the selection, in source order (plan §3). An &&
+// that lowerAnd ran has a value and no sel.
 type selectionValue struct {
 	sel pir.SelectionRef
 	out []*Symbol
@@ -489,7 +489,7 @@ func (c *Compiler) lowerStraight(sup pir.Supplier, need slotMask) loweredSource 
 		selectionValues[sel.Expr] = selectionValue{sel: sel, out: res.out}
 		reached = c.narrowByYield(reached, res.yielded)
 	}
-	c.lowerFinalSides(sup.Source(), reached, selectionValues)
+	c.lowerAnds(sup.Source(), reached, selectionValues)
 
 	var src loweredSource
 	if _, isCheck := sup.(*pir.Check); isCheck {
@@ -598,26 +598,19 @@ func (c *Compiler) withWorkGuard(need slotMask, body func()) {
 	c.popBoundsGuard()
 }
 
-// lowerFinalSides runs the final side of each && below an operator of expr, a
-// node's own work, on a branch of its own, leaving a zero where it did not run.
-// It stops at the first other part that does work, whose turn comes first, and
-// reports whether it did. The separate branch is only for speed: LLVM turns a
-// branch into a select if the work in it is cheap. In ((a > 3) && (i % 5)) + 1,
-// i % 5 alone is cheap enough, and i % 5 with the + 1 is not.
-func (c *Compiler) lowerFinalSides(expr ast.Expression, need slotMask, selectionValues valuesByExpr) bool {
+// lowerAnds runs each && below an operator of expr, a node's own work, on a
+// branch of its own, leaving a zero where it did not run. It stops at the first
+// other part that does work, whose turn comes first, and reports whether it did.
+// The separate branch is only for speed: LLVM turns a branch into a select if
+// the work in it is cheap. In ((a > 3) && (i % 5)) + 1, i % 5 alone is cheap
+// enough, and i % 5 with the + 1 is not.
+func (c *Compiler) lowerAnds(expr ast.Expression, need slotMask, selectionValues valuesByExpr) bool {
 	if value, isSelection := selectionValues[expr]; isSelection {
-		return value.out == nil && pir.DoesWork(expr)
+		stillToRun := value.out == nil // an || that cannot fail
+		return stillToRun && pir.DoesWork(expr)
 	}
-	if final, tested := pir.AndSides(expr); tested != nil {
-		for _, side := range tested {
-			if _, ran := selectionValues[side]; ran {
-				continue
-			}
-			if pir.DoesWork(side) {
-				return true
-			}
-		}
-		c.lowerFinalSide(final, need, selectionValues)
+	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
+		c.lowerAnd(expr, need, selectionValues)
 		return false
 	}
 
@@ -626,27 +619,27 @@ func (c *Compiler) lowerFinalSides(expr ast.Expression, need slotMask, selection
 		return pir.DoesWork(expr)
 	}
 	for _, operand := range op.Operands() {
-		if c.lowerFinalSides(operand, need, selectionValues) {
+		if c.lowerAnds(operand, need, selectionValues) {
 			return true
 		}
 	}
 	return pir.MayStop(expr)
 }
 
-// lowerFinalSide runs final, an &&'s final side, as lowerFinalSides says, and
-// adds its value to selectionValues.
-func (c *Compiler) lowerFinalSide(final ast.Expression, need slotMask, selectionValues valuesByExpr) {
-	types := c.ExprCache[key(c.FuncNameMangled, final)].OutTypes
+// lowerAnd runs an && as lowerAnds says, what its tested sides still have to
+// run and then its value, and adds that value to selectionValues.
+func (c *Compiler) lowerAnd(and ast.Expression, need slotMask, selectionValues valuesByExpr) {
+	types := c.ExprCache[key(c.FuncNameMangled, and)].OutTypes
 	slots := c.newLogicalSlots(types)
 	c.withNeed(c.partNeed(len(types), need), "and_value", func(inner slotMask) {
-		out, _ := c.slotwiseValue(final, inner, selectionValues)
+		out, _ := c.slotwiseValue(and, inner, selectionValues)
 		for i, slot := range slots {
 			c.fillLogicalSlot(slot, c.derefIfPointer(slotAt(out, i), ""), "and_value")
 		}
 	})
 
 	_, values := c.loadLogicalResults(slots)
-	selectionValues[final] = selectionValue{out: values}
+	selectionValues[and] = selectionValue{out: values}
 }
 
 // stageOwnWork runs sup's own work inside its selections' regions and leaves
@@ -909,17 +902,17 @@ func (c *Compiler) evalSlots(ev *pir.Eval, need slotMask, selectionValues values
 func (c *Compiler) slotwiseValue(expr ast.Expression, need slotMask, selectionValues valuesByExpr) ([]*Symbol, bool) {
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
 	need.checkWidth(len(types))
-	if final, tested := pir.AndSides(expr); tested != nil {
-		for _, side := range tested {
-			c.discardTestedWork(side, c.operandNeed(side, need), selectionValues)
-		}
-		return c.slotwiseValue(final, c.operandNeed(final, need), selectionValues)
-	}
 	if value, isSelection := selectionValues[expr]; isSelection {
 		if value.out == nil {
 			return c.derefSlots(c.lowerSelectionRef(value.sel, need).out), true
 		}
 		return value.out, true
+	}
+	if final, tested := pir.AndSides(expr); tested != nil {
+		for _, side := range tested {
+			c.discardTestedWork(side, c.operandNeed(side, need), selectionValues)
+		}
+		return c.slotwiseValue(final, c.operandNeed(final, need), selectionValues)
 	}
 	if rl, isRange := expr.(*ast.RangeLiteral); isRange && c.holdsSelection(rl, selectionValues) {
 		return c.evalRangeLiteral(rl, selectionValues), true
