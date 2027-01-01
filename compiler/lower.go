@@ -543,7 +543,9 @@ func (c *Compiler) lowerStraightRef(sel pir.SelectionRef, reached slotMask, isEv
 
 	need := slotMask{width: n} // always
 	evalRead := isEval && pir.IsRead(sel.Expr)
-	if evalRead || pir.DoesWork(sel.Expr) {
+	// Where nothing before it can fail there is nothing to wait for, and
+	// DoesWork would walk a nested comparison again at every level.
+	if reached.bits != nil && (evalRead || pir.DoesWork(sel.Expr)) {
 		need = c.partNeed(n, reached)
 	}
 
