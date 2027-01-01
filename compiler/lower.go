@@ -606,7 +606,10 @@ func (c *Compiler) withWorkGuard(need slotMask, body func()) {
 // enough, and i % 5 with the + 1 is not.
 func (c *Compiler) lowerAnds(expr ast.Expression, need slotMask, selectionValues valuesByExpr) bool {
 	if value, isSelection := selectionValues[expr]; isSelection {
-		stillToRun := value.out == nil // an || that cannot fail
+		// Selections that can fail have already run. One with no value yet is an
+		// || that cannot fail, such as (a > 9 || Loud(2)), beside the && and not
+		// in it. An && to its right waits for it if it does work.
+		stillToRun := value.out == nil
 		return stillToRun && pir.DoesWork(expr)
 	}
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
