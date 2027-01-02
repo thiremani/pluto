@@ -191,10 +191,9 @@ type SelectionRef struct {
 // the sides before it.
 func Selections(expr ast.Expression) []SelectionRef {
 	operands := operatorOperands(expr)
-	if IsRead(expr) {
-		// This node is the read itself, so its array and index are its operands.
-		// A read further down is a node of its own, and the walk stops there.
-		operands = ast.ExprChildren(expr)
+	if read, isRead := expr.(*ast.ArrayRangeExpression); isRead {
+		// This node reads the array and index. A nested read has its own node.
+		operands = []ast.Expression{read.Array, read.Range}
 	}
 
 	// Where only one can fail there is no order to pick, and asking what it does
