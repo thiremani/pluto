@@ -771,9 +771,9 @@ or that a later node only read, `drop %t0 [on-skip]` for what an owned
 outcome built before it skipped, `drop %t1 [on-fallback]` for what a node
 built before a fallback resolved its failure, and `drop %t2#0 [unneeded]`
 for a slot its context did not need; then, in a `release` block after the
-commit, `drop %t1` for a discarded outcome and `drop x [old]` for a replaced
-target's old value. Each `[on-skip]` or `[on-fallback]` release names the
-value it frees, which exists on one path only: a skipped outcome's target
+commit, `drop %t1` for a discarded outcome and `drop x [replaced]` for a
+replaced target's old value. Each `[on-skip]` or `[on-fallback]` release names
+the value it frees, which exists on one path only: a skipped outcome's target
 kept its old value, and an outcome that yielded was moved into its target.
 Read the two
 kinds of annotation differently: an eval's states an outcome's ownership
@@ -838,11 +838,13 @@ commit decides
 prints in a `release` block after `commit`: a discard's value, whose `_`
 mapping is in `commit`, and a replaced target's old value, which can be
 freed only once every mapping of the simultaneous group has landed, since a
-swap may move it into another target. That last one is spelled
-`drop x [old]`: it frees the value `x` held during `execute`, only where
-the mapping that replaces `x` committed. After the commit `x` names its
-new value, so `[old]` says which value is freed, as `[on-skip]` says on
-which path a release runs.
+swap may move it into another target. One that no target took is spelled
+`drop x [replaced]`: it frees the value `x` held during `execute`, only where
+the mapping that replaces `x` committed. After the commit `x` names its new
+value, so the label says which value is freed. It also says where, as
+`[unneeded]` does: an `x` that kept its value was not replaced. The records of
+Step 5 and of Step 6's first five slices still print it as `drop x [old]`,
+under `commit`.
 
 The failure paths take §3's checks-first order, which Step 6's eighth slice
 brought to checked accesses, its ninth to a check's `&&`s and to the `||`s that
@@ -881,7 +883,7 @@ assign s
         s = %t0 [move %t2] [copy %t3]
 
     release
-        drop s [old]
+        drop s [replaced]
 ```
 
 Two paths reach `h` and only one of them owns a string: `%t2` runs on both
@@ -2013,9 +2015,9 @@ and at run time by `array/oob_fallback`.
   after the checks-first split: the placeholder the eighth slice removed
   would have left a read borrowed in bounds and owning an empty string or a
   zero row out of bounds.
-  The acceptance tests count copies
-  with `s = (sarr[i] > "a") || h`: its plan's only `drop` is `drop s [old]`,
-  its IR allocates nothing but the copy into `s` on any path, and a leak
+  The acceptance tests count copies with `s = (sarr[i] > "a") || h`: its
+  plan's only `drop` is `drop s [replaced]`, its IR allocates nothing but the
+  copy into `s` on any path, and a leak
   check runs its three paths. That statement cannot catch a promoted element
   borrow, since `sarr` is not replaced and its mapping has two sources,
   either of which already rules out a move. A hand-built plan equivalent to
@@ -2929,7 +2931,7 @@ assign s
         s = %t0 [copy]
 
     release
-        drop s [old]
+        drop s [replaced]
 ```
 
 A slot marks a borrow of a binding's whole value `Whole`, and only such a
@@ -2960,7 +2962,7 @@ assign cell
         cell = %t1 [copy] [on-skip=keep]
 
     release
-        drop cell [old]
+        drop cell [replaced]
 ```
 
 The validator rejects a cell that borrows through an owned row. Legacy

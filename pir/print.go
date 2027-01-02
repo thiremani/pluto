@@ -496,6 +496,6 @@ func (p *AssignPlan) writeReleaseBlock(b *strings.Builder, index NodeIndex) {
 		fmt.Fprintf(b, "        drop %s\n", refString(index, ref))
 	}
 	for _, name := range p.Replaced {
-		fmt.Fprintf(b, "        drop %s [old]\n", name)
+		fmt.Fprintf(b, "        drop %s [replaced]\n", name)
 	}
 }
