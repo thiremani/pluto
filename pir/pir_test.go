@@ -3432,13 +3432,14 @@ func TestSelectionsOrder(t *testing.T) {
 		{"an array literal waits", plus(&ast.ArrayRangeExpression{Array: &ast.ArrayLiteral{Rows: [][]ast.Expression{{intLit(7)}}}, Range: ident("n")}, n), []string{"(n > 0)", "[7][n]"}},
 		{"two that work keep their order", plus(loud2, loud1), []string{"(Loud(2) > 0)", "(Loud(1) > 0)"}},
 		{"an || that cannot fail runs last", plus(logicalOr(greater(ident("a"), intLit(9)), intLit(4)), loud1), []string{"(Loud(1) > 0)", "((a > 9) || 4)"}},
-		{"an || whose last side can fail runs as a check", plus(loud1, logicalOr(greater(ident("a"), intLit(9)), plus(n, intLit(1)))), []string{"((a > 9) || ((n > 0) + 1))", "(Loud(1) > 0)"}},
+		{"an || whose last side can fail runs as a check", plus(loud1, logicalOr(greater(ident("a"), intLit(9)), plus(&ast.PrefixExpression{Operator: "-", Right: plus(intLit(1), n)}, intLit(1)))), []string{"((a > 9) || ((-(1 + (n > 0))) + 1))", "(Loud(1) > 0)"}},
 		{"an || that ends in an && runs as a check, even if only a call's argument can fail", plus(logicalOr(n, logicalAnd(call("Id", read("d", 9)), intLit(5))), loud1), []string{"((n > 0) || (Id(d[9]) && 5))", "(Loud(1) > 0)"}},
 		{"a side after one that works waits for it", plus(logicalAnd(loud1, n), greater(ident("a"), intLit(0))), []string{"(a > 0)", "tested (Loud(1) > 0)", "(n > 0)"}},
 		{"a side after one that does no work waits for nothing", plus(loud1, logicalAnd(greater(ident("a"), intLit(0)), n)), []string{"tested (a > 0)", "(n > 0)", "(Loud(1) > 0)"}},
 		{"a side that waits runs its own check that does no work first", plus(logicalAnd(loud1, plus(loud2, n)), intLit(1)), []string{"tested (Loud(1) > 0)", "(n > 0)", "(Loud(2) > 0)"}},
 		{"a side that is no selection reads what it holds", plus(logicalAnd(plus(n, intLit(1)), loud1), intLit(1)), []string{"(n > 0)", "(Loud(1) > 0)"}},
 		{"a side waits for work below an operator too", plus(logicalAnd(plus(loud1, intLit(1)), plus(n, intLit(1))), greater(ident("a"), intLit(0))), []string{"(a > 0)", "(Loud(1) > 0)", "(n > 0)"}},
+		{"a side waits for every check that works in the side before it", plus(logicalAnd(plus(loud1, loud2), n), greater(ident("a"), intLit(0))), []string{"(a > 0)", "(Loud(1) > 0)", "(Loud(2) > 0)", "(n > 0)"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

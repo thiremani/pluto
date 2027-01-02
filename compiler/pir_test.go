@@ -3081,6 +3081,7 @@ func TestPlanAndValueOwnPathIR(t *testing.T) {
 // Allocations show a compile time that grows with the square of a nest's depth,
 // without timing anything. DoesWork walks every level below and allocates at
 // each sign, so a level must not ask it about the only check that can fail.
+// ExprMayFail has to walk a nested || at every level, so it must not allocate.
 func TestPlanNestedCheckAllocs(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
@@ -3088,12 +3089,14 @@ func TestPlanNestedCheckAllocs(t *testing.T) {
 	for _, nest := range []struct{ name, open, shut string }{
 		{"Checks", "-(", " > 0)"},
 		{"ReadsBesideAFallback", "d[-", " + (1 > 2 || 0)]"},
+		{"Fallbacks", "(a > 9 || -(", " + 1))"},
 	} {
 		t.Run(nest.name, func(t *testing.T) {
 			var allocs []float64
 			for _, depth := range []int{128, 256} {
 				nested := strings.Repeat(nest.open, depth) + "a" + strings.Repeat(nest.shut, depth)
-				script := "a = 1\nd = [1 2]\nx = 7\nx = " + nested + "\nx, d"
+				// (a > 0) can fail, so x needs its 7 even where the nest cannot.
+				script := "a = 1\nd = [1 2]\nx = 7\nx = (a > 0) + " + nested + "\nx, d"
 				allocs = append(allocs, testing.AllocsPerRun(1, func() { compileScript(t, ctx, "planNestedCheck", "", script) }))
 			}
 			require.Less(t, allocs[1], 2.2*allocs[0], "twice the depth takes about twice the allocations")

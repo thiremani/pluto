@@ -315,8 +315,8 @@ func mayBeZero(expr ast.Expression) bool {
 
 // ExprMayFail reports whether the node that plans expr can fail to yield, as
 // that node's MayFail says in a valid plan: a comparison, an && and a checked
-// read always can, an || where its last side can, and any other expression
-// where one of its operands can.
+// read always can, an || where its last side can, and any other operator where
+// one of its operands can.
 func ExprMayFail(expr ast.Expression) bool {
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd || IsRead(expr) || isComparison(expr) {
 		return true
@@ -324,7 +324,16 @@ func ExprMayFail(expr ast.Expression) bool {
 	if or, isOr := ast.IsLogicalOr(expr); isOr {
 		return ExprMayFail(or.Right) // the last side, or a chain that ends with it
 	}
-	return slices.ContainsFunc(operatorOperands(expr), ExprMayFail)
+
+	// Each level of a nested || walks all the levels below it again, so this
+	// reads the operands in place: operatorOperands would allocate a list.
+	switch e := expr.(type) {
+	case *ast.PrefixExpression:
+		return ExprMayFail(e.Right)
+	case *ast.InfixExpression:
+		return ExprMayFail(e.Left) || ExprMayFail(e.Right)
+	}
+	return false
 }
 
 // HoldsCondition reports an expression that is, or holds below its operators,
@@ -1216,7 +1225,8 @@ func (index NodeIndex) YieldsApart(node Node) bool {
 		return len(n.Slots) > 1
 	case *Eval:
 		for _, sel := range n.Selections {
-			if ExprMayFail(sel.Expr) && index.YieldsApart(index[sel.Outcome]) {
+			// ExprMayFail comes last, since it walks the whole expression.
+			if index.YieldsApart(index[sel.Outcome]) && ExprMayFail(sel.Expr) {
 				return true
 			}
 		}
