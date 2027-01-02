@@ -196,72 +196,56 @@ func Selections(expr ast.Expression) []SelectionRef {
 		operands = []ast.Expression{read.Array, read.Range}
 	}
 
-	// Where only one can fail there is no order to pick, and asking what it does
-	// would walk a nested read again at every level.
-	held := heldSelections(operands, false)
-	if len(held.plain) > 1 {
-		held = heldSelections(operands, true)
+	parts := appendParts(nil, operands...)
+	if len(parts) == 1 && isSelection(parts[0]) {
+		// One alone needs no sorting, and DoesWork would walk a nested read again
+		// at every level.
+		return []SelectionRef{{Expr: parts[0]}}
 	}
-	return slices.Concat(held.plain, held.working, held.always)
-}
 
-// heldSelections groups the selections operands hold. Only where split is set
-// does it tell the ones that do work from the rest, which all go in plain
-// otherwise.
-func heldSelections(operands []ast.Expression, split bool) selectionGroups {
-	var held selectionGroups
-	for _, operand := range operands {
-		held = appendSelections(held, operand, false, split)
-	}
-	return held
-}
-
-// selectionGroups holds selections by when they run, as Selections says.
-type selectionGroups struct {
-	plain, working, always []SelectionRef
-}
-
-// appendSelections adds the selections expr holds below its operators and
-// range literal bounds, expr itself where it is one (isSelection). tested says
-// expr is a side before an &&'s final one, which its node only tests where it
-// is a selection itself.
-func appendSelections(held selectionGroups, expr ast.Expression, tested, split bool) selectionGroups {
-	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		return appendSideSelections(held, ast.LogicalSides(expr, token.SYM_COND_AND), split)
-	}
-	if !isSelection(expr) {
-		for _, operand := range operatorOperands(expr) {
-			held = appendSelections(held, operand, false, split)
+	var mayFail, mayFailAfterWork, neverFail []SelectionRef
+	for _, part := range parts {
+		waits := false
+		for _, sel := range sideSelections(part) {
+			switch {
+			case !ExprMayFail(sel.Expr):
+				neverFail = append(neverFail, sel)
+			case waits || DoesWork(sel.Expr):
+				waits = true
+				mayFailAfterWork = append(mayFailAfterWork, sel)
+			default:
+				mayFail = append(mayFail, sel)
+			}
 		}
-		return held
 	}
-
-	sel := SelectionRef{Expr: expr, Tested: tested}
-	switch {
-	case !ExprMayFail(expr):
-		held.always = append(held.always, sel)
-	case split && DoesWork(expr):
-		held.working = append(held.working, sel)
-	default:
-		held.plain = append(held.plain, sel)
-	}
-	return held
+	return slices.Concat(mayFail, mayFailAfterWork, neverFail)
 }
 
-// appendSideSelections is appendSelections for the sides of an &&, which run in
-// order, each as it would alone: one after a side that does work waits for it.
-func appendSideSelections(held selectionGroups, sides []ast.Expression, split bool) selectionGroups {
-	waits := false
+// appendParts adds the conditions and index reads that exprs are, or hold below
+// their operators, in source order.
+func appendParts(parts []ast.Expression, exprs ...ast.Expression) []ast.Expression {
+	for _, expr := range exprs {
+		if IsCondition(expr) || IsRead(expr) {
+			parts = append(parts, expr)
+		} else {
+			parts = appendParts(parts, operatorOperands(expr)...)
+		}
+	}
+	return parts
+}
+
+// sideSelections lists the selections that part is or holds, an &&'s side by
+// side in the order they run. Only the last side gives the &&'s value, so a
+// selection that is a side before it is only tested.
+func sideSelections(part ast.Expression) []SelectionRef {
+	var held []SelectionRef
+	sides := ast.LogicalSides(part, token.SYM_COND_AND)
 	for i, side := range sides {
-		own := appendSelections(selectionGroups{}, side, i < len(sides)-1, split)
-		if waits {
-			own.plain, own.working = nil, append(own.plain, own.working...)
+		if isSelection(side) {
+			held = append(held, SelectionRef{Expr: side, Tested: i < len(sides)-1})
+		} else {
+			held = append(held, Selections(side)...)
 		}
-		waits = waits || len(own.working) > 0
-
-		held.plain = append(held.plain, own.plain...)
-		held.working = append(held.working, own.working...)
-		held.always = append(held.always, own.always...)
 	}
 	return held
 }
