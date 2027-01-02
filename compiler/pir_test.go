@@ -3078,20 +3078,27 @@ func TestPlanAndValueOwnPathIR(t *testing.T) {
 	require.Contains(t, irBlock(noWork, "and_value_if"), "mul i64")
 }
 
-// DoesWork walks a whole expression, so asking it at every level of a nested
-// check would take time that grows with the square of the depth. Its walk
-// allocates at each sign, which shows that without timing anything.
+// Allocations show a compile time that grows with the square of a nest's depth,
+// without timing anything. DoesWork walks every level below and allocates at
+// each sign, so a level must not ask it about the only check that can fail.
 func TestPlanNestedCheckAllocs(t *testing.T) {
 	ctx := llvm.NewContext()
 	defer ctx.Dispose()
 
-	var allocs []float64
-	for _, depth := range []int{128, 256} {
-		nested := strings.Repeat("-(", depth) + "a" + strings.Repeat(" > 0)", depth)
-		script := "a = 1\nx = 7\nx = " + nested + "\nx"
-		allocs = append(allocs, testing.AllocsPerRun(1, func() { compileScript(t, ctx, "planNestedCheck", "", script) }))
+	for _, nest := range []struct{ name, open, shut string }{
+		{"Checks", "-(", " > 0)"},
+		{"ReadsBesideAFallback", "d[-", " + (1 > 2 || 0)]"},
+	} {
+		t.Run(nest.name, func(t *testing.T) {
+			var allocs []float64
+			for _, depth := range []int{128, 256} {
+				nested := strings.Repeat(nest.open, depth) + "a" + strings.Repeat(nest.shut, depth)
+				script := "a = 1\nd = [1 2]\nx = 7\nx = " + nested + "\nx, d"
+				allocs = append(allocs, testing.AllocsPerRun(1, func() { compileScript(t, ctx, "planNestedCheck", "", script) }))
+			}
+			require.Less(t, allocs[1], 2.2*allocs[0], "twice the depth takes about twice the allocations")
+		})
 	}
-	require.Less(t, allocs[1], 2.2*allocs[0], "twice the depth takes about twice the allocations")
 }
 
 // Plan §16 Step 6, eleventh slice: a check compares on every path, as does a

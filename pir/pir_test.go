@@ -1,6 +1,7 @@
 package pir
 
 import (
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -3437,6 +3438,7 @@ func TestSelectionsOrder(t *testing.T) {
 		{"a side after one that does no work waits for nothing", plus(loud1, logicalAnd(greater(ident("a"), intLit(0)), n)), []string{"tested (a > 0)", "(n > 0)", "(Loud(1) > 0)"}},
 		{"a side that waits runs its own check that does no work first", plus(logicalAnd(loud1, plus(loud2, n)), intLit(1)), []string{"tested (Loud(1) > 0)", "(n > 0)", "(Loud(2) > 0)"}},
 		{"a side that is no selection reads what it holds", plus(logicalAnd(plus(n, intLit(1)), loud1), intLit(1)), []string{"(n > 0)", "(Loud(1) > 0)"}},
+		{"a side waits for work below an operator too", plus(logicalAnd(plus(loud1, intLit(1)), plus(n, intLit(1))), greater(ident("a"), intLit(0))), []string{"(a > 0)", "(Loud(1) > 0)", "(n > 0)"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3452,6 +3454,30 @@ func TestSelectionsOrder(t *testing.T) {
 				t.Fatalf("selections of %s = %q, want %q", tc.expr, got, tc.want)
 			}
 		})
+	}
+}
+
+// Every level of a nest of &&s adds to the same lists. Were each to sort or copy
+// again what the levels below it hold, twice the depth would take four times the
+// memory.
+func TestSelectionsNestedAndsMemory(t *testing.T) {
+	n := greater(ident("n"), intLit(0))
+	loud := greater(call("Loud", intLit(1)), intLit(0))
+	var bytes []uint64
+	for _, depth := range []int{256, 512} {
+		var nest ast.Expression = ident("a")
+		for range depth {
+			nest = plus(logicalAnd(loud, nest), n)
+		}
+
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		Selections(nest)
+		runtime.ReadMemStats(&after)
+		bytes = append(bytes, after.TotalAlloc-before.TotalAlloc)
+	}
+	if bytes[1] > 3*bytes[0] {
+		t.Fatalf("512 levels take %d bytes, more than three times the %d of 256", bytes[1], bytes[0])
 	}
 }
 

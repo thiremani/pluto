@@ -197,28 +197,27 @@ func Selections(expr ast.Expression) []SelectionRef {
 	}
 
 	parts := appendParts(nil, operands...)
+	if len(parts) == 0 {
+		return nil
+	}
 	if len(parts) == 1 && isSelection(parts[0]) {
-		// One alone needs no sorting, and DoesWork would walk a nested read again
-		// at every level.
-		return []SelectionRef{{Expr: parts[0]}}
+		return []SelectionRef{{Expr: parts[0]}} // one alone needs no sorting
 	}
 
-	var mayFail, mayFailAfterWork, neverFail []SelectionRef
-	for _, part := range parts {
-		waits := false
-		for _, sel := range sideSelections(part) {
-			switch {
-			case !ExprMayFail(sel.Expr):
-				neverFail = append(neverFail, sel)
-			case waits || DoesWork(sel.Expr):
-				waits = true
-				mayFailAfterWork = append(mayFailAfterWork, sel)
-			default:
-				mayFail = append(mayFail, sel)
-			}
-		}
-	}
-	return slices.Concat(mayFail, mayFailAfterWork, neverFail)
+	order := runOrder{turns: make([][]SelectionRef, 1)}
+	placeParts(&order, parts, 0, false)
+	return slices.Concat(append(order.turns, order.neverFail)...)
+}
+
+// runOrder holds selections by when they run: turn after turn, then neverFail.
+// Those that do no work share the first turn. One that does some opens a turn of
+// its own, which the sides after it in an && join. So (Loud(1) > 0 && n > 0) +
+// (a > 0) has the turns [a > 0] and [Loud(1) > 0, n > 0]. Every level of a
+// nested && adds to the same lists, so none sorts again what the levels below it
+// hold.
+type runOrder struct {
+	turns     [][]SelectionRef
+	neverFail []SelectionRef
 }
 
 // appendParts adds the conditions and index reads that exprs are, or hold below
@@ -234,20 +233,47 @@ func appendParts(parts []ast.Expression, exprs ...ast.Expression) []ast.Expressi
 	return parts
 }
 
-// sideSelections lists the selections that part is or holds, an &&'s side by
-// side in the order they run. Only the last side gives the &&'s value, so a
-// selection that is a side before it is only tested.
-func sideSelections(part ast.Expression) []SelectionRef {
-	var held []SelectionRef
-	sides := ast.LogicalSides(part, token.SYM_COND_AND)
-	for i, side := range sides {
-		if isSelection(side) {
-			held = append(held, SelectionRef{Expr: side, Tested: i < len(sides)-1})
-		} else {
-			held = append(held, Selections(side)...)
+// placeParts adds the selections that parts are or hold to order, those that do
+// no work to the given turn. othersMayFail says that something beside parts can
+// fail too.
+func placeParts(order *runOrder, parts []ast.Expression, turn int, othersMayFail bool) {
+	// Where only one part can fail, it runs first whether it does work or not,
+	// and asking DoesWork would walk a nested read again at every level.
+	mayFailParts := 0
+	for _, part := range parts {
+		if ExprMayFail(part) {
+			mayFailParts++
 		}
 	}
-	return held
+
+	for _, part := range parts {
+		placeSides(order, ast.LogicalSides(part, token.SYM_COND_AND), turn, othersMayFail || mayFailParts > 1)
+	}
+}
+
+// placeSides does the same for the sides of an &&, where any other part is its
+// own single side. The last side gives the value. An earlier one that is a
+// selection itself is only tested.
+func placeSides(order *runOrder, sides []ast.Expression, turn int, othersMayFail bool) {
+	for i, side := range sides {
+		turnsBefore := len(order.turns)
+		sel := SelectionRef{Expr: side, Tested: i < len(sides)-1}
+		switch {
+		case !isSelection(side):
+			placeParts(order, appendParts(nil, side), turn, othersMayFail)
+		case !ExprMayFail(side):
+			order.neverFail = append(order.neverFail, sel)
+		case othersMayFail && DoesWork(side):
+			order.turns = append(order.turns, []SelectionRef{sel})
+		default:
+			order.turns[turn] = append(order.turns[turn], sel)
+		}
+
+		openedTurn := len(order.turns) > turnsBefore
+		if openedTurn {
+			turn = len(order.turns) - 1 // the later sides wait for this one's work
+		}
+	}
 }
 
 // DoesWork reports an expression that holds a call, a ⊕, an array literal, or
@@ -295,9 +321,8 @@ func ExprMayFail(expr ast.Expression) bool {
 	if _, isAnd := ast.IsLogicalAnd(expr); isAnd || IsRead(expr) || isComparison(expr) {
 		return true
 	}
-	if _, isOr := ast.IsLogicalOr(expr); isOr {
-		sides := ast.LogicalSides(expr, token.SYM_COND_OR)
-		return ExprMayFail(sides[len(sides)-1])
+	if or, isOr := ast.IsLogicalOr(expr); isOr {
+		return ExprMayFail(or.Right) // the last side, or a chain that ends with it
 	}
 	return slices.ContainsFunc(operatorOperands(expr), ExprMayFail)
 }
