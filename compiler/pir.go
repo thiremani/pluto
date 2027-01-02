@@ -87,17 +87,15 @@ func (c *Compiler) planTestedEligible(cond ast.Expression) bool {
 	if c.scalarComparison(cond) {
 		return c.planCheckEligible(cond)
 	}
-	return c.planExprEligible(cond, true)
+	return c.planEvalEligible(cond, true)
 }
 
 // planCheckEligible admits a condition as one check: a comparison whose
 // every slot is a scalar condition and whose operands plan, as
-// planOperandEligible says. A chain's left operand is a condition, so a chain
-// waits for the node that plans it. A left operand of one owned slot that
-// several slots repeat would supply one value to each of them, a move no plan
-// decides yet. A check with a first selection or an && below its operators
-// still holds no heap value until Step 2b; checked-eval selections may feed
-// heap-valued checks.
+// planOperandEligible says. A left operand of one owned slot that several
+// slots repeat would supply one value to each of them, a move no plan decides
+// yet. A check that holds a condition below its operators holds no heap value
+// until strings plan; one that only holds checked reads may.
 func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 	if !c.scalarComparison(expr) {
 		return false
@@ -106,44 +104,40 @@ func (c *Compiler) planCheckEligible(expr ast.Expression) bool {
 	cmp := expr.(*ast.InfixExpression)
 	types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
 	for _, operand := range cmp.Operands() {
-		if !c.planOperandEligible(operand) {
+		if !c.planOperandEligible(operand, true) {
 			return false
 		}
 	}
-	if pir.CheckHoldsLogical(cmp) && !c.unmanaged(cmp.Left, types) {
+	holdsCondition := pir.HoldsCondition(cmp.Left) || pir.HoldsCondition(cmp.Right)
+	if holdsCondition && !c.unmanaged(cmp.Left, types) {
 		return false
 	}
 	return !c.repeatsOwned(cmp.Left, len(types))
 }
 
-// planOperandEligible admits an operand of a check: an expression an eval
-// takes, an || that is one of the check's selections, an && the check takes
-// apart, or an operator over such operands, which the check's own work
-// applies to its selections' values. An || or an && plans
-// as a side admits one whose value a mapping takes, supplying only unmanaged
-// slots: the check reads an ||'s value and releases nothing of it, and admits
-// an &&'s final side, which its own work runs, on the same terms.
-func (c *Compiler) planOperandEligible(expr ast.Expression) bool {
-	if _, isOr := ast.IsLogicalOr(expr); isOr {
-		return c.planFirstEligible(expr, true) && c.suppliesUnmanaged(expr)
+// planEvalEligible admits an expression as one eval, an index read or a
+// condition in it only where reads holds (planExprEligible). One whose value an
+// operator makes from a condition holds no heap value until strings plan.
+func (c *Compiler) planEvalEligible(expr ast.Expression, reads bool) bool {
+	eligible := c.planExprEligible(expr, reads)
+	if pir.HoldsCondition(expr) {
+		types := c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes
+		return eligible && c.unmanaged(expr, types)
 	}
-	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		return c.planLastEligible(expr, true) && c.suppliesUnmanaged(expr)
-	}
+	return eligible
+}
 
-	op, isOperation := expr.(ast.Operation)
-	if !isOperation {
-		return c.planExprEligible(expr, true)
+// planOperandEligible admits an operand of an eval's or a check's work: a
+// condition, where reads holds, that plans as a value does and supplies only
+// unmanaged slots, since its reader releases nothing of it, and any other
+// expression as planExprEligible says.
+func (c *Compiler) planOperandEligible(expr ast.Expression, reads bool) bool {
+	_, isOr := ast.IsLogicalOr(expr)
+	_, isAnd := ast.IsLogicalAnd(expr)
+	if isOr || isAnd || c.scalarComparison(expr) {
+		return c.planValueEligible(expr, reads) && c.suppliesUnmanaged(expr)
 	}
-	if !c.planNodeEligible(expr) {
-		return false
-	}
-	for _, operand := range op.Operands() {
-		if !c.planOperandEligible(operand) {
-			return false
-		}
-	}
-	return true
+	return c.planExprEligible(expr, reads)
 }
 
 // scalarComparison reports a comparison whose every slot is a scalar
@@ -194,13 +188,13 @@ func (c *Compiler) planValueEligible(expr ast.Expression, reads bool) bool {
 		return reads && c.planCheckEligible(expr)
 	}
 	if _, isOr := ast.IsLogicalOr(expr); !isOr {
-		return c.planExprEligible(expr, reads)
+		return c.planEvalEligible(expr, reads)
 	}
 	return reads && c.planFirstEligible(expr, true)
 }
 
 // planFirstEligible admits an || as one first, each of whose sides plans and
-// pairs with its slots; supplies says a mapping takes its value.
+// pairs with its slots; supplies says its value is taken, not only tested.
 func (c *Compiler) planFirstEligible(expr ast.Expression, supplies bool) bool {
 	n := len(c.ExprCache[key(c.FuncNameMangled, expr)].OutTypes)
 	for _, side := range ast.LogicalSides(expr, token.SYM_COND_OR) {
@@ -214,7 +208,7 @@ func (c *Compiler) planFirstEligible(expr ast.Expression, supplies bool) bool {
 // planSideEligible admits a side that pairs with the n slots of its first or
 // last, taking its kind from the side itself as buildNode does: an && is a
 // last, an || is a first, a comparison is a check, and any other expression
-// is an eval. Where a mapping takes the value, as supplies says, a side of
+// is an eval. Where the value is taken, as supplies says, a side of
 // one slot that several repeat supplies no owned value, a move no plan
 // decides yet.
 func (c *Compiler) planSideEligible(side ast.Expression, n int, supplies bool) bool {
@@ -231,12 +225,12 @@ func (c *Compiler) planSideEligible(side ast.Expression, n int, supplies bool) b
 	if c.scalarComparison(side) {
 		return c.planCheckEligible(side)
 	}
-	return c.planExprEligible(side, true)
+	return c.planEvalEligible(side, true)
 }
 
 // planLastEligible admits an && as one last: sides that are only tested, then
 // a final side, whose value the last yields and which pairs with its slots;
-// supplies says a mapping takes that value.
+// supplies says that value is taken, not only tested.
 func (c *Compiler) planLastEligible(expr ast.Expression, supplies bool) bool {
 	sides := ast.LogicalSides(expr, token.SYM_COND_AND)
 	for _, side := range sides[:len(sides)-1] {
@@ -329,19 +323,12 @@ func planValueTypeSupported(t Type) bool {
 	}
 }
 
-// planExprEligible accepts whitelisted node kinds with no range or
-// conditional behavior at any depth. A field or
-// column read plans only off an identifier the router can inspect and that
-// is not widened; any other receiver fails closed. Deferred, not final: the
-// widened case needs ownership resolved against the receiver's effective
-// schema, as planSlot does for identifiers, once compileDotExpression types
-// the column by that schema too. A call is admitted with arguments that
-// cannot fail and none a range, so the callee writes every output.
-//
-// An index read plans where reads holds, where its failure skips the
-// statement's own outcome: not below a literal cell, which zero-fills
-// instead, or a call argument, whose failure keeps the call from running
-// (matrix rows 2d, 6c).
+// planExprEligible accepts whitelisted node kinds with no range at any depth
+// and no condition of their own; planOperandEligible admits the conditions
+// among their parts. An index read or a condition plans where reads holds, its
+// failure skipping the statement's own outcome: not below a literal cell, which
+// zero-fills instead, or a call argument, whose failure keeps the call from
+// running (matrix rows 2d, 6c).
 func (c *Compiler) planExprEligible(expr ast.Expression, reads bool) bool {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Identifier,
@@ -353,6 +340,9 @@ func (c *Compiler) planExprEligible(expr ast.Expression, reads bool) bool {
 			return false
 		}
 	case *ast.DotExpression:
+		// A widened receiver waits until ownership resolves against its effective
+		// schema, as planSlot does for identifiers, and compileDotExpression types
+		// the column by that schema too.
 		receiver, isIdent := e.Left.(*ast.Identifier)
 		if !isIdent || c.widenedRead(receiver) {
 			return false
@@ -364,7 +354,7 @@ func (c *Compiler) planExprEligible(expr ast.Expression, reads bool) bool {
 		return false
 	}
 	for _, child := range ast.ExprChildren(expr) {
-		if !c.planExprEligible(child, reads) {
+		if !c.planOperandEligible(child, reads) {
 			return false
 		}
 	}
@@ -384,23 +374,6 @@ func (c *Compiler) planNodeEligible(expr ast.Expression) bool {
 		}
 	}
 	return true
-}
-
-// exprMayFail reports whether the node buildNode plans expr as can fail to
-// yield, as its pir.Outcome.MayFail will say, so check selections can be
-// ordered failing-first before outcome IDs are assigned.
-func (c *Compiler) exprMayFail(expr ast.Expression) bool {
-	if _, isOr := ast.IsLogicalOr(expr); isOr {
-		sides := ast.LogicalSides(expr, token.SYM_COND_OR)
-		return c.exprMayFail(sides[len(sides)-1])
-	}
-	if _, isAnd := ast.IsLogicalAnd(expr); isAnd {
-		return true
-	}
-	if c.scalarComparison(expr) {
-		return true
-	}
-	return pir.EvalMayFail(expr)
 }
 
 // planSkipPolicy is what a target holds where its mapping did not commit
@@ -641,26 +614,12 @@ func sideOutcomes(side []pir.Node) pir.OutcomeID {
 	return pir.OutcomeID(total)
 }
 
-// buildCheck plans the comparison cmp as the nodes of a region from id on:
-// failing selections first in source order, then non-failing || selections in
-// source order, each binding its subtree's root outcome, then one check whose
+// buildCheck plans the comparison cmp as the nodes of a region from id on: its
+// selections, in the order pir.Selections gives them, then one check whose
 // outcome is its left operand, slot by slot, an &&'s final side standing in
-// place of the && (pir.CheckSelections).
+// place of the &&.
 func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.Node {
-	held := pir.CheckSelections(cmp)
-	ordered := make([]pir.SelectionRef, 0, len(held))
-	for _, sel := range held {
-		if c.exprMayFail(sel.Expr) {
-			ordered = append(ordered, sel)
-		}
-	}
-	for _, sel := range held {
-		if !c.exprMayFail(sel.Expr) {
-			ordered = append(ordered, sel)
-		}
-	}
-
-	nodes, refs, next := c.buildSelections(ordered, id)
+	nodes, refs, next := c.buildSelections(pir.Selections(cmp), id)
 	types := c.ExprCache[key(c.FuncNameMangled, cmp)].OutTypes
 	check := &pir.Check{Result: next, Expr: cmp, Slots: make([]pir.Slot, len(types)), Selections: refs}
 	for slot, t := range types {
@@ -669,11 +628,10 @@ func (c *Compiler) buildCheck(cmp *ast.InfixExpression, id pir.OutcomeID) []pir.
 	return append(nodes, check)
 }
 
-// buildEval plans expr as the nodes of a region from id on: any checked reads
-// below its operators, range bounds, or read operands first in source order,
-// then one eval.
+// buildEval plans expr as the nodes of a region from id on: its selections, in
+// the order pir.Selections gives them, then one eval.
 func (c *Compiler) buildEval(expr ast.Expression, id pir.OutcomeID) []pir.Node {
-	nodes, refs, next := c.buildSelections(pir.EvalSelections(expr), id)
+	nodes, refs, next := c.buildSelections(pir.Selections(expr), id)
 	info := c.ExprCache[key(c.FuncNameMangled, expr)]
 	_, isRead := expr.(*ast.ArrayRangeExpression)
 	ev := &pir.Eval{Result: next, Expr: expr, Slots: make([]pir.Slot, len(info.OutTypes)), Selections: refs, Checked: isRead}
@@ -690,10 +648,11 @@ func (c *Compiler) buildSelections(sels []pir.SelectionRef, id pir.OutcomeID) ([
 	var refs []pir.SelectionRef
 	for _, sel := range sels {
 		selNodes := c.buildNode(sel.Expr, id, true)
-		sel.Outcome = id + sideOutcomes(selNodes[:len(selNodes)-1])
+		own := len(selNodes) - 1
+		sel.Outcome = id + sideOutcomes(selNodes[:own])
 		nodes = append(nodes, selNodes...)
 		refs = append(refs, sel)
-		id += sideOutcomes(selNodes)
+		id = sel.Outcome + sideOutcomes(selNodes[own:])
 	}
 	return nodes, refs, id
 }

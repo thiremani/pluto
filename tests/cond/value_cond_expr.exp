@@ -407,8 +407,20 @@ PosArgNested: 8 5 4
 called 3
 called 4
 PosArgLogical: 7 5 9 9
-called 2
 PosNotYet: 9 9
+PosNoWorkFirst: 9 9 9
+called 1
+called 2
+PosAndWaits: 9 9
+called 1
+called 2
+called 4
+PosOrWork: 3 4
+PosIndexCheck: b kept! 3 4 9
+PosTested: 7 9 9 7
+PosNested: 3 4 9 4 8
+PosShared: 9 3 3 2
+PosSkippedString: 9 9
 HelperPattern: [0 0 2 3 4] [2 3 4] [2 3 4]
 RangeOldMatrix [5 6] [5 6]
 RangeOldString: nn nn

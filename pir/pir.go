@@ -33,9 +33,9 @@ func HasValue(types []Type) bool { return !slices.Contains(types, Type(NoValue{}
 type OutcomeID int
 
 // NoOutcome is the result of a first or a last that binds none: one nested as
-// a side of the other, which neither a mapping nor a gate names. Its value
-// reaches a mapping through the outcome of the selection around it, so its
-// name would be a name nothing could reference, and it has none.
+// a side of the other, which nothing names. Its value is taken through the
+// outcome of the selection around it, so its name would be a name nothing
+// could reference, and it has none.
 const NoOutcome OutcomeID = -1
 
 // Ownership is an outcome slot's annotation (plan §8).
@@ -64,9 +64,9 @@ type Slot struct {
 
 // Eval evaluates one solved source expression; the builder splits out
 // anything that affects evaluation strategy before an expression lands here.
-// Checked reads in its operands are split out as its Selections, running just
-// before it in execution order; when Checked holds, Expr itself is a checked
-// access whose bounds this node tests.
+// What it reads through its operators is split out as its Selections, as a
+// check's is (Check); when Checked holds, Expr itself is a checked access,
+// whose bounds this node tests and whose array and index hold its selections.
 type Eval struct {
 	Result     OutcomeID
 	Expr       ast.Expression
@@ -80,14 +80,10 @@ type Eval struct {
 }
 
 // MayFail reports an eval a failed check can keep from yielding: a checked
-// read of its own, or one whose selections can fail.
-func (ev *Eval) MayFail() bool { return ev.Checked || len(ev.Selections) > 0 }
-
-// EvalMayFail reports whether an eval of expr can fail, as MayFail says of a
-// valid one, whose Checked and Selections the validator holds to expr: expr is
-// a checked read or holds one.
-func EvalMayFail(expr ast.Expression) bool {
-	return isRead(expr) || len(EvalSelections(expr)) > 0
+// read of its own, or one of its selections, the ones that can fail coming
+// first.
+func (ev *Eval) MayFail() bool {
+	return ev.Checked || len(ev.Selections) > 0 && ExprMayFail(ev.Selections[0].Expr)
 }
 
 // First is an || (plan §4), in value position or over a gate's conditions:
@@ -108,13 +104,12 @@ func (f *First) MayFail() bool { return sideMayFail(f.last()) }
 // last returns the side no fallback follows, whose failure is the first's own.
 func (f *First) last() []Node { return f.Sides[len(f.Sides)-1] }
 
-// Last is an && (plan §4): each slot yields its final side's where every side
-// yielded it, a side after the first running for the needed slots held so
-// far. A side is a region as a First's, a first in place of a last. One
-// before the final is only tested, with the last's slots or one gating all;
-// in the last a gate takes, an all folds one of several into one bit. A chain
-// of && is one Last, numbered as a First. An && below a check's operators is
-// none: the check takes its sides as selections (Check).
+// Last is an && chain (plan §4), numbered as a First: each slot yields its
+// final side's where every side yielded it, a side after the first running for
+// the needed slots held so far. A side is a region as a First's, a first in
+// place of a last. One before the final is only tested, with the last's slots
+// or one gating all; in the last a gate takes, an all folds one of several into
+// one bit. An && below an operator is none: its sides are selections (Check).
 type Last struct {
 	Result OutcomeID
 	Types  []Type
@@ -157,7 +152,7 @@ func sideValue(side []Node) Node { return side[len(side)-1] }
 
 // sourceIndex returns where a side's source sits: the node an align repeats
 // or an all folds, or the side's own value. The nodes before it are its
-// selections, a check reading their values.
+// selections, whose values it reads.
 func sourceIndex(side []Node) int {
 	switch sideValue(side).(type) {
 	case *Align, *All:
@@ -167,18 +162,11 @@ func sourceIndex(side []Node) int {
 }
 
 // Check evaluates one comparison (plan §4): its outcome is the left operand,
-// slot by slot, and each slot yields where the comparison holds for it.
-// A mapping takes the outcome as a value; where none does, it is only tested.
-//
-// Each ||, comparison, or checked read in an operand, below its operators, is
-// one of the check's selections, those an && there holds in its sides
-// included. The check only tests a side before the &&'s final one that is a
-// selection itself, runs any other as its own work, whose value nothing reads,
-// and the final side stands in the &&'s place. Selections that can fail run
-// first in source order,
-// each only for the slots the ones before it yielded; an || that cannot fail
-// runs as the check's own work, where its operands spell it, as every
-// selection's value is read, so a slot yields only where every one yielded it.
+// and a slot yields where every selection yielded it and the comparison holds.
+// Where neither a mapping nor another node takes its value, it is only tested.
+// Selections that can fail run first, each for the slots the ones before it
+// yielded, and the others where the operands spell them. An && there gives its
+// final side's value; its other sides are selections or work nothing reads.
 type Check struct {
 	Result     OutcomeID
 	Expr       *ast.InfixExpression
@@ -188,7 +176,7 @@ type Check struct {
 
 // SelectionRef is one of an eval's or check's selections: an operand subtree
 // (an ||, a comparison, or a checked read) whose value the node that binds
-// Outcome computes. Tested says its check only tests it, reading no value of
+// Outcome computes. Tested says its reader only tests it, reading no value of
 // it: a side before an &&'s final one.
 type SelectionRef struct {
 	Expr    ast.Expression
@@ -196,31 +184,170 @@ type SelectionRef struct {
 	Tested  bool
 }
 
-// CheckSelections lists the selections a comparison's operands hold below
-// their operators, in source order and with no outcome: a check's selections.
-// An operator is a prefix or an infix that is no comparison, no || and no &&,
-// and an && holds its sides' selections, a side before its final one that is
-// a selection itself one the check only tests.
-func CheckSelections(cmp *ast.InfixExpression) []SelectionRef {
-	var found []SelectionRef
-	for _, operand := range cmp.Operands() {
-		found = appendSelections(found, operand, true, false)
+// Selections lists the selections that the eval or check of expr reads, with
+// no outcome, in the order they run (plan §3): those that can fail and do no
+// work, those that can fail and do some, then the ||s that cannot fail, each
+// group in source order. In an &&, one that can fail waits for working ones in
+// the sides before it.
+func Selections(expr ast.Expression) []SelectionRef {
+	operands := operatorOperands(expr)
+	if read, isRead := expr.(*ast.ArrayRangeExpression); isRead {
+		// This node reads the array and index. A nested read has its own node.
+		operands = []ast.Expression{read.Array, read.Range}
 	}
-	return found
+
+	parts := appendParts(nil, operands...)
+	if len(parts) == 0 {
+		return nil
+	}
+	if len(parts) == 1 && isSelection(parts[0]) {
+		return []SelectionRef{{Expr: parts[0]}} // one alone needs no sorting
+	}
+
+	order := runOrder{turns: make([][]SelectionRef, 1)}
+	placeParts(&order, parts, 0, false)
+	return slices.Concat(append(order.turns, order.neverFail)...)
 }
 
-// CheckHoldsLogical reports a comparison whose operands hold an || or an &&
-// below their operators: its check still holds no heap value (plan §12).
-func CheckHoldsLogical(cmp *ast.InfixExpression) bool {
-	return holdsLogical(cmp.Left) || holdsLogical(cmp.Right)
+// runOrder holds selections by when they run: turn after turn, then neverFail.
+// Those that do no work share the first turn. One that does some opens a turn of
+// its own, which the sides after it in an && join. So (Loud(1) > 0 && n > 0) +
+// (a > 0) has the turns [a > 0] and [Loud(1) > 0, n > 0]. Every level of a
+// nested && adds to the same lists, so none sorts again what the levels below it
+// hold.
+type runOrder struct {
+	turns     [][]SelectionRef
+	neverFail []SelectionRef
 }
 
-// holdsLogical reports an expression that is, or holds below its operators, an
-// || or an &&. It stops at a comparison, whose operands are its own check's.
-func holdsLogical(expr ast.Expression) bool {
+// appendParts adds the conditions and index reads that exprs are, or hold below
+// their operators, in source order.
+func appendParts(parts []ast.Expression, exprs ...ast.Expression) []ast.Expression {
+	for _, expr := range exprs {
+		if IsCondition(expr) || IsRead(expr) {
+			parts = append(parts, expr)
+		} else {
+			parts = appendParts(parts, operatorOperands(expr)...)
+		}
+	}
+	return parts
+}
+
+// placeParts adds the selections that parts are or hold to order, those that do
+// no work to the given turn. othersMayFail says that something beside parts can
+// fail too.
+func placeParts(order *runOrder, parts []ast.Expression, turn int, othersMayFail bool) {
+	// Where only one part can fail, it runs first whether it does work or not,
+	// and asking DoesWork would walk a nested read again at every level.
+	mayFailParts := 0
+	for _, part := range parts {
+		if ExprMayFail(part) {
+			mayFailParts++
+		}
+	}
+
+	for _, part := range parts {
+		placeSides(order, ast.LogicalSides(part, token.SYM_COND_AND), turn, othersMayFail || mayFailParts > 1)
+	}
+}
+
+// placeSides does the same for the sides of an &&, where any other part is its
+// own single side. The last side gives the value. An earlier one that is a
+// selection itself is only tested.
+func placeSides(order *runOrder, sides []ast.Expression, turn int, othersMayFail bool) {
+	for i, side := range sides {
+		turnsBefore := len(order.turns)
+		sel := SelectionRef{Expr: side, Tested: i < len(sides)-1}
+		switch {
+		case !isSelection(side):
+			placeParts(order, appendParts(nil, side), turn, othersMayFail)
+		case !ExprMayFail(side):
+			order.neverFail = append(order.neverFail, sel)
+		case othersMayFail && DoesWork(side):
+			order.turns = append(order.turns, []SelectionRef{sel})
+		default:
+			order.turns[turn] = append(order.turns[turn], sel)
+		}
+
+		openedTurn := len(order.turns) > turnsBefore
+		if openedTurn {
+			turn = len(order.turns) - 1 // the later sides wait for this one's work
+		}
+	}
+}
+
+// DoesWork reports an expression that holds a call, a ⊕, an array literal, or
+// a divide that can stop: what can print or stop the program, which a failed
+// check that does none can skip.
+func DoesWork(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.CallExpression, *ast.ArrayLiteral:
+		return true
+	case *ast.InfixExpression:
+		return e.Operator == token.SYM_CONCAT || MayStop(e) || DoesWork(e.Left) || DoesWork(e.Right)
+	case *ast.ArrayRangeExpression:
+		return DoesWork(e.Array) || DoesWork(e.Range)
+	}
+	return slices.ContainsFunc(ast.ExprChildren(expr), DoesWork)
+}
+
+// MayStop reports a ÷ or % whose divisor may be zero.
+func MayStop(expr ast.Expression) bool {
+	in, isInfix := expr.(*ast.InfixExpression)
+	return isInfix && (in.Operator == token.SYM_QUO || in.Operator == token.SYM_MOD) && mayBeZero(in.Right)
+}
+
+// mayBeZero reports an expression that can be zero when it runs: a literal 0,
+// under any signs, or one that is no number literal.
+func mayBeZero(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return e.Value == 0
+	case *ast.FloatLiteral:
+		return e.Value == 0
+	case *ast.PrefixExpression:
+		if e.Operator == token.SYM_ADD || e.Operator == token.SYM_SUB {
+			return mayBeZero(e.Right)
+		}
+	}
+	return true
+}
+
+// ExprMayFail reports whether the node that plans expr can fail to yield, as
+// that node's MayFail says in a valid plan: a comparison, an && and a checked
+// read always can, an || where its last side can, and any other operator where
+// one of its operands can.
+func ExprMayFail(expr ast.Expression) bool {
+	if _, isAnd := ast.IsLogicalAnd(expr); isAnd || IsRead(expr) || isComparison(expr) {
+		return true
+	}
+	if or, isOr := ast.IsLogicalOr(expr); isOr {
+		return ExprMayFail(or.Right) // the last side, or a chain that ends with it
+	}
+
+	// Each level of a nested || walks all the levels below it again, so this
+	// reads the operands in place: operatorOperands would allocate a list.
+	switch e := expr.(type) {
+	case *ast.PrefixExpression:
+		return ExprMayFail(e.Right)
+	case *ast.InfixExpression:
+		return ExprMayFail(e.Left) || ExprMayFail(e.Right)
+	}
+	return false
+}
+
+// HoldsCondition reports an expression that is, or holds below its operators,
+// a comparison, an || or an &&: a node whose value an operator makes from one
+// still holds no heap value (plan §12).
+func HoldsCondition(expr ast.Expression) bool {
+	return IsCondition(expr) || slices.ContainsFunc(operatorOperands(expr), HoldsCondition)
+}
+
+// IsCondition reports a comparison, an || or an &&.
+func IsCondition(expr ast.Expression) bool {
 	_, isOr := ast.IsLogicalOr(expr)
 	_, isAnd := ast.IsLogicalAnd(expr)
-	return isOr || isAnd || slices.ContainsFunc(operatorOperands(expr), holdsLogical)
+	return isOr || isAnd || isComparison(expr)
 }
 
 // AndSides splits an && into its final side and the sides before it, which it
@@ -233,61 +360,23 @@ func AndSides(expr ast.Expression) (final ast.Expression, tested []ast.Expressio
 	return sides[len(sides)-1], sides[:len(sides)-1]
 }
 
-// EvalSelections lists the checked reads that an eval's expression holds below
-// its operators, range literal bounds, or (when expr itself is a checked read)
-// its array and index operands, in source order and with no outcome.
-func EvalSelections(expr ast.Expression) []SelectionRef {
-	readExpr, isReadExpr := expr.(*ast.ArrayRangeExpression)
-	if !isReadExpr {
-		return appendSelections(nil, expr, false, false)
-	}
-	found := appendSelections(nil, readExpr.Array, false, false)
-	return appendSelections(found, readExpr.Range, false, false)
-}
-
-// appendSelections adds the selections expr holds below its operators and
-// range literal bounds, expr itself where it is one (isSelection). Where
-// logical says a check holds expr, an && holds its sides' selections, and
-// tested says expr is a side before an &&'s final one, which the check only
-// tests where it is a selection itself.
-func appendSelections(found []SelectionRef, expr ast.Expression, logical, tested bool) []SelectionRef {
-	if isSelection(expr, logical) {
-		return append(found, SelectionRef{Expr: expr, Tested: tested})
-	}
-	if final, sides := AndSides(expr); logical && sides != nil {
-		for _, side := range sides {
-			found = appendSelections(found, side, logical, true)
-		}
-		return appendSelections(found, final, logical, false)
-	}
-	for _, operand := range operatorOperands(expr) {
-		found = appendSelections(found, operand, logical, false)
-	}
-	return found
-}
-
 // operatorOperands returns what expr applies its operator to, a range
-// literal's bounds included, and nothing for any other expression, a
-// comparison, an || or an && among them.
+// literal's bounds included, and nothing for any other expression.
 func operatorOperands(expr ast.Expression) []ast.Expression {
 	switch e := expr.(type) {
 	case *ast.RangeLiteral:
 		return ast.ExprChildren(e)
 	case ast.Operation:
-		_, isOr := ast.IsLogicalOr(expr)
-		_, isAnd := ast.IsLogicalAnd(expr)
-		if !isComparison(expr) && !isOr && !isAnd {
-			return e.Operands()
-		}
+		return e.Operands()
 	}
 	return nil
 }
 
 // isSelection reports an expression that is a selection itself: a checked
-// read, and, where logical says a check holds it, an || or a comparison.
-func isSelection(expr ast.Expression, logical bool) bool {
+// read, an || or a comparison.
+func isSelection(expr ast.Expression) bool {
 	_, isOr := ast.IsLogicalOr(expr)
-	return isRead(expr) || logical && (isOr || isComparison(expr))
+	return isOr || IsRead(expr) || isComparison(expr)
 }
 
 // OwnerOf names the binding that owns the value expr reads: a name's own, an
@@ -308,8 +397,8 @@ func OwnerOf(expr ast.Expression) (string, bool) {
 	}
 }
 
-// isRead reports a checked index read.
-func isRead(expr ast.Expression) bool {
+// IsRead reports a checked index read.
+func IsRead(expr ast.Expression) bool {
 	_, ok := expr.(*ast.ArrayRangeExpression)
 	return ok
 }
@@ -352,8 +441,13 @@ func (ch *Check) MayFail() bool { return true }
 // whose value is its left operand.
 type Supplier interface {
 	Outcome
+	// Source is the expression the node evaluates.
+	Source() ast.Expression
 	slots() []Slot
 }
+
+func (ev *Eval) Source() ast.Expression  { return ev.Expr }
+func (ch *Check) Source() ast.Expression { return ch.Expr }
 
 func (ev *Eval) slots() []Slot  { return ev.Slots }
 func (ch *Check) slots() []Slot { return ch.Slots }
@@ -383,7 +477,7 @@ func (*Gate) node()  {}
 
 // Outcome is a node whose outcome a mapping can take: an eval, a check, a
 // first or a last. A gate is no outcome, and a first or a last nested as a
-// side of the other binds none, though its value still reaches a mapping.
+// side of the other binds none, though its value can still be taken.
 // MayFail reports one a failure can keep from yielding, wherever it sits.
 type Outcome interface {
 	Node
@@ -519,7 +613,7 @@ func leaves(node Node) []Supplier {
 // otherwise, whose value its reader reads, only those it tests itself.
 func appendRegionLeaves(tested []Supplier, region []Node, source int) []Supplier {
 	_, children, _, _ := regionChildren(region)
-	only := testedSelections(children)
+	only := testedSelections(region, children)
 	for _, node := range region[:source] {
 		if only[node] {
 			tested = append(tested, leaves(node)...)
@@ -533,12 +627,12 @@ func appendRegionLeaves(tested []Supplier, region []Node, source int) []Supplier
 	return tested
 }
 
-// testedSelections returns the selections of the selection tree children
-// gives whose readers only test them.
-func testedSelections(children map[Node][]Node) map[Node]bool {
+// testedSelections returns the selections of region, whose selection tree is
+// children, that their readers only test.
+func testedSelections(region []Node, children [][]Node) map[Node]bool {
 	only := make(map[Node]bool)
-	for reader, direct := range children {
-		sels := SelectionsOf(reader)
+	for i, direct := range children {
+		sels := SelectionsOf(region[i])
 		for j, sel := range direct {
 			if sels[j].Tested {
 				only[sel] = true
@@ -798,8 +892,8 @@ type Plan interface {
 // AssignPlan is the execution plan for one assignment statement; prepare and
 // finish phases are absent until carries and collectors land. Execute holds
 // the execute region's nodes in execution order: the values the commit maps,
-// or a gate's condition and then the gate, whose region holds them. A check
-// among them, a value or the condition, follows its selections.
+// or a gate's condition and then the gate, whose region holds them. An eval or
+// a check among them, a value or the condition, follows its selections.
 type AssignPlan struct {
 	Head
 	Execute []Node
@@ -815,7 +909,7 @@ func (p *AssignPlan) Gate() *Gate {
 }
 
 // Condition returns the node whose outcome a gate takes, the one just before
-// it: a check, after its selections, a last, a first or an eval. It is nil
+// it: a check or an eval, after its selections, a last or a first. It is nil
 // for a statement without a gate.
 func (p *AssignPlan) Condition() Node {
 	if p.Gate() == nil {
@@ -826,8 +920,8 @@ func (p *AssignPlan) Condition() Node {
 
 // tests returns the evals and checks whose outcomes are only tested, in the
 // order they run: those of a gate's condition, then those of each value that
-// no mapping takes from, and, of each check's selection, those the check does
-// not read.
+// no mapping takes from, and, of each selection, those its reader does not
+// read.
 func (p *AssignPlan) tests() []Supplier {
 	var tested []Supplier
 	if p.Gate() != nil {
@@ -857,16 +951,16 @@ func appendTested(tested []Supplier, node Node) []Supplier {
 	return tested
 }
 
-// appendTestedSide adds the evals and checks of a side whose value a mapping
-// takes that are only tested, as appendRegionLeaves adds a region's that gives
+// appendTestedSide adds the evals and checks of a side whose value is taken
+// that are only tested, as appendRegionLeaves adds a region's that gives
 // no value of its own: of the node an align repeats, which passes its value
-// on, and of each check's selection.
+// on, and of each selection.
 func appendTestedSide(tested []Supplier, side []Node) []Supplier {
 	return appendRegionLeaves(tested, side, len(side))
 }
 
 // Values returns the nodes whose outcomes the commit maps: those of the value
-// region outside every check's selections.
+// region that are no selections.
 func (p *AssignPlan) Values() []Node {
 	var values []Node
 	for _, node := range p.valueRegion() {
@@ -892,29 +986,24 @@ func selectionCount(node Node) int {
 }
 
 // regionChildren resolves the post-order selection tree of region: it returns
-// the top-level roots remaining on the stack and maps each node with
-// selections to its direct selection nodes in execution order. When any node
-// claims more selections than precede it on the stack, bad is that node and
-// avail is the stack depth.
-func regionChildren(region []Node) (roots []Node, children map[Node][]Node, bad Node, avail int) {
-	var stack []Node
-	for _, node := range region {
+// where in region the top-level roots remaining on the stack sit, and each
+// position's direct selection nodes in execution order. When any node claims
+// more selections than precede it on the stack, bad is that node, avail is the
+// stack depth, and neither it nor any node after it is given its selections.
+func regionChildren(region []Node) (roots []int, children [][]Node, bad Node, avail int) {
+	children = make([][]Node, len(region))
+	for i, node := range region {
 		k := selectionCount(node)
-		if k > len(stack) {
-			return nil, nil, node, len(stack)
+		if k > len(roots) {
+			return nil, children, node, len(roots)
 		}
-		if k > 0 {
-			if children == nil {
-				children = make(map[Node][]Node)
-			}
-			direct := make([]Node, k)
-			copy(direct, stack[len(stack)-k:])
-			children[node] = direct
-			stack = stack[:len(stack)-k]
+		children[i] = make([]Node, k)
+		for j, at := range roots[len(roots)-k:] {
+			children[i][j] = region[at]
 		}
-		stack = append(stack, node)
+		roots = append(roots[:len(roots)-k], i)
 	}
-	return stack, children, nil, 0
+	return roots, children, nil, 0
 }
 
 // selectionReleases derives the Read and Exit drops for owned selections across
@@ -928,11 +1017,11 @@ func (p *AssignPlan) selectionReleases() (read, exit []OutcomeRef) {
 // region's nodes, each node's after those of the regions nested in it.
 func appendRegionSelectionDrops(region []Node, read, exit *[]OutcomeRef) {
 	_, children, _, _ := regionChildren(region)
-	for _, node := range region {
+	for i, node := range region {
 		for _, nested := range nestedRegions(node) {
 			appendRegionSelectionDrops(nested, read, exit)
 		}
-		appendReaderDrops(node, children[node], read, exit)
+		appendReaderDrops(node, children[i], read, exit)
 	}
 }
 
@@ -940,8 +1029,8 @@ func appendRegionSelectionDrops(region []Node, read, exit *[]OutcomeRef) {
 // selections that reader reads and does not take, and an Exit drop for each
 // one that a later selection of reader may fail beside, keeping reader from
 // running. One reader only tests is released where it ran, as Tested lists
-// it. A selection's own MayFail covers its subtree: only evals with
-// selections and checks read selections, and both may fail.
+// it. A selection's own MayFail covers its subtree, as a node can fail where
+// one it reads can.
 func appendReaderDrops(reader Node, direct []Node, read, exit *[]OutcomeRef) {
 	sels := SelectionsOf(reader)
 	takenExpr := TakenExpr(reader)
@@ -997,11 +1086,13 @@ type selectionSite struct {
 	exits  []OutcomeRef
 }
 
-// selectionSites maps each selection of the selection tree children gives to
-// its site, whose exits are the ones exitSet, a plan's Exit drops, holds.
-func selectionSites(children map[Node][]Node, exitSet map[OutcomeRef]bool) map[Node]selectionSite {
+// selectionSites maps each selection of region, whose selection tree is
+// children, to its site, whose exits are the ones exitSet, a plan's Exit
+// drops, holds.
+func selectionSites(region []Node, children [][]Node, exitSet map[OutcomeRef]bool) map[Node]selectionSite {
 	sites := make(map[Node]selectionSite)
-	for reader, direct := range children {
+	for i, direct := range children {
+		reader := region[i]
 		sels := SelectionsOf(reader)
 		takenExpr := TakenExpr(reader)
 		var taken, exits []OutcomeRef
@@ -1095,15 +1186,16 @@ func BuildsTogether(sup Supplier) bool {
 // yield as a whole runs with every slot needed or not at all.
 func (p *AssignPlan) partialNeeds() map[Supplier]bool {
 	found := make(map[Supplier]bool)
+	index := p.Index()
 	for _, node := range p.Values() {
-		markPartialNeeds(found, node, false)
+		index.markPartialNeeds(found, node, false)
 	}
 	return found
 }
 
 // markPartialNeeds adds the suppliers of node that can run under a partial
 // need to found; partial says node's own need can be.
-func markPartialNeeds(found map[Supplier]bool, node Node, partial bool) {
+func (index NodeIndex) markPartialNeeds(found map[Supplier]bool, node Node, partial bool) {
 	if SlotCount(node) == 1 {
 		partial = false
 	}
@@ -1117,22 +1209,30 @@ func markPartialNeeds(found map[Supplier]bool, node Node, partial bool) {
 	apart := false
 	for _, side := range sidesOf(node) {
 		for _, sideNode := range side {
-			markPartialNeeds(found, sideNode, partial || apart)
+			index.markPartialNeeds(found, sideNode, partial || apart)
 		}
-		apart = apart || yieldsApart(side)
+		apart = apart || index.YieldsApart(sideValue(side))
 	}
 }
 
-// yieldsApart reports a side whose slots can yield apart: a check of several
-// slots, or a selection one of whose sides can. An eval's slots yield
-// together, and an align's or an all's as their one source does.
-func yieldsApart(side []Node) bool {
-	switch n := sideValue(side).(type) {
+// YieldsApart reports a node whose slots can yield apart: a check of several
+// slots, an eval that reads a selection that can fail and whose slots can, or
+// a first or a last one of whose sides can. An align's or an all's yield as
+// their one source's do.
+func (index NodeIndex) YieldsApart(node Node) bool {
+	switch n := node.(type) {
 	case *Check:
 		return len(n.Slots) > 1
+	case *Eval:
+		for _, sel := range n.Selections {
+			// ExprMayFail comes last, since it walks the whole expression.
+			if index.YieldsApart(index[sel.Outcome]) && ExprMayFail(sel.Expr) {
+				return true
+			}
+		}
 	case *First, *Last:
-		for _, inner := range sidesOf(n) {
-			if yieldsApart(inner) {
+		for _, side := range sidesOf(n) {
+			if index.YieldsApart(sideValue(side)) {
 				return true
 			}
 		}

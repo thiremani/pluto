@@ -129,8 +129,8 @@ and [ABI stability plan](./Pluto%20ABI%20Optimization%20Plan.md).
 
 ### Next compiler changes
 
-As of 2026-12-20, master `cb4e6f5` includes the ninth slice of Step 6
-(PR #194). Follow the
+As of 2026-12-27, master `98c24b6` includes the tenth slice of Step 6
+(PR #199). Follow the
 [PIR migration roadmap](./Pluto%20IR%20Plan.md#16-migration-roadmap) for the
 scope of each step. Record the resolving PR beside each completed item.
 Start the [prime benchmark](#prime-trial-division) in parallel.
@@ -168,10 +168,15 @@ Start the [prime benchmark](#prime-trial-division) in parallel.
   whole row or a table column the same way. A print or a call argument still
   copies a row it reads for itself, except in a loop whose range is known to
   fit the matrix.
+- [x] Plan a condition under an operator where numbers come out of it
+  ([#204](https://github.com/thiremani/pluto/pull/204), for
+  [#161](https://github.com/thiremani/pluto/issues/161)'s rows 2–3), a
+  comparison inside another one's operand, and a condition in an index or a
+  range bound. Checks that do no work (IR plan §3) now run before those that do.
 - [ ] Finish Step 6 and the outstanding Step 4 and 5 cases as their dependencies
-  land. Cover heap-valued conditionals and operators over conditions
-  ([#161](https://github.com/thiremani/pluto/issues/161), rows 2–3), then
-  failing call arguments (matrix row 6c), then non-ranged prints as calls.
+  land. Cover the strings and arrays an operator makes from a condition (#161's
+  rows 2–3 in their string and array forms), then failing call arguments (matrix
+  row 6c), then non-ranged prints as calls.
 
 ### Step 7 and the rest of the migration
 

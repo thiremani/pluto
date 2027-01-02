@@ -117,6 +117,24 @@ x = 5
 x = (n != 0) + ((7 ÷ n) > 0)
 x
 
+# so does a read that failed
+x = 5
+x = (e[9] + 1) + ((7 ÷ n) > 0)
+x
+
+# a failed check keeps the call in a fallback before it from stopping
+x = 5
+x = ((a > 9) || Quo(7, n)) + (n != 0)
+x
+
+# it also keeps the divide in an index before it from stopping, inside a
+# comparison too
+x = 5
+x = e[7 ÷ n] + (n != 0)
+x
+x = (e[7 ÷ n] + (n != 0)) > 0
+x
+
 # the same across a comparison's operands
 x = 5
 x = (n != 0) > (Quo(7, n) > 0)
@@ -196,6 +214,12 @@ p, q
 p = 8
 q = 9
 p, q = (Pair(1, 1) > Pair(m, n)) && ((Pair(a, a) ÷ Pair(n, 1)) > 0)
+p, q
+
+# the same below a sum, for the slots the check beside it passed
+p = 8
+q = 9
+p, q = (Pair(1, 1) > Pair(m, n)) + ((a > 0) && (Pair(a, a) ÷ Pair(n, 1)))
 p, q
 
 # an || right side divides only for the slots it fills

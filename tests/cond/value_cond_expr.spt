@@ -1487,13 +1487,87 @@ ppA, ppB = 9, 9
 ppA, ppB = Pair((1 > 2) && Loud(5), 1) + (Pair(Loud(6), 6) > Pair(0, 0))
 "PosArgLogical: -poA -poB -ppA -ppB"
 
-# pgA now checks pgArr[5] before calling Loud(1) (PIR Step 2a); pgB's top-level
-# arithmetic with conditional operands still runs its || before the failing
-# check beside it until Step 2b.
+# A read past the end skips the call before it, and a failed check the || that
+# cannot fail.
 pgA, pgB = 9, 9
 pgA = Loud(1) + pgArr[5]
 pgB = ((1 > 9) || Loud(2)) + (1 > 2)
 "PosNotYet: -pgA -pgB"
+
+# A check or a read that does no work runs before a call written ahead of it,
+# in another check or in a read's index, and before one written after it.
+puA, puB, puC = 9, 9, 9
+puA = (Loud(1) > 0) + (1 > 2)
+puB = pgArr[Loud(2)] + (1 > 2)
+puC = pgArr[5] + (Loud(3) > 0)
+"PosNoWorkFirst: -puA -puB -puC"
+
+# The sides of an && run in order, so a check after a side that calls waits for
+# it, and still runs before the calls of its own side.
+pvA, pvB = 9, 9
+pvA = ((Loud(1) > 0) && (1 > 2)) + 1
+pvB = ((Loud(2) > 0) && ((Loud(3) > 0) + (1 > 2))) + 1
+"PosAndWaits: -pvA -pvB"
+
+# An || that cannot fail runs with the work beside it, in source order. A failed
+# check in its first side skips that side's call, not the next side's.
+pwA = Loud(1) + ((1 > 9) || Loud(2))
+pwB = (1 > 2 > Loud(3)) || Loud(4)
+"PosOrWork: -pwA -pwB"
+
+# An index or a range's bound may hold a condition. A string read there copies
+# its element, a failed check keeps the old string, as an index past the end
+# keeps the old number, and a row of a temporary matrix is freed after its cell
+# is read (leak-checked).
+pxWords = ["a" "b"]
+pxA, pxB = "old" ⊕ "!", "kept" ⊕ "!"
+pxA = pxWords[1 > 0]
+pxB = pxWords[0 > 1]
+pxR = 0:(3 > 1)
+pxSum = 0
+pxSum = pxSum + pxR
+pxGrid = [
+    1 2
+    3 4
+]
+pxCell, pxPast = 9, 9
+pxCell = (pxGrid + 0)[1][1 > 0]
+pxPast = pgArr[5 > 0]
+"PosIndexCheck: -pxA -pxB -pxSum -pxCell -pxPast"
+
+# A gate and the left of an && only test such a value.
+pyA, pyB, pyC, pyD = 9, 9, 9, 9
+pyA = pgArr[1 > 0] 7
+pyB = pgArr[0 > 1] 7
+pyC = 3 > 1 > 4 7
+pyD = ((3 > 1) + 1) && 7
+"PosTested: -pyA -pyB -pyC -pyD"
+
+# A comparison takes the value of the one inside it. Each slot of a pair keeps
+# or takes its own value, and one read feeds the slot that passed. One inside
+# that compares strings of temporary arrays frees both (leak-checked).
+pzA = 3 > 1 > 2
+pzB = ((3 > 1) + 1) > 3
+pzC, pzD = 9, 9
+pzC, pzD = (Pair(1, 2) > Pair(5, 0)) + pgArr[1]
+pzE = ((((pxWords ⊕ ["c"])[1] > (pxWords ⊕ ["d"])[0]) && 5) > 3) + (3 > 1)
+"PosNested: -pzA -pzB -pzC -pzD -pzE"
+
+# One number compared with a pair feeds the check around it for the slot that
+# passed, though the other slot failed. An || of two pairs feeds each slot its
+# own value.
+qaA, qaB, qaC, qaD = 9, 9, 9, 9
+qaA, qaB = (((1 > 2 || 3 > 0) && 3) > Pair(5, 0)) > 0
+qaC, qaD = (Pair(1, 2) > Pair(5, 0) || Pair(3, 4) > Pair(0, 9)) > 0
+"PosShared: -qaA -qaB -qaC -qaD"
+
+# A failed check skips the string that a check after it compares, in an operand
+# and in an index (leak-checked).
+qbWord = "a" ⊕ "b"
+qbA, qbB = 9, 9
+qbA = (1 > 2) + ((((qbWord ⊕ "!") > "a") && 5) > 0)
+qbB = ((1 > 2) + pgArr[((qbWord ⊕ "!") > "a") && 0]) > 0
+"PosSkippedString: -qbA -qbB"
 
 # Checking every result of a call in a cell takes a helper that returns one
 # value per call; a gate checks every slot itself.
